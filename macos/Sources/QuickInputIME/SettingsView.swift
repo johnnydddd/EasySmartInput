@@ -1,37 +1,6 @@
 import SwiftUI
 import QuickInputBridge
 
-@MainActor
-final class SettingsModel: ObservableObject {
-    @Published var terms: [String] = []
-    @Published var input = ""
-    @Published var error: String?
-    private let engine: EngineSession
-    init(engine: EngineSession) { self.engine = engine; reload() }
-    func reload() {
-        do {
-            let response = try engine.handle(.listEnglishTerms)
-            terms = response.englishTerms ?? []
-            error = response.error
-        } catch { self.error = error.localizedDescription }
-    }
-    func add() {
-        do {
-            let response = try engine.handle(.addEnglishTerm(input))
-            if let error = response.error { self.error = error; return }
-            input = ""
-            reload()
-        } catch { self.error = error.localizedDescription }
-    }
-    func remove(_ term: String) {
-        do {
-            let response = try engine.handle(.removeEnglishTerm(term))
-            if let error = response.error { self.error = error; return }
-            reload()
-        } catch { self.error = error.localizedDescription }
-    }
-}
-
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     var body: some View {

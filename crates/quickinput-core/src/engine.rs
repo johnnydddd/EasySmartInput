@@ -27,8 +27,7 @@ impl Engine {
             .filter(|s| !s.is_empty() && !s.starts_with('#'))
             .map(str::to_ascii_lowercase)
             .collect();
-        let store = UserStore::open(&config.user_data_dir.join("user.sqlite3"))
-            .unwrap_or_else(|e| UserStore::memory(format!("Personal dictionary unavailable: {e}")));
+        let store = UserStore::open_or_memory(&config.user_data_dir.join("user.sqlite3"));
         Ok(Self {
             backend,
             base_terms: terms.clone(),
@@ -68,6 +67,8 @@ impl Engine {
                 let mut r = self.response(true, None);
                 if let Err(e) = result {
                     r.error = Some(e.to_string());
+                } else {
+                    r.english_terms = self.store.english_terms().ok();
                 }
                 r
             }
@@ -76,6 +77,8 @@ impl Engine {
                 let mut r = self.response(true, None);
                 if let Err(e) = result {
                     r.error = Some(e.to_string());
+                } else {
+                    r.english_terms = self.store.english_terms().ok();
                 }
                 r
             }

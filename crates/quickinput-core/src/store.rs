@@ -48,6 +48,26 @@ fn db_error(e: rusqlite::Error) -> StoreError {
 }
 
 impl UserStore {
+    pub(crate) fn open_or_memory(path: &Path) -> Self {
+        match Self::open(path) {
+            Ok(store) => store,
+            Err(error) => {
+                let key = fallback_key(path);
+                let mut registry = REGISTRY
+                    .get_or_init(|| Mutex::new(HashMap::new()))
+                    .lock()
+                    .unwrap();
+                registry.retain(|_, store| store.strong_count() > 0);
+                if let Some(inner) = registry.get(&key).and_then(Weak::upgrade) {
+                    return Self { inner };
+                }
+                let store = Self::memory(format!("Personal dictionary unavailable: {error}"));
+                registry.insert(key, Arc::downgrade(&store.inner));
+                store
+            }
+        }
+    }
+
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let parent = path
             .parent()
@@ -154,7 +174,7 @@ impl UserStore {
         Ok(Self { inner })
     }
 
-    pub(crate) fn memory(error: String) -> Self {
+    fn memory(error: String) -> Self {
         Self {
             inner: Arc::new(StoreInner {
                 cache: Mutex::new(Cache::default()),
@@ -253,4 +273,31 @@ impl UserStore {
         rx.recv()
             .map_err(|_| EngineError("Personal dictionary writer stopped".into()))?
     }
+}
+
+fn fallback_key(path: &Path) -> PathBuf {
+    if let Ok(key) = std::fs::canonicalize(path) {
+        return key;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            return parent.join(name);
+        }
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut key = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                key.pop();
+            }
+            _ => key.push(component.as_os_str()),
+        }
+    }
+    key
 }

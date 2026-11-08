@@ -14,7 +14,7 @@ final class RecordingClient: TextClient {
     var inserted: [String] = []
     var marked = ""
     var selection = NSRange(location: 0, length: 0)
-    func insertText(_ text: String) { inserted.append(text) }
+    func insertText(_ text: String) { inserted.append(text); marked = "" }
     func setMarkedText(_ text: String, selection: NSRange) { marked = text; self.selection = selection }
 }
 
@@ -35,6 +35,7 @@ struct QuickInputChecks {
         }
         var passed = 0
         func run(_ name: String, _ body: () throws -> Void) throws {
+            if let filter = ProcessInfo.processInfo.environment["QUICKINPUT_CHECK_FILTER"], !name.contains(filter) { return }
             try body(); passed += 1; print("PASS " + name)
         }
 
@@ -163,6 +164,53 @@ struct QuickInputChecks {
                 charactersIgnoringModifiers: "あ", isARepeat: false, keyCode: 0)!
             let pass = try e.handle(InputEventMapper.convert(unicode)!)
             try expect(!pass.handled, "Unrelated Unicode text was rewritten")
+        }
+        try run("testEmptyCompositionPreservesRealTextSelection") {
+            for action in ["left", "right", "tab", "shortcut", "commit", "deactivate", "cancel", "activate"] {
+                let client = RealTextClient()
+                let c = SessionCoordinator(engine: try engine(), client: client)
+                switch action {
+                case "left": _ = c.handle(.key(.left))
+                case "right": _ = c.handle(.key(.right))
+                case "tab": _ = c.handle(.key(.tab))
+                case "shortcut": _ = c.handle(.key(.character, text: "c", modifiers: .init(command: true)))
+                case "commit": c.commitComposition()
+                case "deactivate": c.deactivate()
+                case "cancel": c.cancel()
+                default: c.activate()
+                }
+                try expect(client.view.string == "keep selected text", action + " deleted selected host text")
+                try expect(client.view.selectedRange() == NSRange(location: 5, length: 8), action + " changed host selection")
+            }
+        }
+        try run("testCancelClearsOnlyOwnedComposition") {
+            let client = RealTextClient()
+            client.view.string = "prefix "
+            client.view.setSelectedRange(NSRange(location: 7, length: 0))
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            type("API", into: c)
+            try expect(client.view.hasMarkedText(), "Composition was not marked")
+            c.cancel()
+            try expect(client.view.string == "prefix ", "Cancel failed to remove owned composition")
+            client.view.setSelectedRange(NSRange(location: 0, length: 6))
+            c.cancel()
+            try expect(client.view.string == "prefix ", "Repeated cancel removed host text")
+        }
+        try run("testMemoryTermsModelUpdatesWithStorageWarning") {
+            let blocked = temp.appendingPathComponent("model-blocked")
+            try Data("not a directory".utf8).write(to: blocked)
+            let session = try EngineSession(resourceDirectory: resources, userDataDirectory: blocked)
+            let model = SettingsModel(engine: session)
+            try expect(model.error != nil, "Persistent storage warning missing")
+            model.input = "su"
+            model.add()
+            try expect(model.terms == ["su"] && model.input.isEmpty, "Successful memory addition was hidden")
+            try expect(model.error != nil, "Storage warning disappeared")
+            model.remove("su")
+            try expect(model.terms.isEmpty && model.error != nil, "Memory removal did not update list")
+            model.input = "two words"
+            model.add()
+            try expect(model.input == "two words" && model.terms.isEmpty, "Invalid operation was treated as success")
         }
         print("Swift checks: \(passed) passed")
     }

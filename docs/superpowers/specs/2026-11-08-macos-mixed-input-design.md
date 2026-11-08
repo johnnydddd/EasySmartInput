@@ -95,6 +95,8 @@ UserStore::flush() -> Result<(), StoreError>
 
 `EngineResponse` 的固定欄位：`version: 1`、`handled: bool`、`commit_text: string | null`、`preedit: string`、`selection_utf16: {location, length}`、`candidates: [{text, kind}]`、`candidates_visible: bool`、`selected_index: number | null`、`english_terms: string[] | null`、`error: string | null`。候選順序只在下一個事件前有效；`kind` 為 `chinese` 或 `raw`。候選關閉時 candidates_visible 為 false、selected_index 為 null；Enter 仍確認引擎保留的預設解讀。每個候選 text 必須是目前整個組字 token 的確認結果；第三方後端若只傳回某音節的候選，adapter 必須合成完整 token，不能遺漏其餘文字。
 
+詞庫新增／刪除成功時也會在 english_terms 回傳確認後的列表；即使 error 同時含持久化警告，記憶體操作仍已完成。驗證或操作失敗則不回傳列表，介面保留輸入與原列表並顯示錯誤。
+
 `commit_text` 每個事件最多一段，Swift 必須先送出 commit，再套用新的 preedit，最後依 `handled` 決定是否將原按鍵交還 App。`selection_utf16` 一律以 UTF-16 code unit 計數，不能使用 Rust UTF-8 byte offset；第一版游標位於組字尾端，length 為 0。回應不得包含正在組字以外的原 App 內容。
 
 C ABI：

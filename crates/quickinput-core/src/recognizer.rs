@@ -18,7 +18,9 @@ pub fn recognize(raw: &str, terms: &HashSet<String>) -> Interpretation {
     if phonetic && raw.bytes().any(|b| b"3467 ".contains(&b)) {
         return Interpretation::Zhuyin;
     }
-    if terms.contains(&lower) || terms.iter().any(|term| term.starts_with(&lower)) {
+    // A prefix alone is not a complete English token: e.g. g (ㄕ) must
+    // remain eligible for first-tone Space even though GitHub starts with g.
+    if terms.contains(&lower) {
         return Interpretation::English;
     }
     if phonetic {

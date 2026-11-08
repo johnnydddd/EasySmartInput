@@ -5,6 +5,7 @@ public final class SessionCoordinator {
     private let engine: EngineSession
     private let client: any TextClient
     private var active = true
+    private var ownsMarkedText = false
     public private(set) var presentation = EngineResponse.empty
     public var onPresentationChange: ((EngineResponse) -> Void)?
 
@@ -12,9 +13,8 @@ public final class SessionCoordinator {
         self.engine = engine; self.client = client
     }
     public func activate() {
-        _ = try? engine.handle(.reset)
+        cancel()
         active = true
-        presentation = .empty
     }
     @discardableResult
     public func handle(_ event: InputEvent) -> Bool {
@@ -32,9 +32,20 @@ public final class SessionCoordinator {
     }
     public func apply(_ response: EngineResponse) {
         guard client.isValid else { return }
-        if let commit = response.commitText, !commit.isEmpty { client.insertText(commit) }
-        client.setMarkedText(response.preedit,
-            selection: NSRange(location: response.selectionUtf16.location, length: response.selectionUtf16.length))
+        if let commit = response.commitText, !commit.isEmpty {
+            client.insertText(commit)
+            // insertText replaces and ends our marked range. Sending another
+            // empty marked string could replace the host's new selection.
+            ownsMarkedText = false
+        }
+        if !response.preedit.isEmpty {
+            client.setMarkedText(response.preedit,
+                selection: NSRange(location: response.selectionUtf16.location, length: response.selectionUtf16.length))
+            ownsMarkedText = true
+        } else if ownsMarkedText {
+            client.setMarkedText("", selection: NSRange(location: 0, length: 0))
+            ownsMarkedText = false
+        }
         presentation = response
         onPresentationChange?(response)
     }
@@ -51,7 +62,8 @@ public final class SessionCoordinator {
     }
     public func cancel() {
         _ = try? engine.handle(.reset)
-        if client.isValid { client.setMarkedText("", selection: NSRange(location: 0, length: 0)) }
+        if ownsMarkedText, client.isValid { client.setMarkedText("", selection: NSRange(location: 0, length: 0)) }
+        ownsMarkedText = false
         presentation = .empty
         onPresentationChange?(presentation)
     }

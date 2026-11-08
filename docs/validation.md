@@ -1,6 +1,6 @@
 # QuickInput 開發版驗證
 
-日期：2026-11-08（Asia/Taipei）。
+初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
 ## 環境
 
@@ -16,14 +16,14 @@
 | 真實注音字典與混打 trace | Rust 測試通過，包含「使用 Python 開發後端 API」 |
 | 英文原樣保留、不補全 | Python/python、API/api、userId、getUserById、Pyt 等案例通過 |
 | 個人詞庫 | 持久化、大小寫、下個 token 生效、背景寫入及不可寫 fallback 通過 |
-| C ABI | Rust 合計 27 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
-| Swift 橋接 | 15 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
+| C ABI | Rust 合計 29 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
+| Swift 橋接 | 18 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
 | callback 順序 | commit／deactivate 不同順序與重複呼叫均只送字一次 |
 | 鍵盤 layout | 注音鍵盤提供注音 glyph 時，回復宣告的大千式 QWERTY 按鍵；其他 Unicode 仍交還 App |
 | Rust 靜態檢查 | cargo fmt、clippy -D warnings 通過 |
 | app bundle | release 建置、Info.plist 檢查與 ad hoc 簽章通過 |
 | 執行期相依 | 僅系統 framework／library，沒有 Homebrew 或開發目錄 dylib |
-| 延遲 | 7,600 次 warm-up 後按鍵處理，p95 0.446 ms、最大 1.203 ms；只量測 Rust 核心 |
+| 延遲 | 7,600 次 warm-up 後按鍵處理，p95 0.437 ms、最大 1.216 ms；只量測 Rust 核心 |
 
 ## 本機 UI 驗證
 
@@ -55,3 +55,15 @@
 - 組字以 128 個原始事件為界，限制逐鍵計算量；長 token 可能分成多次送字。
 - 環境沒有 XCTest，採用可執行的 Swift checks；IDE 測試探索需後續接回 XCTest。
 - 提供獨立本機測試 app 與 --preview 入口，方便在不改系統輸入來源的情況驗證；多維護一個開發用啟動入口。
+
+## 2026-11-09 獨立程式碼審閱與修正
+
+獨立審閱指出三項 Important 問題，沒有 Critical／Minor findings；三項均先建立失敗的回歸測試，再完成修正：
+
+1. 空組字時不再對原 App 傳入空 marked text。使用真實 NSTextView 驗證 Left／Right／Tab、快捷鍵、commit、deactivate、cancel、activate 均保留原有選取文字；取消只清除本引擎擁有的組字。
+2. 英文詞彙的前綴不再排除注音解讀，`g Space`、`t Space`、`n Space` 可正常形成第一聲中文候選，並保留原文候選。完整英文與 `Pyt` 不補全的既有測試仍通過。
+3. 資料庫不可開啟時，依同一資料路徑共用記憶體詞庫；設定新增／刪除成功會更新列表，同時持續顯示無法持久化的警告。涵蓋父路徑不是資料夾、資料庫損壞兩種情況。
+
+修正過程另驗證 SwiftPM 未自動追蹤外部 Rust staticlib：新增由 archive SHA-256 產生的 Swift 建置指紋，只有 Rust archive 改變時才讓 Swift 重編譯／重新連結。Swift 檢查指令會先建置 Rust，避免舊 binary 使跨語言測試或成品失真。成本是維護一個自動產生、未加入版本控制的 Swift 檔案。
+
+審閱者無法在本環境判定的真實跨 App callback、失效遠端 client、系統候選定位、macOS 13，以及公開發行授權／公證，仍依上方清單保留為未驗證；沒有將測試視窗的成功當成系統相容性保證。
