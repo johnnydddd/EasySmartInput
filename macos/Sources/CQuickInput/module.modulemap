@@ -1,0 +1,5 @@
+module CQuickInput [system] {
+    header "include/quickinput.h"
+    link "quickinput_ffi"
+    export *
+}

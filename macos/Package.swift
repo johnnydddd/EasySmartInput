@@ -1,0 +1,21 @@
+// swift-tools-version: 6.2
+import PackageDescription
+import Foundation
+
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
+let package = Package(
+    name: "QuickInput",
+    platforms: [.macOS(.v13)],
+    products: [.executable(name: "QuickInputIME", targets: ["QuickInputIME"])],
+    targets: [
+        .systemLibrary(name: "CQuickInput"),
+        .target(name: "QuickInputBridge", dependencies: ["CQuickInput"],
+            linkerSettings: [.unsafeFlags(["-L", root + "/target/release"]),
+                             .linkedLibrary("System"), .linkedLibrary("c"), .linkedLibrary("m")]),
+        .executableTarget(name: "QuickInputIME", dependencies: ["QuickInputBridge"],
+            linkerSettings: [.linkedFramework("InputMethodKit"), .linkedFramework("AppKit"), .linkedFramework("Carbon")]),
+        .executableTarget(name: "QuickInputChecks", dependencies: ["QuickInputBridge", "CQuickInput"],
+            path: "Tests/QuickInputChecks")
+    ],
+    swiftLanguageModes: [.v5]
+)
