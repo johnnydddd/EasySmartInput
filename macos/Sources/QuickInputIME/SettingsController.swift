@@ -5,13 +5,18 @@ import QuickInputBridge
 @MainActor
 final class SettingsController {
     private var window: NSWindow?
+    private let resourceDirectory: URL?
+    private let userDataDirectory: URL
+    init(resourceDirectory: URL? = Bundle.main.resourceURL, userDataDirectory: URL? = nil) {
+        self.resourceDirectory = resourceDirectory
+        self.userDataDirectory = userDataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("QuickInput")
+    }
     func show() {
         if let window { activate(window); return }
-        guard let resources = Bundle.main.resourceURL else { return }
+        guard let resources = resourceDirectory else { return }
         do {
-            let data = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("QuickInput")
-            let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
+            let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: userDataDirectory)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 450),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "QuickInput 設定"

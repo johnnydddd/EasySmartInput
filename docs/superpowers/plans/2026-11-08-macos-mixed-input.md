@@ -1,6 +1,6 @@
 # QuickInput macOS Mixed Input Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 建立可在 Apple Silicon Mac 安裝使用的注音／英文混打輸入法，英文維持半形及原始大小寫，不提供英文補全。
 
@@ -77,12 +77,12 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - 產生 `ChewingBackend::open(resource_dir: &Path, user_data_dir: &Path) -> Result<ChewingBackend, EngineError>`。
 - `ZhuyinResult { preedit: String, candidates: Vec<String>, syllable_pending: bool }`；每個候選都是完整 token。adapter 自行處理第三方只返回部分音節候選的情況。
 
-- [ ] **Step 1: 準備 Rust 建置環境並記錄版本。** 目前主機沒有 Rust；使用官方 rustup 的 minimal stable 工具鏈，不變更使用者 shell 設定。將實際通過版本寫入 `rust-toolchain.toml`；Cargo.toml 使用 edition 2021、rust-version 1.88，固定 chewing 為 0.13.1 並提交 Cargo.lock。
-- [ ] **Step 2: 先新增真實字典驗收測試。** `decodes_real_zhuyin` 斷言 `su3` 的完整候選包含「你」、`g3m/4` 包含「使用」、`d9 z8 ` 包含「開發」、`c.42j0 ` 包含「後端」；空白在這些 trace 中代表實際 Space 事件。`rejects_missing_dictionary` 斷言不存在的字典路徑回傳明確錯誤，不能回傳假候選或跳過測試。
-- [ ] **Step 3: 執行測試確認尚未實作。** `cargo test -p quickinput-core --test zhuyin_backend`；預期因缺少 backend 或資源失敗，記錄失敗原因。
-- [ ] **Step 4: 建立字典準備腳本及 adapter。** 使用 chewing 0.13.1 對應的官方資料與字典編譯工具，將固定來源 URL、版本、實際 SHA-256、授權及生成命令寫入 manifest。只在腳本準備階段下載，先驗證來源 hash；生成 `tsi.dat`、`word.dat`、`swkb.dat`、`symbols.dat` 至 generated。實作 open／decode，明確指定隨 app 攜帶的資料路徑，不讀全域字典。
-- [ ] **Step 5: 驗證真實轉換及注音鍵。** `./scripts/prepare-dictionaries.sh` 後執行上述測試；必須全部 PASS。若實際發行版的資料／API 與文件有落差，先解決並更新 manifest、backend 封裝與本計畫，不能以硬編碼中文替代。確認 `c.4`、`m/4`、`2j0 ` 仍可轉換成合法中文候選。
-- [ ] **Step 6: 提交本 task。** `git add Cargo.toml Cargo.lock rust-toolchain.toml crates/quickinput-core resources/dictionaries scripts/prepare-dictionaries.sh THIRD_PARTY_NOTICES.md .gitignore`，`git commit -m "feat: add real zhuyin decoder and bundled dictionary pipeline"`。
+- [x] **Step 1: 準備 Rust 建置環境並記錄版本。** 目前主機沒有 Rust；使用官方 rustup 的 minimal stable 工具鏈，不變更使用者 shell 設定。將實際通過版本寫入 `rust-toolchain.toml`；Cargo.toml 使用 edition 2021、rust-version 1.88，固定 chewing 為 0.13.1 並提交 Cargo.lock。
+- [x] **Step 2: 先新增真實字典驗收測試。** `decodes_real_zhuyin` 斷言 `su3` 的完整候選包含「你」、`g3m/4` 包含「使用」、`d9 z8 ` 包含「開發」、`c.42j0 ` 包含「後端」；空白在這些 trace 中代表實際 Space 事件。`rejects_missing_dictionary` 斷言不存在的字典路徑回傳明確錯誤，不能回傳假候選或跳過測試。
+- [x] **Step 3: 執行測試確認尚未實作。** `cargo test -p quickinput-core --test zhuyin_backend`；預期因缺少 backend 或資源失敗，記錄失敗原因。
+- [x] **Step 4: 建立字典準備腳本及 adapter。** 使用 chewing 0.13.1 對應的官方資料與字典編譯工具，將固定來源 URL、版本、實際 SHA-256、授權及生成命令寫入 manifest。只在腳本準備階段下載，先驗證來源 hash；生成 `tsi.dat`、`word.dat`、`swkb.dat`、`symbols.dat` 至 generated。實作 open／decode，明確指定隨 app 攜帶的資料路徑，不讀全域字典。
+- [x] **Step 5: 驗證真實轉換及注音鍵。** `./scripts/prepare-dictionaries.sh` 後執行上述測試；必須全部 PASS。若實際發行版的資料／API 與文件有落差，先解決並更新 manifest、backend 封裝與本計畫，不能以硬編碼中文替代。確認 `c.4`、`m/4`、`2j0 ` 仍可轉換成合法中文候選。
+- [x] **Step 6: 提交本 task。** `git add Cargo.toml Cargo.lock rust-toolchain.toml crates/quickinput-core resources/dictionaries scripts/prepare-dictionaries.sh THIRD_PARTY_NOTICES.md .gitignore`，`git commit -m "feat: add real zhuyin decoder and bundled dictionary pipeline"`。
 
 ### Task 2: 不補全的中英混打狀態機
 
@@ -95,13 +95,13 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - 產生 `EngineResponse`、`SelectionUtf16`、`Candidate`、`CandidateKind`，欄位完全依 spec，固定 version 1。候選關閉時 candidates_visible=false、selected_index=null，Enter 仍使用引擎的預設解讀；組字游標在結尾且 selection length 為 0。
 - 產生 `recognize(raw: &str, terms: &HashSet<String>) -> Interpretation`，回傳 `English`、`Zhuyin` 或 `Ambiguous`。英文字典只用於辨識，完整輸出維持原文。
 
-- [ ] **Step 1: 新增資料驅動驗收。** `preserves_english_exactly` 逐字送入 `Python`、`python`、`API`、`api`、`userId`、`getUserById`、`main.py`、`/api/users`、`v1.2.3`，Enter 後 commit_text 完全相同。`never_completes_prefix` 逐步輸入 `Pyt`，每個回應都不得包含尚未輸入的 `hon`，所有 raw 候選只能等於當下的原始文字。
-- [ ] **Step 2: 新增混打與操作 trace。** `replays_developer_sentence` 使用真實 backend，依序輸入 `g3m/4`、選取「使用」、Space、`Python`、Space、`d9 z8 `、選取「開發」、`c.42j0 `、選取「後端」、Space、`API`、Enter，合計得到 `使用 Python 開發後端 API`，trace 不含模式切換。選取 helper 必須在真實候選中找出文字，不能繞過引擎注入中文字。
-- [ ] **Step 3: 先鎖定編輯與邊界。** `backspace_reclassifies_without_duplicating`、`escape_closes_then_clears`、`first_tone_space_is_not_literal`、`empty_navigation_passes_through`、`shortcut_commits_once_then_passes_through`、`phonetic_punctuation_keeps_zhuyin` 分別斷言 spec 的 Backspace／Escape／Space／快捷鍵行為；有組字時 Left／Right／Tab 先 commit 且 handled=false。
-- [ ] **Step 4: 執行測試確認失敗。** `cargo test -p quickinput-core --test mixed_input --test editing`；預期缺少狀態機或結果不符。
-- [ ] **Step 5: 實作模型、辨識器與 engine。** 每個 session 保存原始事件，Backspace 從事件歷史重算；只在明確邊界確認。依 spec 保留注音、英文雙解讀與 raw fallback；候選排序採合法性、完整技術詞命中、字典詞頻，Task 3 再疊加個人選字次數。dictionary 前綴不產生後綴。管理詞彙事件在本 task 先回報 unsupported，Task 3 實作其行為。
-- [ ] **Step 6: 驗證。** 上述兩個 test targets 全部 PASS，再跑 `cargo test -p quickinput-core` 確認真實注音測試仍通過。加入 UTF-16 斷言：若 preedit 為 `你API`，selection 為 `{location: 4, length: 0}`，不得使用 UTF-8 長度 6。
-- [ ] **Step 7: 提交本 task。** `git add crates/quickinput-core resources/english-terms.txt`，`git commit -m "feat: implement mixed zhuyin and literal English input"`。
+- [x] **Step 1: 新增資料驅動驗收。** `preserves_english_exactly` 逐字送入 `Python`、`python`、`API`、`api`、`userId`、`getUserById`、`main.py`、`/api/users`、`v1.2.3`，Enter 後 commit_text 完全相同。`never_completes_prefix` 逐步輸入 `Pyt`，每個回應都不得包含尚未輸入的 `hon`，所有 raw 候選只能等於當下的原始文字。
+- [x] **Step 2: 新增混打與操作 trace。** `replays_developer_sentence` 使用真實 backend，依序輸入 `g3m/4`、選取「使用」、Space、`Python`、Space、`d9 z8 `、選取「開發」、`c.42j0 `、選取「後端」、Space、`API`、Enter，合計得到 `使用 Python 開發後端 API`，trace 不含模式切換。選取 helper 必須在真實候選中找出文字，不能繞過引擎注入中文字。
+- [x] **Step 3: 先鎖定編輯與邊界。** `backspace_reclassifies_without_duplicating`、`escape_closes_then_clears`、`first_tone_space_is_not_literal`、`empty_navigation_passes_through`、`shortcut_commits_once_then_passes_through`、`phonetic_punctuation_keeps_zhuyin` 分別斷言 spec 的 Backspace／Escape／Space／快捷鍵行為；有組字時 Left／Right／Tab 先 commit 且 handled=false。
+- [x] **Step 4: 執行測試確認失敗。** `cargo test -p quickinput-core --test mixed_input --test editing`；預期缺少狀態機或結果不符。
+- [x] **Step 5: 實作模型、辨識器與 engine。** 每個 session 保存原始事件，Backspace 從事件歷史重算；只在明確邊界確認。依 spec 保留注音、英文雙解讀與 raw fallback；候選排序採合法性、完整技術詞命中、字典詞頻，Task 3 再疊加個人選字次數。dictionary 前綴不產生後綴。管理詞彙事件在本 task 先回報 unsupported，Task 3 實作其行為。
+- [x] **Step 6: 驗證。** 上述兩個 test targets 全部 PASS，再跑 `cargo test -p quickinput-core` 確認真實注音測試仍通過。加入 UTF-16 斷言：若 preedit 為 `你API`，selection 為 `{location: 4, length: 0}`，不得使用 UTF-8 長度 6。
+- [x] **Step 7: 提交本 task。** `git add crates/quickinput-core resources/english-terms.txt`，`git commit -m "feat: implement mixed zhuyin and literal English input"`。
 
 ### Task 3: 個人詞庫與非阻塞持久化
 
@@ -112,12 +112,12 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - 增加 `choice_count(&self, reading: &str, text: &str) -> u64`，只讀記憶體快取。`flush()` 等待先前排入 writer 的操作完成，供測試與關閉使用，不在逐鍵路徑呼叫。
 - 完成 InputEvent 的三個英文詞彙管理事件；list 回填 english_terms，add／remove 從下一個 token 生效。
 
-- [ ] **Step 1: 寫持久化測試。** `persists_terms_after_reopen` 加入 `MyBackend`、flush、關閉重開後仍存在；`normalizes_matching_without_changing_output` 加入 Python 後輸入 python 仍得到 python；`learns_choices` 選過的中文候選提高相同 reading 的排序；`unwritable_store_keeps_typing` 斷言資料庫不能建立時仍可輸入，回應含明確錯誤狀態。
-- [ ] **Step 2: 加入寫入與驗證邊界。** 空白 term、含空格 term 與超過 128 ASCII 字元的 term 回報錯誤；允許 `C++`、`Node.js`、`user_id`。SQL 使用參數綁定。`queued_writes_do_not_block_key_path` 用受控 writer barrier 證明 handle(key) 在 writer 暫停時仍返回，避免只靠時間測試。`shared_terms_apply_on_next_token` 以兩個 Engine 共用同一資料路徑：A 新增詞彙後，B 的既有 token 不變，下一 token 使用新詞彙。
-- [ ] **Step 3: 跑 `cargo test -p quickinput-core --test user_store` 確認失敗。**
-- [ ] **Step 4: 實作兩張表、記憶體快取與單一背景 writer。** `english_terms(term TEXT NOT NULL, normalized TEXT PRIMARY KEY)`、`choices(reading TEXT NOT NULL, text TEXT NOT NULL, count INTEGER NOT NULL, last_used INTEGER NOT NULL, PRIMARY KEY(reading,text))`。同程序內以正規化資料路徑共用底層 Arc store，所有 engine／settings 共用詞庫 cache 與 writer，每個 token 開始時取得詞庫快照。開啟失敗時保持記憶體模式，不刪除或覆寫損壞資料；只在確認中文候選時記錄字詞選擇，不儲存整句。
-- [ ] **Step 5: 驗證。** user_store tests 及 `cargo test -p quickinput-core` 全部 PASS。檢查排序只影響候選，不改寫已確認文字。
-- [ ] **Step 6: 提交本 task。** `git add crates/quickinput-core Cargo.lock`，`git commit -m "feat: add local dictionary and background persistence"`。
+- [x] **Step 1: 寫持久化測試。** `persists_terms_after_reopen` 加入 `MyBackend`、flush、關閉重開後仍存在；`normalizes_matching_without_changing_output` 加入 Python 後輸入 python 仍得到 python；`learns_choices` 選過的中文候選提高相同 reading 的排序；`unwritable_store_keeps_typing` 斷言資料庫不能建立時仍可輸入，回應含明確錯誤狀態。
+- [x] **Step 2: 加入寫入與驗證邊界。** 空白 term、含空格 term 與超過 128 ASCII 字元的 term 回報錯誤；允許 `C++`、`Node.js`、`user_id`。SQL 使用參數綁定。`queued_writes_do_not_block_key_path` 用受控 writer barrier 證明 handle(key) 在 writer 暫停時仍返回，避免只靠時間測試。`shared_terms_apply_on_next_token` 以兩個 Engine 共用同一資料路徑：A 新增詞彙後，B 的既有 token 不變，下一 token 使用新詞彙。
+- [x] **Step 3: 跑 `cargo test -p quickinput-core --test user_store` 確認失敗。**
+- [x] **Step 4: 實作兩張表、記憶體快取與單一背景 writer。** `english_terms(term TEXT NOT NULL, normalized TEXT PRIMARY KEY)`、`choices(reading TEXT NOT NULL, text TEXT NOT NULL, count INTEGER NOT NULL, last_used INTEGER NOT NULL, PRIMARY KEY(reading,text))`。同程序內以正規化資料路徑共用底層 Arc store，所有 engine／settings 共用詞庫 cache 與 writer，每個 token 開始時取得詞庫快照。開啟失敗時保持記憶體模式，不刪除或覆寫損壞資料；只在確認中文候選時記錄字詞選擇，不儲存整句。
+- [x] **Step 5: 驗證。** user_store tests 及 `cargo test -p quickinput-core` 全部 PASS。檢查排序只影響候選，不改寫已確認文字。
+- [x] **Step 6: 提交本 task。** `git add crates/quickinput-core Cargo.lock`，`git commit -m "feat: add local dictionary and background persistence"`。
 
 ### Task 4: 可被 Swift 安全呼叫的 C ABI
 
@@ -128,12 +128,12 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - staticlib 名稱 `quickinput_ffi`。C header 僅公開 spec 的 `QiEngine`、`QiBuffer` 與 create／handle_event／buffer_free／destroy 四個函式，加入 `stdint.h`、`stddef.h`、C++ extern C guard。
 - `scripts/build-core.sh` 建置 host arm64 release，固定輸出 `target/release/libquickinput_ffi.a`；Swift 由此連結，不能假設 Rust dylib ABI 穩定。
 
-- [ ] **Step 1: 新增 ABI round-trip 測試。** create 使用真實 resource_dir 與暫存 user_data_dir；送 version 1 JSON、讀取 response、free buffer、destroy engine。`ffi_malformed_requests_are_errors` 覆蓋未知 version、壞 JSON、錯誤候選 index、NULL engine、NULL bytes 但 len 非 0；error_out 和空 buffer 依 spec 處理。
-- [ ] **Step 2: 新增生命週期與字串測試。** 反覆 1,000 次 create／handle／free／destroy；UTF-8 中文與包含 JSON escape 的字串能完整解碼；測試專用注入點造成 panic 後，ABI 回報錯誤且 engine 停用，後續請求不繼續使用部分更新狀態。
-- [ ] **Step 3: 跑 `cargo test -p quickinput-ffi --test ffi_contract`，確認未實作時失敗。**
-- [ ] **Step 4: 實作 ABI。** 每個入口檢查允許的 NULL／len 組合與有界輸入（請求最多 64 KiB）；有效 pointer／len 是呼叫端前提，無法驗證任意野指標。catch_unwind 不跨 ABI，回傳 Rust 擁有的 byte buffer；只用 qi_buffer_free 歸還。建立失敗不可返回看似有效的空引擎。
-- [ ] **Step 5: 驗證。** `cargo test --workspace`、`./scripts/build-core.sh` 全部成功；用 `nm -gU target/release/libquickinput_ffi.a` 確認四個 qi_ symbols 存在。列出 Rust 所需 native link libraries，讓 SPM 連結時明確設定；不直接猜測整份連結旗標。
-- [ ] **Step 6: 提交本 task。** `git add Cargo.toml Cargo.lock crates/quickinput-ffi scripts/build-core.sh`，`git commit -m "feat: expose mixed input engine through owned C ABI"`。
+- [x] **Step 1: 新增 ABI round-trip 測試。** create 使用真實 resource_dir 與暫存 user_data_dir；送 version 1 JSON、讀取 response、free buffer、destroy engine。`ffi_malformed_requests_are_errors` 覆蓋未知 version、壞 JSON、錯誤候選 index、NULL engine、NULL bytes 但 len 非 0；error_out 和空 buffer 依 spec 處理。
+- [x] **Step 2: 新增生命週期與字串測試。** 反覆 1,000 次 create／handle／free／destroy；UTF-8 中文與包含 JSON escape 的字串能完整解碼；測試專用注入點造成 panic 後，ABI 回報錯誤且 engine 停用，後續請求不繼續使用部分更新狀態。
+- [x] **Step 3: 跑 `cargo test -p quickinput-ffi --test ffi_contract`，確認未實作時失敗。**
+- [x] **Step 4: 實作 ABI。** 每個入口檢查允許的 NULL／len 組合與有界輸入（請求最多 64 KiB）；有效 pointer／len 是呼叫端前提，無法驗證任意野指標。catch_unwind 不跨 ABI，回傳 Rust 擁有的 byte buffer；只用 qi_buffer_free 歸還。建立失敗不可返回看似有效的空引擎。
+- [x] **Step 5: 驗證。** `cargo test --workspace`、`./scripts/build-core.sh` 全部成功；用 `nm -gU target/release/libquickinput_ffi.a` 確認四個 qi_ symbols 存在。列出 Rust 所需 native link libraries，讓 SPM 連結時明確設定；不直接猜測整份連結旗標。
+- [x] **Step 6: 提交本 task。** `git add Cargo.toml Cargo.lock crates/quickinput-ffi scripts/build-core.sh`，`git commit -m "feat: expose mixed input engine through owned C ABI"`。
 
 ### Task 5: Swift bridge 與 InputMethodKit 工作階段
 
@@ -146,12 +146,12 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - `@MainActor final class SessionCoordinator`：`init(engine: EngineSession, client: any TextClient)`、`handle(_ event: InputEvent) -> Bool`、`commitComposition()`、`deactivate()`；擁有原 client，不查詢全域目前焦點。
 - `@objc(QuickInputController)` 的 InputController 整合 IMK，初始化一個 coordinator。native IMK callback 若沒有 actor annotation，以明確主執行緒 adapter 轉交，不把 Rust handle 標成任意 Sendable。
 
-- [ ] **Step 1: 建立 bridge 整合測試。** `testRealRustRoundTrip` 呼叫真正 staticlib 完成 Python 原樣輸入；`testFFIBuffersAreReleasedOnDecodeFailure` 用受控 ABI fixture 證明錯誤路徑也 free；`testMarkedRangeUsesUTF16` 驗證中文及非 BMP 字元的範圍。
-- [ ] **Step 2: 寫 coordinator 測試。** fake TextClient 記錄所有 commit／marked 操作；`testCommitThenDeactivateCommitsOnce`、`testDeactivateThenCommitCommitsOnce`、`testRepeatedDeactivateCommitsOnce`、`testTwoClientsNeverShareComposition`、`testInvalidClientNeverReceivesAnotherClientsText` 覆蓋 spec 的生命週期。`testShortcutReturnsFalseAfterCommit` 斷言先送字、清 marked text，再交還快捷鍵。
-- [ ] **Step 3: 執行 `swift test --package-path macos`，確認缺少 bridge／coordinator 的測試失敗。** SPM 的 executable target 只包含 IME 啟動程式；library／tests 不啟動 IMKServer，避免測試期間註冊輸入法。
-- [ ] **Step 4: 實作 Codable bridge、coordinator 與 native adapter。** 新增文字只從 event.characters 取得，保留 Shift 大小寫；修飾鍵及控制鍵依 spec 正規化。每個回應先 insert commit，再 setMarkedText，再處理 handled。開啟 `IMKServer` 所用連線名稱、bundle ID 與 controller runtime name 必須和 Task 7 的 Info.plist 一致。字典載入失敗顯示可辨識錯誤，不假裝成功啟動。
-- [ ] **Step 5: 驗證。** `./scripts/build-core.sh` 後 `swift test --package-path macos`、`swift build --package-path macos -c release` 成功。若 CLT 缺少特定 XCTest／SDK 功能，記錄實際錯誤再補所需工具，不先要求安裝完整 Xcode。
-- [ ] **Step 6: 提交本 task。** `git add macos/Package.swift macos/Sources macos/Tests`，`git commit -m "feat: integrate Rust engine with Swift InputMethodKit host"`。
+- [x] **Step 1: 建立 bridge 整合測試。** `testRealRustRoundTrip` 呼叫真正 staticlib 完成 Python 原樣輸入；`testFFIBuffersAreReleasedOnDecodeFailure` 用受控 ABI fixture 證明錯誤路徑也 free；`testMarkedRangeUsesUTF16` 驗證中文及非 BMP 字元的範圍。
+- [x] **Step 2: 寫 coordinator 測試。** fake TextClient 記錄所有 commit／marked 操作；`testCommitThenDeactivateCommitsOnce`、`testDeactivateThenCommitCommitsOnce`、`testRepeatedDeactivateCommitsOnce`、`testTwoClientsNeverShareComposition`、`testInvalidClientNeverReceivesAnotherClientsText` 覆蓋 spec 的生命週期。`testShortcutReturnsFalseAfterCommit` 斷言先送字、清 marked text，再交還快捷鍵。
+- [x] **Step 3: 執行 `swift test --package-path macos`，確認缺少 bridge／coordinator 的測試失敗。** SPM 的 executable target 只包含 IME 啟動程式；library／tests 不啟動 IMKServer，避免測試期間註冊輸入法。
+- [x] **Step 4: 實作 Codable bridge、coordinator 與 native adapter。** 新增文字只從 event.characters 取得，保留 Shift 大小寫；修飾鍵及控制鍵依 spec 正規化。每個回應先 insert commit，再 setMarkedText，再處理 handled。開啟 `IMKServer` 所用連線名稱、bundle ID 與 controller runtime name 必須和 Task 7 的 Info.plist 一致。字典載入失敗顯示可辨識錯誤，不假裝成功啟動。
+- [x] **Step 5: 驗證。** `./scripts/build-core.sh` 後 `swift test --package-path macos`、`swift build --package-path macos -c release` 成功。若 CLT 缺少特定 XCTest／SDK 功能，記錄實際錯誤再補所需工具，不先要求安裝完整 Xcode。
+- [x] **Step 6: 提交本 task。** `git add macos/Package.swift macos/Sources macos/Tests`，`git commit -m "feat: integrate Rust engine with Swift InputMethodKit host"`。
 
 ### Task 6: 原生候選與最小詞庫設定
 
@@ -162,11 +162,11 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - `SettingsController.show()`，使用獨立 EngineSession 執行 list／add／remove 英文辨識詞彙，不借用活動組字 session。
 - coordinator 增加唯讀 `presentation` 與 `onPresentationChange`，讓候選視窗只呈現 Rust 回應，不另做中英判斷。
 
-- [ ] **Step 1: 新增候選資料與幾何測試。** `testOnlyTypedEnglishIsPresented` 斷言 raw 候選只有已輸入內容；`testPanelFitsVisibleFrame` 覆蓋螢幕右下角與多螢幕負座標；`testClosingCandidatesKeepsPreedit` 確認第一次 Escape 不清除組字。
-- [ ] **Step 2: 跑 `swift test --package-path macos --filter CandidatePresentationTests` 確認尚未實作時失敗。**
-- [ ] **Step 3: 實作 NSPanel 與設定。** panel 使用 nonactivating 樣式，不啟用 app、不搶主文字欄位焦點；由 candidates_visible 決定是否顯示，候選變化只更新必要內容。SwiftUI 設定只呈現「英文辨識詞彙」列表及新增／刪除，顯示本機儲存錯誤，不出現英文補全功能或開關。幾何計算抽成可測的純函式，鍵盤行為維持由 Rust 決定。
-- [ ] **Step 4: 驗證。** Swift tests 全通過；實際啟動開發 app 驗證候選操作不改變輸入焦點、關閉設定不終止 IME。尚未安裝輸入來源前，只檢查可安全獨立顯示的 UI，真正 IMK 操作留到 Task 7。
-- [ ] **Step 5: 提交本 task。** `git add macos/Sources macos/Tests`，`git commit -m "feat: add native candidates and English recognition settings"`。
+- [x] **Step 1: 新增候選資料與幾何測試。** `testOnlyTypedEnglishIsPresented` 斷言 raw 候選只有已輸入內容；`testPanelFitsVisibleFrame` 覆蓋螢幕右下角與多螢幕負座標；`testClosingCandidatesKeepsPreedit` 確認第一次 Escape 不清除組字。
+- [x] **Step 2: 跑 `swift test --package-path macos --filter CandidatePresentationTests` 確認尚未實作時失敗。**
+- [x] **Step 3: 實作 NSPanel 與設定。** panel 使用 nonactivating 樣式，不啟用 app、不搶主文字欄位焦點；由 candidates_visible 決定是否顯示，候選變化只更新必要內容。SwiftUI 設定只呈現「英文辨識詞彙」列表及新增／刪除，顯示本機儲存錯誤，不出現英文補全功能或開關。幾何計算抽成可測的純函式，鍵盤行為維持由 Rust 決定。
+- [x] **Step 4: 驗證。** Swift tests 全通過；實際啟動開發 app 驗證候選操作不改變輸入焦點、關閉設定不終止 IME。尚未安裝輸入來源前，只檢查可安全獨立顯示的 UI，真正 IMK 操作留到 Task 7。
+- [x] **Step 5: 提交本 task。** `git add macos/Sources macos/Tests`，`git commit -m "feat: add native candidates and English recognition settings"`。
 
 ### Task 7: 開發 app bundle、安裝指令與實際驗收
 
@@ -177,12 +177,12 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 - bundle ID `dev.quickinput.inputmethod`、executable `QuickInputIME`、InputMethodConnectionName `QuickInput_Connection`、InputMethodServerControllerClass `QuickInputController`、LSUIElement=true、NSPrincipalClass=NSApplication、最低系統 13.0；語言設定為 zh-Hant，字元支援 Hant／Latn。
 - `./scripts/install-dev.sh` 僅在使用者明確執行時安裝至 `~/Library/Input Methods/QuickInput.app`；不改預設、不自動切換、不 kill 程序；若已有安裝先保留帶時間戳備份。升級若需要登出登入，清楚列在 README。
 
-- [ ] **Step 1: 實作 bundle 腳本與開發安裝腳本。** bundle 包含 executable、Info.plist、編譯字典、英文詞表、notices；Contents/Resources 保留與專案 resources 相同結構，字典放在其下 dictionaries/generated、英文詞表放在其下 english-terms.txt。本機開發採 ad hoc 簽署；不要聲稱已通過 Developer ID 公證或可直接公開發行。C ABI staticlib 的連結不能依賴工作資料夾的絕對路徑。
-- [ ] **Step 2: 驗證產物本身。** 執行 `./scripts/build-app.sh`、`plutil -lint dist/QuickInput.app/Contents/Info.plist`、`codesign --verify --deep --strict dist/QuickInput.app`、`otool -L dist/QuickInput.app/Contents/MacOS/QuickInputIME`；確認沒有 `/opt/homebrew`、工作目錄或 target 下 dylib 的執行期依賴。
-- [ ] **Step 3: 跑完整且必要的自動檢查。** `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`swift test --package-path macos`。新增 ignored release latency test，在字典 warm-up 後量測固定 trace：`cargo test -p quickinput-core --release --test latency -- --ignored --nocapture`，記錄樣本數、p95 與環境；目標 p95 < 10 ms，未達成如實記錄並定位瓶頸。
+- [x] **Step 1: 實作 bundle 腳本與開發安裝腳本。** bundle 包含 executable、Info.plist、編譯字典、英文詞表、notices；Contents/Resources 保留與專案 resources 相同結構，字典放在其下 dictionaries/generated、英文詞表放在其下 english-terms.txt。本機開發採 ad hoc 簽署；不要聲稱已通過 Developer ID 公證或可直接公開發行。C ABI staticlib 的連結不能依賴工作資料夾的絕對路徑。
+- [x] **Step 2: 驗證產物本身。** 執行 `./scripts/build-app.sh`、`plutil -lint dist/QuickInput.app/Contents/Info.plist`、`codesign --verify --deep --strict dist/QuickInput.app`、`otool -L dist/QuickInput.app/Contents/MacOS/QuickInputIME`；確認沒有 `/opt/homebrew`、工作目錄或 target 下 dylib 的執行期依賴。
+- [x] **Step 3: 跑完整且必要的自動檢查。** `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`swift test --package-path macos`。新增 ignored release latency test，在字典 warm-up 後量測固定 trace：`cargo test -p quickinput-core --release --test latency -- --ignored --nocapture`，記錄樣本數、p95 與環境；目標 p95 < 10 ms，未達成如實記錄並定位瓶頸。
 - [ ] **Step 4: 完成本機啟用與真實 App 驗收。** 安裝及輸入來源切換由使用者明確執行，不在 build/test 中附帶操作。取得使用者啟用後，在 TextEdit、Safari 文字欄位與 VS Code，輸入完整例句，測試英文大小寫、第一聲空白、選字、Backspace、Escape、Cmd+C／Cmd+V、Tab、切換 App、候選視窗邊緣定位。逐項記錄 PASS／FAIL／未測試與版本；未獲得系統 UI 操作或實際啟用時，保留該項為未測試，不宣稱完整驗收。
-- [ ] **Step 5: 寫使用說明及限制。** README 說明建置、資料來源、安裝、加入輸入來源、還原備份與移除；公開發行還需 Developer ID、公證及第三方授權交付。列出未分隔的中英歧義、未知英文 fallback 與首版不支援項目，不用示範硬編碼掩蓋限制。
-- [ ] **Step 6: 提交本 task。** `git add macos/Resources scripts docs/validation.md README.md THIRD_PARTY_NOTICES.md crates/quickinput-core/tests/latency.rs .gitignore`，`git commit -m "build: package development input method and document validation"`。
+- [x] **Step 5: 寫使用說明及限制。** README 說明建置、資料來源、安裝、加入輸入來源、還原備份與移除；公開發行還需 Developer ID、公證及第三方授權交付。列出未分隔的中英歧義、未知英文 fallback 與首版不支援項目，不用示範硬編碼掩蓋限制。
+- [x] **Step 6: 提交本 task。** `git add macos/Resources scripts docs/validation.md README.md THIRD_PARTY_NOTICES.md crates/quickinput-core/tests/latency.rs .gitignore`，`git commit -m "build: package development input method and document validation"`。
 
 ## 計畫自我檢查
 
@@ -195,4 +195,4 @@ THIRD_PARTY_NOTICES.md / README.md             相依來源、建置、安裝與
 
 ## 執行交接
 
-設計已完成一次獨立 builder check，缺口已修正；計畫已按 spec 自我檢查。下一步請使用者審閱本文件並選擇執行方式；在審閱前不開始產品程式碼、相依安裝或系統輸入法設定。
+設計已完成一次獨立 builder check，缺口已修正；計畫已按 spec 自我檢查。使用者已於同日以「開發」授權本對話依序實作；開發與自動檢查已執行，系統輸入來源的手動啟用與真實 App 驗收仍待使用者操作。

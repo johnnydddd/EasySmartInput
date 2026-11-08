@@ -55,6 +55,7 @@ struct SettingsView: View {
                         Button { model.remove(term) } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).accessibilityLabel("刪除 " + term)
                     }
+                    .accessibilityElement(children: .contain)
                 }
             }.frame(minHeight: 220)
             if let error = model.error { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }

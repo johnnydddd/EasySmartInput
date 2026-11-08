@@ -25,15 +25,17 @@ final class PreviewController: NSObject, NSWindowDelegate {
         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     private let textView = PreviewTextView()
     private let panel = CandidatePanel()
-    private let settings = SettingsController()
+    private var settings: SettingsController?
     private var coordinator: SessionCoordinator?
 
     func show() throws {
+        configureMenus()
         let override = ProcessInfo.processInfo.environment["QUICKINPUT_RESOURCES"]
         guard let resources = override.map({ URL(fileURLWithPath: $0) }) ?? Bundle.main.resourceURL else {
             throw QuickInputError.engine("Missing preview resources")
         }
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("QuickInputPreview")
+        settings = SettingsController(resourceDirectory: resources, userDataDirectory: data)
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
         let coordinator = SessionCoordinator(engine: engine, client: textView)
         self.coordinator = coordinator
@@ -64,6 +66,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.documentView = textView
         textView.isRichText = false
+        textView.allowsUndo = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
@@ -103,7 +106,28 @@ final class PreviewController: NSObject, NSWindowDelegate {
     @objc private func showSettings() {
         coordinator?.commitComposition()
         panel.hide()
-        settings.show()
+        settings?.show()
+    }
+    private func configureMenus() {
+        let menu = NSMenu()
+        let applicationItem = NSMenuItem()
+        let applicationMenu = NSMenu(title: "QuickInput Preview")
+        applicationMenu.addItem(withTitle: "結束 QuickInput 測試", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        applicationItem.submenu = applicationMenu
+        menu.addItem(applicationItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "編輯")
+        edit.addItem(withTitle: "復原", action: NSSelectorFromString("undo:"), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "重做", action: NSSelectorFromString("redo:"), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "剪下", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷貝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "貼上", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全選", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        menu.addItem(editItem)
+        NSApp.mainMenu = menu
     }
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
 }

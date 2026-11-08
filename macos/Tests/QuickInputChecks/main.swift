@@ -148,6 +148,22 @@ struct QuickInputChecks {
                 if code == 49 { try expect(r.preedit == "開" && r.commitText == nil, "Tone-space mapping is incorrect") }
             }
         }
+        try run("testBopomofoKeyboardEventsUsePhysicalQWERTY") {
+            let e = try engine()
+            for (text, code) in [("ㄕ", UInt16(5)), ("ˇ", UInt16(20))] {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+                _ = try e.handle(InputEventMapper.convert(event)!)
+            }
+            let r = try e.handle(.key(.down))
+            try expect(r.candidatesVisible && r.candidates.contains { $0.text == "使" }, "Existing Bopomofo keyboard layout bypassed the Rust engine")
+            let unicode = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "あ",
+                charactersIgnoringModifiers: "あ", isARepeat: false, keyCode: 0)!
+            let pass = try e.handle(InputEventMapper.convert(unicode)!)
+            try expect(!pass.handled, "Unrelated Unicode text was rewritten")
+        }
         print("Swift checks: \(passed) passed")
     }
 }

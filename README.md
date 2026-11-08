@@ -1,0 +1,99 @@
+# QuickInput
+
+macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人詞庫；Swift 負責 InputMethodKit、候選視窗與設定。
+
+英文使用半形、保留原始大小寫，不提供英文補全或自動改寫。第一版以程式開發敘述為主要情境，例如「使用 Python 開發後端 API」。
+
+## 先試用
+
+建置後開啟 `dist/QuickInput Preview.app`，可直接在本機測試視窗輸入；它不會安裝或切換系統輸入來源。這個視窗使用真實 Rust 核心及原生 NSTextView，不能取代其他 App 的系統輸入法相容性驗收。
+
+## 建置
+
+需求：Apple Silicon Mac、Command Line Tools／Swift 6.2、Rust。此次實際建置環境為 macOS 26.2、Swift 6.2.1、Rust 1.99.1。程式設定最低 macOS 13，但尚未在 macOS 13 實機驗證。
+
+```sh
+./scripts/build-app.sh
+```
+
+產出：
+
+- `dist/QuickInput.app`：系統輸入法，安裝後使用。
+- `dist/QuickInput Preview.app`：直接開啟的本機測試工具。
+
+初次建置會下載固定版本、經 SHA-256 驗證的官方酷音原始碼及詞庫，並使用官方工具編譯字典。一般打字不需要網路或 Homebrew，app 內已包含執行期字典。兩個 app 都只有本機開發用的 ad hoc 簽署，尚未完成 Apple 公證。
+
+## 安裝系統輸入法
+
+確認要安裝後，在專案目錄自行執行：
+
+```sh
+./scripts/install-dev.sh
+```
+
+它會複製至 `~/Library/Input Methods/QuickInput.app`，遇到舊版先備份；不切換輸入來源、不變更預設鍵盤、不終止現有輸入法程序。
+
+接著到「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」尋找 QuickInput／繁體中文。若尚未出現，登出再登入後重試。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
+
+升級時先切到其他輸入來源，再執行安裝。若仍使用舊程式，登出再登入。還原時移開新版，再將帶時間戳的備份改回 QuickInput.app；移除時先移除系統設定中的輸入來源，再用 Finder 將已安裝 app 移到垃圾桶。個人詞庫不會隨 app 被刪除。
+
+## 操作
+
+| 操作 | 行為 |
+|---|---|
+| 大千式注音按鍵 | 注音組字、中文候選 |
+| 英文或程式識別字 | 原樣保留半形與大小寫 |
+| 注音尚缺聲調時按 Space | 第一聲 |
+| 完整中文或英文 token 按 Space | 確認文字並加入一個半形空白 |
+| 有組字時按 Enter | 確認目前解讀，不加換行 |
+| Down／Up | 開啟或移動候選 |
+| 候選開啟時按 Escape | 關閉候選，保留組字 |
+| 再按 Escape | 清除尚未確認的組字 |
+| Backspace | 回退一個原始按鍵並重新辨識 |
+| 有組字時按 Left／Right／Tab 或快捷鍵 | 先確認目前文字，再交還原 App |
+
+沒有組字時，空白、Enter、Tab、方向鍵與刪除鍵都交還原 App。第一版不使用數字鍵選字，以免和注音聲調衝突。
+
+例句可重播如下，`␠` 表示 Space：
+
+1. `g3m/4` → 使用 → Enter → ␠
+2. `Python` → ␠
+3. `d9␠z8␠` → 開發 → Enter
+4. `c.42j0␠` → 後端 → Enter → ␠
+5. `API` → Enter
+
+結果：`使用 Python 開發後端 API`，不含中英模式切換。
+
+## 個人詞庫與資料
+
+從輸入法選單開啟「QuickInput 設定…」，管理英文辨識詞彙。詞彙比對忽略大小寫，但送出文字仍維持原始輸入；新增詞彙從下一個 token 生效。
+
+- 正式輸入法資料：`~/Library/Application Support/QuickInput/user.sqlite3`。
+- 本機測試資料：系統暫存目錄下的 `QuickInputPreview/user.sqlite3`。
+- 儲存內容：個人英文詞彙與中文選字頻率，不記錄逐鍵紀錄或整段句子。
+- SQLite 寫入由背景 writer 執行；無法儲存時仍可在記憶體模式輸入，錯誤狀態可在設定中查看。
+
+## 驗證
+
+```sh
+~/.cargo/bin/cargo test --workspace
+~/.cargo/bin/cargo fmt --check
+~/.cargo/bin/cargo clippy --workspace --all-targets -- -D warnings
+./scripts/test-swift.sh
+~/.cargo/bin/cargo test -p quickinput-core --release --test latency -- --ignored --nocapture
+```
+
+Swift 驗證採可執行的 contract checks，因此只有 Command Line Tools 也可執行，不需要先安裝完整 Xcode／XCTest。
+
+實測結果及尚未驗證的項目見 [docs/validation.md](docs/validation.md)。
+
+## 第一版限制
+
+- 只提供 Apple Silicon 建置；Intel 與其他平台尚未支援。
+- 以空白、聲調與 Enter 等邊界辨識。任意不分隔的中英字串仍可能有歧義。
+- 未知英文若也像合法注音，可能需要選取原始半形候選，或加入個人英文辨識詞庫。
+- 第一版只支援組字尾端輸入／刪除，單段組字最多保留 128 個按鍵事件；更長內容分段確認。
+- 目前尚未透過已啟用的系統輸入來源，在 TextEdit、Safari、VS Code 完成人工相容性驗收。
+- 公開發行前，仍需完成 Developer ID、公證、第三方授權交付與不同 macOS 版本測試。
+
+第三方來源與授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，設計與實作計畫位於 `docs/superpowers/`。

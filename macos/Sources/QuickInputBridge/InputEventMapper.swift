@@ -17,8 +17,30 @@ public enum InputEventMapper {
         default: key = .character
         }
         let flags = event.modifierFlags
-        return .key(key, text: event.characters ?? "",
+        var text = event.characters ?? ""
+        // Another active Bopomofo layout can expose phonetic glyphs rather than
+        // Latin characters. Normalize only those glyphs, using our declared
+        // physical QWERTY layout; arbitrary Unicode and paste remain untouched.
+        let phonetic = !text.isEmpty && text.unicodeScalars.allSatisfy {
+            (0x3100...0x312f).contains($0.value) || [0x02ca, 0x02c7, 0x02cb, 0x02d9].contains($0.value)
+        }
+        if key == .character, phonetic, let pair = qwerty[event.keyCode] {
+            text = flags.contains(.shift) ? pair.1 : pair.0
+            if flags.contains(.capsLock), text.count == 1, text.first?.isLetter == true { text = text.uppercased() }
+        }
+        return .key(key, text: text,
             modifiers: .init(shift: flags.contains(.shift), command: flags.contains(.command),
                              control: flags.contains(.control), option: flags.contains(.option)))
     }
+    private static let qwerty: [UInt16: (String, String)] = [
+        0: ("a","A"), 1: ("s","S"), 2: ("d","D"), 3: ("f","F"), 4: ("h","H"), 5: ("g","G"),
+        6: ("z","Z"), 7: ("x","X"), 8: ("c","C"), 9: ("v","V"), 11: ("b","B"),
+        12: ("q","Q"), 13: ("w","W"), 14: ("e","E"), 15: ("r","R"), 16: ("y","Y"), 17: ("t","T"),
+        18: ("1","!"), 19: ("2","@"), 20: ("3","#"), 21: ("4","$"), 22: ("6","^"), 23: ("5","%"),
+        24: ("=","+"), 25: ("9","("), 26: ("7","&"), 27: ("-","_"), 28: ("8","*"), 29: ("0",")"),
+        30: ("]","}"), 31: ("o","O"), 32: ("u","U"), 33: ("[","{"), 34: ("i","I"), 35: ("p","P"),
+        37: ("l","L"), 38: ("j","J"), 39: ("'","\""), 40: ("k","K"), 41: (";",":"),
+        42: ("\\","|"), 43: (",","<"), 44: ("/","?"), 45: ("n","N"), 46: ("m","M"),
+        47: (".",">"), 50: ("`","~")
+    ]
 }

@@ -10,6 +10,9 @@ final class NativeTextClient: TextClient {
     init(_ client: AnyObject) { object = client }
     private var input: (any IMKTextInput)? { object as? any IMKTextInput }
     var isValid: Bool { input != nil }
+    func useQWERTYKeyboard() {
+        input?.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
+    }
     func insertText(_ text: String) {
         input?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
@@ -74,7 +77,7 @@ final class InputController: IMKInputController {
         }
     }
     override func activateServer(_ sender: Any!) {
-        MainActor.assumeIsolated { coordinator?.activate() }
+        MainActor.assumeIsolated { nativeClient?.useQWERTYKeyboard(); coordinator?.activate() }
     }
     override func commitComposition(_ sender: Any!) {
         MainActor.assumeIsolated { coordinator?.commitComposition() }
