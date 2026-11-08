@@ -1,0 +1,109 @@
+import AppKit
+import QuickInputBridge
+
+@MainActor
+private final class PreviewTextView: NSTextView, TextClient {
+    weak var coordinator: SessionCoordinator?
+    var isValid: Bool { window != nil }
+    func insertText(_ text: String) {
+        super.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+    func setMarkedText(_ text: String, selection: NSRange) {
+        super.setMarkedText(text, selectedRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+    override func keyDown(with event: NSEvent) {
+        if let input = InputEventMapper.convert(event), coordinator?.handle(input) == true { return }
+        super.keyDown(with: event)
+    }
+}
+
+/// Development preview uses a real NSTextView and the real Rust core.
+/// It does not register or select a system input source.
+@MainActor
+final class PreviewController: NSObject, NSWindowDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    private let textView = PreviewTextView()
+    private let panel = CandidatePanel()
+    private let settings = SettingsController()
+    private var coordinator: SessionCoordinator?
+
+    func show() throws {
+        let override = ProcessInfo.processInfo.environment["QUICKINPUT_RESOURCES"]
+        guard let resources = override.map({ URL(fileURLWithPath: $0) }) ?? Bundle.main.resourceURL else {
+            throw QuickInputError.engine("Missing preview resources")
+        }
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("QuickInputPreview")
+        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
+        let coordinator = SessionCoordinator(engine: engine, client: textView)
+        self.coordinator = coordinator
+        textView.coordinator = coordinator
+        panel.onSelect = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
+        coordinator.onPresentationChange = { [weak self] response in
+            guard let self else { return }
+            guard response.candidatesVisible else { self.panel.hide(); return }
+            let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
+            guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
+            self.panel.update(candidates: response.candidates, selectedIndex: response.selectedIndex,
+                              caretRect: caret, visibleFrame: screen.visibleFrame)
+        }
+        window.title = "QuickInput 本機測試"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let content = NSView()
+        let title = NSTextField(labelWithString: "注音與英文，連續輸入")
+        title.font = .systemFont(ofSize: 24, weight: .semibold)
+        let subtitle = NSTextField(labelWithString: "英文半形・保留大小寫・不補全")
+        subtitle.textColor = .secondaryLabelColor
+        let hint = NSTextField(wrappingLabelWithString: "使用大千式注音。向下鍵開啟候選、Enter 確認、Esc 返回。此視窗直接測試引擎，不會切換系統輸入法。")
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .secondaryLabelColor
+        let button = NSButton(title: "詞庫設定…", target: self, action: #selector(showSettings))
+        let scroll = NSScrollView()
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        scroll.documentView = textView
+        textView.isRichText = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.font = .systemFont(ofSize: 22)
+        textView.textContainerInset = NSSize(width: 16, height: 16)
+        textView.minSize = NSSize(width: 0, height: 240)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        for view in [title, subtitle, scroll, hint, button] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: content.topAnchor, constant: 26),
+            title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
+            button.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 22),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
+            scroll.bottomAnchor.constraint(equalTo: hint.topAnchor, constant: -14),
+            hint.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            hint.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            hint.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -22)
+        ])
+        window.contentView = content
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(textView)
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+    }
+    @objc private func showSettings() {
+        coordinator?.commitComposition()
+        panel.hide()
+        settings.show()
+    }
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+}

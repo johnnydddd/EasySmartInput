@@ -27,6 +27,8 @@ final class NativeTextClient: TextClient {
 final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
     var nativeClient: NativeTextClient?
+    var candidatePanel: CandidatePanel?
+    var settingsController: SettingsController?
     private let logger = Logger(subsystem: "dev.quickinput.inputmethod", category: "InputMethod")
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
@@ -41,7 +43,20 @@ final class InputController: IMKInputController {
                 let native = NativeTextClient(inputClient)
                 let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
                 nativeClient = native
-                coordinator = SessionCoordinator(engine: session, client: native)
+                let c = SessionCoordinator(engine: session, client: native)
+                let panel = CandidatePanel()
+                panel.onSelect = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
+                c.onPresentationChange = { [weak native] response in
+                    guard response.candidatesVisible, let native else { panel.hide(); return }
+                    let caret = native.caretRect()
+                    let screen = NSScreen.screens.first { $0.frame.intersects(caret) } ?? NSScreen.main
+                    guard let screen else { panel.hide(); return }
+                    panel.update(candidates: response.candidates, selectedIndex: response.selectedIndex,
+                                 caretRect: caret, visibleFrame: screen.visibleFrame)
+                }
+                candidatePanel = panel
+                settingsController = SettingsController()
+                coordinator = c
             } catch {
                 logger.error("Input engine initialization failed. Check bundled dictionary resources.")
             }
@@ -54,23 +69,8 @@ final class InputController: IMKInputController {
                 coordinator.cancel()
                 return false
             }
-            let key: InputKey
-            switch event.keyCode {
-            case 36, 76: key = .enter
-            case 48: key = .tab
-            case 49: key = .space
-            case 51: key = .backspace
-            case 53: key = .escape
-            case 123: key = .left
-            case 124: key = .right
-            case 125: key = .down
-            case 126: key = .up
-            default: key = .character
-            }
-            let flags = event.modifierFlags
-            return coordinator.handle(.key(key, text: event.characters ?? "",
-                modifiers: .init(shift: flags.contains(.shift), command: flags.contains(.command),
-                                 control: flags.contains(.control), option: flags.contains(.option))))
+            guard let input = InputEventMapper.convert(event) else { return false }
+            return coordinator.handle(input)
         }
     }
     override func activateServer(_ sender: Any!) {
@@ -81,5 +81,22 @@ final class InputController: IMKInputController {
     }
     override func deactivateServer(_ sender: Any!) {
         MainActor.assumeIsolated { coordinator?.deactivate() }
+    }
+    override func menu() -> NSMenu! {
+        var result: NSMenu!
+        MainActor.assumeIsolated {
+            let menu = NSMenu(title: "QuickInput")
+            let item = NSMenuItem(title: "QuickInput 設定…", action: #selector(showSettings), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+            result = menu
+        }
+        return result
+    }
+    @objc private func showSettings() {
+        MainActor.assumeIsolated {
+            coordinator?.commitComposition()
+            settingsController?.show()
+        }
     }
 }

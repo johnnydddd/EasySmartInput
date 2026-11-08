@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CQuickInput
 import QuickInputBridge
 
@@ -104,6 +105,48 @@ struct QuickInputChecks {
             do { _ = try EngineSession(resourceDirectory: temp, userDataDirectory: temp) }
             catch { rejected = true }
             try expect(rejected, "Missing resources accepted")
+        }
+        try run("testOnlyTypedEnglishIsPresented") {
+            let e = try engine()
+            var response = EngineResponse.empty
+            for c in "Pyt" { response = try e.handle(.key(.character, text: String(c))) }
+            try expect(response.preedit == "Pyt", "Prefix was expanded")
+            try expect(response.candidates.filter { $0.kind == "raw" }.allSatisfy { $0.text == "Pyt" }, "Unrequested English candidate")
+        }
+        try run("testPanelFitsVisibleFrame") {
+            for screen in [NSRect(x: 0, y: 0, width: 1920, height: 1080), NSRect(x: -1440, y: 0, width: 1440, height: 900)] {
+                let caret = NSRect(x: screen.maxX - 10, y: 5, width: 1, height: 20)
+                let frame = CandidateLayout.frame(caret: caret, screen: screen, size: NSSize(width: 360, height: 220))
+                try expect(screen.contains(frame), "Candidate panel escaped the visible screen")
+                try expect(frame.minY >= caret.maxY, "Bottom-edge candidate panel was not placed above caret")
+            }
+        }
+        try run("testClosingCandidatesKeepsPreedit") {
+            let e = try engine()
+            let client = RecordingClient()
+            let c = SessionCoordinator(engine: e, client: client)
+            type("su3", into: c)
+            let before = c.presentation.preedit
+            _ = c.handle(.key(.down))
+            try expect(c.presentation.candidatesVisible, "Candidate panel did not open")
+            _ = c.handle(.key(.escape))
+            try expect(!c.presentation.candidatesVisible && c.presentation.preedit == before, "Escape lost composition")
+        }
+        try run("testMacKeyMappingPreservesCaseAndToneSpace") {
+            let e = try engine()
+            let upper = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "P",
+                charactersIgnoringModifiers: "p", isARepeat: false, keyCode: 35)!
+            let response = try e.handle(InputEventMapper.convert(upper)!)
+            try expect(response.preedit == "P", "Shift case was lost")
+            _ = try e.handle(.reset)
+            for (text, code) in [("d", UInt16(2)), ("9", UInt16(25)), (" ", UInt16(49))] {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+                let r = try e.handle(InputEventMapper.convert(event)!)
+                if code == 49 { try expect(r.preedit == "開" && r.commitText == nil, "Tone-space mapping is incorrect") }
+            }
         }
         print("Swift checks: \(passed) passed")
     }
