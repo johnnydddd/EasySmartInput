@@ -186,6 +186,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quickinput-ffi"
+version = "0.1.0"
+dependencies = [
+ "quickinput-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
