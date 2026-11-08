@@ -1,0 +1,15 @@
+{
+  "engine_version": "0.13.1",
+  "engine_source": {
+    "url": "https://codeberg.org/chewing/libchewing/archive/v0.13.1.tar.gz",
+    "sha256": "a7c8c197c6d1a4cd715d7e7c6de97d975813840219e47dc539805fd5911aa7ee"
+  },
+  "dictionary_source": {
+    "revision": "bfba418ea8a4bd2fe10b9bf80b4bf81ec01af5f4",
+    "url": "https://codeberg.org/chewing/libchewing-data/archive/bfba418ea8a4bd2fe10b9bf80b4bf81ec01af5f4.tar.gz",
+    "sha256": "79a3597d8b53fd86188ccef08763618d63b8e0ebca06f5a15a409ec5aff70688",
+    "license": "LGPL-2.1-or-later"
+  },
+  "compiler": "chewing-cli 0.13.1 init-database --csv -t trie",
+  "outputs": ["word.dat", "tsi.dat", "swkb.dat", "symbols.dat"]
+}
