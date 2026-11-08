@@ -70,3 +70,80 @@ impl From<std::io::Error> for EngineError {
         Self(e.to_string())
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventRequest {
+    pub version: u32,
+    pub event: InputEvent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InputEvent {
+    Key(KeyStroke),
+    SelectCandidate { index: usize },
+    Commit,
+    Reset,
+    AddEnglishTerm { term: String },
+    RemoveEnglishTerm { term: String },
+    ListEnglishTerms,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateKind {
+    Chinese,
+    Raw,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Candidate {
+    pub text: String,
+    pub kind: CandidateKind,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SelectionUtf16 {
+    pub location: usize,
+    pub length: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineResponse {
+    pub version: u32,
+    pub handled: bool,
+    pub commit_text: Option<String>,
+    pub preedit: String,
+    pub selection_utf16: SelectionUtf16,
+    pub candidates: Vec<Candidate>,
+    pub candidates_visible: bool,
+    pub selected_index: Option<usize>,
+    pub english_terms: Option<Vec<String>>,
+    pub error: Option<String>,
+}
+
+impl Default for EngineResponse {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            handled: false,
+            commit_text: None,
+            preedit: String::new(),
+            selection_utf16: SelectionUtf16::default(),
+            candidates: Vec::new(),
+            candidates_visible: false,
+            selected_index: None,
+            english_terms: None,
+            error: None,
+        }
+    }
+}
+
+impl EngineResponse {
+    pub fn failure(message: impl Into<String>) -> Self {
+        Self {
+            error: Some(message.into()),
+            ..Self::default()
+        }
+    }
+}
