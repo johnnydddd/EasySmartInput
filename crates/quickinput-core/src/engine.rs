@@ -9,6 +9,8 @@ pub struct EngineConfig {
 pub struct Engine {
     backend: ChewingBackend,
     terms: HashSet<String>,
+    base_terms: HashSet<String>,
+    store: UserStore,
     raw: Vec<KeyStroke>,
     state: EngineResponse,
     pending_syllable: bool,
@@ -19,15 +21,19 @@ impl Engine {
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
         let backend = ChewingBackend::open(&config.resource_dir, &config.user_data_dir)?;
         let text = std::fs::read_to_string(config.resource_dir.join("english-terms.txt"))?;
-        let terms = text
+        let terms: HashSet<String> = text
             .lines()
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.starts_with('#'))
             .map(str::to_ascii_lowercase)
             .collect();
+        let store = UserStore::open(&config.user_data_dir.join("user.sqlite3"))
+            .unwrap_or_else(|e| UserStore::memory(format!("Personal dictionary unavailable: {e}")));
         Ok(Self {
             backend,
+            base_terms: terms.clone(),
             terms,
+            store,
             raw: Vec::new(),
             state: EngineResponse::default(),
             pending_syllable: false,
@@ -52,9 +58,25 @@ impl Engine {
                 self.commit(false, true)
             }
             InputEvent::Key(key) => self.key(key),
-            _ => {
+            InputEvent::ListEnglishTerms => {
                 let mut r = self.response(true, None);
-                r.error = Some("Dictionary management is not available".into());
+                r.english_terms = self.store.english_terms().ok();
+                r
+            }
+            InputEvent::AddEnglishTerm { term } => {
+                let result = self.store.add_english_term(&term);
+                let mut r = self.response(true, None);
+                if let Err(e) = result {
+                    r.error = Some(e.to_string());
+                }
+                r
+            }
+            InputEvent::RemoveEnglishTerm { term } => {
+                let result = self.store.remove_english_term(&term);
+                let mut r = self.response(true, None);
+                if let Err(e) = result {
+                    r.error = Some(e.to_string());
+                }
                 r
             }
         }
@@ -77,6 +99,13 @@ impl Engine {
                 } else {
                     None
                 };
+                if self.raw.is_empty() {
+                    self.terms = self.base_terms.clone();
+                    if let Ok(terms) = self.store.english_terms() {
+                        self.terms
+                            .extend(terms.into_iter().map(|s| s.to_ascii_lowercase()));
+                    }
+                }
                 self.raw.push(key);
                 self.refresh();
                 self.response(true, previous)
@@ -147,7 +176,6 @@ impl Engine {
                 self.pending_syllable = result.syllable_pending;
                 self.state.preedit = result.preedit;
                 if !self.pending_syllable && !result.candidates.is_empty() {
-                    self.default_commit = result.candidates[0].clone();
                     self.state.candidates = result
                         .candidates
                         .into_iter()
@@ -156,6 +184,11 @@ impl Engine {
                             kind: CandidateKind::Chinese,
                         })
                         .collect();
+                    self.state
+                        .candidates
+                        .sort_by_key(|c| std::cmp::Reverse(self.store.choice_count(&raw, &c.text)));
+                    self.default_commit = self.state.candidates[0].text.clone();
+                    self.state.preedit = self.default_commit.clone();
                 }
             }
         }
@@ -173,6 +206,7 @@ impl Engine {
         EngineResponse {
             handled,
             commit_text: commit,
+            error: self.state.error.clone().or_else(|| self.store.error()),
             ..self.state.clone()
         }
     }
@@ -187,6 +221,14 @@ impl Engine {
             .and_then(|i| self.state.candidates.get(i))
             .map(|c| c.text.clone())
             .unwrap_or_else(|| self.default_commit.clone());
+        if self
+            .state
+            .candidates
+            .iter()
+            .any(|c| c.kind == CandidateKind::Chinese && c.text == text)
+        {
+            let _ = self.store.record_choice(&self.raw_text(), &text);
+        }
         if space {
             text.push(' ');
         }
