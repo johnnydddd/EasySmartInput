@@ -1,0 +1,58 @@
+QuickInput 開發測試版 — macOS 輸入法
+
+這個磁碟映像包含 QuickInput.app 與第三方元件說明。
+目前提供本機開發測試用建置；App 使用 ad hoc 簽章，尚未完成 Apple 公證。
+設定最低 macOS 13，但目前僅在 Apple Silicon、macOS 26.2 建置及測試。
+系統輸入法的跨 App 行為與中／英實體鍵，仍需安裝啟用後實際確認。
+
+一、安裝
+
+1. 先從螢幕右上角輸入法選單切換到 ABC。
+2. 開啟另一個 Finder 視窗，按 Command＋Shift＋G，輸入：
+
+   ~/Library/
+
+3. 開啟其中的「Input Methods」資料夾；若沒有此資料夾，請新增資料夾並命名為 Input Methods。
+4. 若資料夾內已有 QuickInput.app，先將舊版移至其他資料夾保留備份。
+5. 將此磁碟映像內的 QuickInput.app 拖曳複製到 Input Methods 資料夾。
+
+完成後的 App 位置為：
+   ~/Library/Input Methods/QuickInput.app
+
+二、啟用
+
+1. 開啟「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」。
+2. 搜尋 QuickInput，或在「繁體中文」下尋找 QuickInput／QuickInput 注音，再按「加入」。
+3. 若找不到，先儲存工作，登出 macOS 再登入，然後重試。
+4. 從螢幕右上角輸入法選單選擇 QuickInput。
+5. 安裝完成後可退出此磁碟映像；使用的是已複製到 Input Methods 的 App。
+
+三、中／英鍵與全英文模式
+
+若要使用 QuickInput 內部的中英切換，請在「文字輸入 → 編輯」關閉
+「使用大寫鎖定鍵來切換…」；否則 macOS 可能先用此鍵切換到 ABC 輸入來源。
+QuickInput 不會自行修改系統設定。
+
+按一次中／英／Caps Lock 實體鍵切換全英文，再按一次回到中英混打。
+切換前先確認目前組字；全英文逐字半形輸出，不補全，大寫使用 Shift。
+Shift 送出鍵帽上排符號，Option 強制送出下排半形字元，Option＋Shift 送出上排符號。
+
+可先在「文字編輯」的新文件測試：
+- 混打模式輸入 g3m/4，按 Enter，應得到「使用」。
+- 切到全英文後輸入 su3，應直接得到 su3。
+- 切回混打後輸入 su3，應出現「你」等中文候選。
+
+Apple 輸入方式設定說明：
+https://support.apple.com/zh-tw/guide/mac-help/mchl84525d76/mac
+
+四、更新、還原與移除
+
+更新：先切換到 ABC，備份舊版，再複製新版；若仍執行舊版，登出再登入。
+還原：先切換到 ABC，移開新版，將備份的 QuickInput.app 放回 Input Methods，再登出登入。
+移除：先切換到 ABC，在系統設定移除 QuickInput 輸入來源，再將已安裝的 App 移到垃圾桶。
+
+個人詞庫位於：
+   ~/Library/Application Support/QuickInput/user.sqlite3
+更新或移除 App 不會自動刪除個人詞庫。
+
+第三方來源與授權資訊請參閱 THIRD_PARTY_NOTICES.md 與 App 內的 Resources。

@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+"$ROOT/scripts/build-app.sh"
+APP="$ROOT/dist/QuickInput.app"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+ARCH="$(lipo -archs "$APP/Contents/MacOS/QuickInputIME" | tr ' ' '-')"
+NAME="QuickInput-$VERSION-$ARCH-dev.dmg"
+STAGING="$(mktemp -d "$ROOT/dist/.quickinput-dmg.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+mkdir -p "$STAGING/contents"
+ditto "$APP" "$STAGING/contents/QuickInput.app"
+cp "$ROOT/macos/Resources/DMG-安裝說明.txt" "$STAGING/contents/安裝說明.txt"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGING/contents/THIRD_PARTY_NOTICES.md"
+codesign --verify --deep --strict "$STAGING/contents/QuickInput.app"
+hdiutil create -volname "QuickInput" -srcfolder "$STAGING/contents" \
+    -fs HFS+ -format UDZO "$STAGING/$NAME"
+hdiutil verify "$STAGING/$NAME"
+mv -f "$STAGING/$NAME" "$ROOT/dist/$NAME"
+(
+    cd "$ROOT/dist"
+    shasum -a 256 "$NAME" > "$NAME.sha256"
+)
+printf '已製作：%s\nSHA-256：%s\n' "$ROOT/dist/$NAME" "$ROOT/dist/$NAME.sha256"

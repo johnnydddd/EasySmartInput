@@ -24,6 +24,7 @@
 | 鍵盤 layout | 注音鍵盤提供注音 glyph 時，回復宣告的大千式 QWERTY 按鍵；其他 Unicode 仍交還 App |
 | Rust 靜態檢查 | cargo fmt、clippy -D warnings 通過 |
 | app bundle | release 建置、Info.plist 檢查與 ad hoc 簽章通過 |
+| DMG 打包 | `QuickInput-0.1.0-arm64-dev.dmg`（4,065,711 bytes）建立、映像核對碼、唯讀掛載、App 簽章及 SHA-256 驗證通過；App 身分與安裝說明一致 |
 | 執行期相依 | 僅系統 framework／library，沒有 Homebrew 或開發目錄 dylib |
 | 延遲（標點增補前） | 7,600 次 warm-up 後按鍵處理，p95 0.437 ms、最大 1.216 ms；只量測 Rust 核心 |
 
@@ -80,3 +81,7 @@
 ## 2026-11-09 中／英實體鍵與全英文模式
 
 新增模式事件、Caps 鍵辨識、重複旗標、大小寫、滑鼠點擊確認與取消後模式指示的測試均先觀察失敗，再修正通過。Rust 新增 3 項模式測試；Swift 新增 5 項路徑檢查，包含真實 NSTextView 與 Rust。完整 Rust 36 項、Swift 26 項、fmt、clippy、release app 與 ad hoc 簽章通過。此增補經唯讀獨立審閱，沒有 Critical／Important／Minor findings；不同實體鍵盤事件、macOS 先切換輸入來源及真實 IMK 滑鼠遞送仍依上方驗收狀態保留，不宣稱已完成系統輸入法實測。
+
+## 2026-11-09 DMG 開發測試映像
+
+`scripts/build-dmg.sh` 重新建置 App 後，以 macOS 內建 `hdiutil` 產生 HFS+／UDZO 壓縮唯讀映像及可攜的 SHA-256 檢查碼。實際掛載確認內容為輸入法 App、繁體中文安裝說明及第三方元件說明；掛載後的 App 簽章、bundle ID、版本及說明原文均已核對，完成後卸載。打包沒有安裝輸入來源或修改系統設定，也未更改輸入核心；本次執行腳本語法、實際建置及成品驗證，沿用前次輸入核心測試紀錄。此映像仍屬 ad hoc 開發版，未執行 Apple 公證或公開發行授權交付。
