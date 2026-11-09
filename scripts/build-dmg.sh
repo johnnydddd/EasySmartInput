@@ -1,11 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_ROOT="$ROOT"
+# Deliver packages to the main project even when building in a linked worktree.
+if TASK_COMMON_GIT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+   [[ "${TASK_COMMON_GIT##*/}" == ".git" ]]; then
+    PROJECT_ROOT="$(dirname "$TASK_COMMON_GIT")"
+fi
+OUTPUT_DIR="$PROJECT_ROOT/dist/dmg"
 "$ROOT/scripts/build-app.sh"
 APP="$ROOT/dist/QuickInput.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 ARCH="$(lipo -archs "$APP/Contents/MacOS/QuickInputIME" | tr ' ' '-')"
 NAME="QuickInput-$VERSION-$ARCH-dev.dmg"
+mkdir -p "$OUTPUT_DIR"
 STAGING="$(mktemp -d "$ROOT/dist/.quickinput-dmg.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 mkdir -p "$STAGING/contents"
@@ -16,9 +24,9 @@ codesign --verify --deep --strict "$STAGING/contents/QuickInput.app"
 hdiutil create -volname "QuickInput" -srcfolder "$STAGING/contents" \
     -fs HFS+ -format UDZO "$STAGING/$NAME"
 hdiutil verify "$STAGING/$NAME"
-mv -f "$STAGING/$NAME" "$ROOT/dist/$NAME"
+mv -f "$STAGING/$NAME" "$OUTPUT_DIR/$NAME"
 (
-    cd "$ROOT/dist"
+    cd "$OUTPUT_DIR"
     shasum -a 256 "$NAME" > "$NAME.sha256"
 )
-printf '已製作：%s\nSHA-256：%s\n' "$ROOT/dist/$NAME" "$ROOT/dist/$NAME.sha256"
+printf '已製作：%s\nSHA-256：%s\n' "$OUTPUT_DIR/$NAME" "$OUTPUT_DIR/$NAME.sha256"

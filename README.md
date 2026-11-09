@@ -29,7 +29,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 ./scripts/build-dmg.sh
 ```
 
-腳本會先建置最新 App，再產生 `dist/QuickInput-<版本>-<架構>-dev.dmg` 與對應 `.sha256` 檢查碼。DMG 內包含 `QuickInput.app`、繁體中文安裝說明及第三方元件說明；複製 App 時保留其簽章，映像使用壓縮唯讀格式並經 `hdiutil verify` 驗證。
+腳本會先建置最新 App，再於主要專案資料夾的 `dist/dmg/` 產生 `QuickInput-<版本>-<架構>-dev.dmg` 與對應 `.sha256` 檢查碼。即使從獨立 Git 工作樹打包，交付檔也會集中到主要專案；App 與打包暫存檔仍位於目前工作樹的 `dist/`。DMG 內包含 `QuickInput.app`、繁體中文安裝說明及第三方元件說明；複製 App 時保留其簽章，映像使用壓縮唯讀格式並經 `hdiutil verify` 驗證。
 
 開啟 DMG 後，依內附說明把 App 複製至 `~/Library/Input Methods/`，再到系統設定加入輸入來源。此流程建立開發測試用映像，不執行 Developer ID 簽署或 Apple 公證。公開發行的簽署、公證與第三方授權交付仍依第一版限制處理。
 
