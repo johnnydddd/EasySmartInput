@@ -169,3 +169,155 @@ fn chinese_punctuation_respects_mode_digits_and_composition() {
         assert_eq!(literal(&mut e, raw).commit_text.as_deref(), Some(raw));
     }
 }
+
+#[test]
+fn snippet_suggests_only_exact_trigger_and_tab_commits_once() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "https://api.example.com/\n路徑😀");
+    let r = type_text(&mut e, "api");
+    assert!(r.snippet_suggestion.is_none());
+    let r = type_text(&mut e, "apiurl");
+    assert_eq!(
+        r.snippet_suggestion.unwrap().expansion,
+        "https://api.example.com/\n路徑😀"
+    );
+    let r = press(&mut e, Key::Tab);
+    assert!(r.handled);
+    assert_eq!(
+        r.commit_text.as_deref(),
+        Some("https://api.example.com/\n路徑😀")
+    );
+    assert!(r.preedit.is_empty() && r.snippet_suggestion.is_none());
+    assert!(!press(&mut e, Key::Tab).handled);
+    assert!(e.handle(InputEvent::Commit).commit_text.is_none());
+    assert!(type_text(&mut e, "APIURL").snippet_suggestion.is_none());
+    assert!(type_text(&mut e, "apiurlx").snippet_suggestion.is_none());
+}
+
+#[test]
+fn snippet_dismissal_editing_and_normal_keys_never_auto_expand() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "EXPANDED");
+    for key in [Key::Enter, Key::Space, Key::Left, Key::Right] {
+        type_text(&mut e, "apiurl");
+        let r = press(&mut e, key);
+        assert!(!r.commit_text.unwrap_or_default().contains("EXPANDED"));
+    }
+    type_text(&mut e, "apiurl");
+    let r = press(&mut e, Key::Escape);
+    assert!(r.snippet_suggestion.is_none());
+    assert_eq!(r.preedit, "apiurl");
+    assert_eq!(
+        press(&mut e, Key::Tab).commit_text.as_deref(),
+        Some("apiurl")
+    );
+    type_text(&mut e, "apiurl");
+    assert!(press(&mut e, Key::Backspace).snippet_suggestion.is_none());
+    let r = e.handle(InputEvent::Key(KeyStroke::character('l')));
+    assert!(r.snippet_suggestion.is_some());
+    let r = send(
+        &mut e,
+        json!({"type":"key","key":"tab","modifiers":{"shift":true}}),
+    );
+    assert!(!r.handled);
+    assert_eq!(r.commit_text.as_deref(), Some("apiurl"));
+    type_text(&mut e, "apiurl");
+    let r = press(&mut e, Key::Down);
+    assert!(r.candidates_visible && r.snippet_suggestion.is_none());
+    assert!(!press(&mut e, Key::Tab).handled);
+}
+
+#[test]
+fn english_snippet_probe_preserves_diverging_words_and_boundaries() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "URL");
+    e.handle(InputEvent::ToggleInputMode);
+    let r = type_text(&mut e, "apiurl");
+    assert!(r.snippet_suggestion.is_some());
+    assert_eq!(r.preedit, "apiurl");
+    assert_eq!(press(&mut e, Key::Tab).commit_text.as_deref(), Some("URL"));
+    let r = type_text(&mut e, "apiX");
+    assert_eq!(r.commit_text.as_deref(), Some("apiX"));
+    assert!(r.preedit.is_empty());
+    // A configured trigger must never match a suffix of a directly committed word.
+    e.handle(InputEvent::Reset);
+    let mut output = String::new();
+    for c in "myapiurl".chars() {
+        let r = e.handle(InputEvent::Key(KeyStroke::character(c)));
+        assert!(r.snippet_suggestion.is_none());
+        output.push_str(r.commit_text.as_deref().unwrap_or(""));
+    }
+    assert_eq!(output, "myapiurl");
+    assert!(!press(&mut e, Key::Tab).handled);
+    press(&mut e, Key::Space);
+    for c in "apiurl".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    let r = press(&mut e, Key::Escape);
+    assert_eq!(r.commit_text.as_deref(), Some("apiurl"));
+    assert!(r.preedit.is_empty() && r.snippet_suggestion.is_none());
+    for c in "apiurl".chars() {
+        let r = e.handle(InputEvent::Key(KeyStroke::character(c)));
+        assert!(
+            r.snippet_suggestion.is_none(),
+            "Esc allowed a suffix match after the preserved trigger"
+        );
+    }
+}
+
+#[test]
+fn snippet_settings_snapshots_and_stale_confirmations_are_safe() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "OLD");
+    type_text(&mut e, "api");
+    snippet(&mut e, "apiurl", "NEW");
+    preferences(&mut e, "full", false);
+    for c in "url".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(press(&mut e, Key::Tab).commit_text.as_deref(), Some("OLD"));
+    assert!(type_text(&mut e, "apiurl").snippet_suggestion.is_none());
+    preferences(&mut e, "full", true);
+    type_text(&mut e, "apiurl");
+    let r = send(&mut e, json!({"type":"confirm_snippet","trigger":"other"}));
+    assert!(!r.handled && r.commit_text.is_none());
+    assert_eq!(r.preedit, "apiurl");
+    let r = send(&mut e, json!({"type":"confirm_snippet","trigger":"apiurl"}));
+    assert_eq!(r.commit_text.as_deref(), Some("NEW"));
+    assert!(!send(&mut e, json!({"type":"confirm_snippet","trigger":"apiurl"})).handled);
+    type_text(&mut e, "g3m/4");
+    preferences(&mut e, "half", true);
+    assert_eq!(literal(&mut e, ".").commit_text.as_deref(), Some("使用。"));
+    assert_eq!(literal(&mut e, ".").commit_text.as_deref(), Some("."));
+    assert!(type_text(&mut e, "su3")
+        .candidates
+        .iter()
+        .any(|c| c.text == "你"));
+}
+
+#[test]
+fn snippet_identifiers_accept_typed_underscore_but_not_invalid_literal_events() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "user_id", "VALUE");
+    for english in [false, true] {
+        if english {
+            e.handle(InputEvent::ToggleInputMode);
+        }
+        type_text(&mut e, "user");
+        let r = send(
+            &mut e,
+            json!({"type":"key","key":"literal","text":"_","modifiers":{"shift":true}}),
+        );
+        assert!(r.commit_text.is_none());
+        for c in "id".chars() {
+            e.handle(InputEvent::Key(KeyStroke::character(c)));
+        }
+        assert_eq!(
+            press(&mut e, Key::Tab).commit_text.as_deref(),
+            Some("VALUE")
+        );
+        type_text(&mut e, "user");
+        let r = send(&mut e, json!({"type":"key","key":"literal","text":""}));
+        assert!(!r.handled && r.commit_text.as_deref() == Some("user"));
+    }
+}

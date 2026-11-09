@@ -95,6 +95,7 @@ pub enum InputEvent {
     UpdatePreferences { preferences: InputPreferences },
     UpsertSnippet { trigger: String, expansion: String },
     RemoveSnippet { trigger: String },
+    ConfirmSnippet { trigger: String },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

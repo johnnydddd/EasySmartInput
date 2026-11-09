@@ -17,6 +17,9 @@ pub struct Engine {
     default_commit: String,
     input_mode: InputMode,
     token_preferences: InputPreferences,
+    token_snippets: Vec<TextSnippet>,
+    snippet_dismissed: bool,
+    snippet_start_allowed: bool,
 }
 
 impl Engine {
@@ -41,6 +44,9 @@ impl Engine {
             default_commit: String::new(),
             input_mode: InputMode::Mixed,
             token_preferences: InputPreferences::default(),
+            token_snippets: Vec::new(),
+            snippet_dismissed: false,
+            snippet_start_allowed: true,
         })
     }
 
@@ -91,6 +97,7 @@ impl Engine {
                 let result = self.store.remove_snippet(&trigger);
                 self.settings_response(result.err())
             }
+            InputEvent::ConfirmSnippet { trigger } => self.confirm_snippet(&trigger),
             InputEvent::AddEnglishTerm { term } => {
                 let result = self.store.add_english_term(&term);
                 let mut r = self.response(true, None);
@@ -118,6 +125,19 @@ impl Engine {
         if key.modifiers.command || key.modifiers.control {
             return self.commit(false, false);
         }
+        if key.key == Key::Literal
+            && !key.modifiers.option
+            && key.text.len() == 1
+            && (key.text.as_bytes()[0].is_ascii_punctuation()
+                || key.text.as_bytes()[0].is_ascii_digit())
+            && !self.raw.is_empty()
+            && self.snippet_prefix(&(self.raw_text() + &key.text))
+        {
+            self.raw.push(key);
+            self.snippet_dismissed = false;
+            self.refresh();
+            return self.response(true, None);
+        }
         if key.key == Key::Literal {
             if key.text.len() != 1
                 || !key.text.as_bytes()[0].is_ascii_digit()
@@ -138,10 +158,24 @@ impl Engine {
             text.push(symbol);
             result.commit_text = Some(text);
             result.handled = true;
+            if self.input_mode == InputMode::English {
+                self.snippet_start_allowed = false;
+            }
             return result;
         }
         if key.modifiers.option {
-            return self.commit(false, false);
+            let result = self.commit(false, false);
+            self.snippet_start_allowed = false;
+            return result;
+        }
+        if self.input_mode == InputMode::English
+            && matches!(
+                key.key,
+                Key::Space | Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down
+            )
+            && self.raw.is_empty()
+        {
+            self.snippet_start_allowed = true;
         }
         match key.key {
             Key::Character => {
@@ -152,7 +186,7 @@ impl Engine {
                     return self.commit(false, false);
                 }
                 if self.input_mode == InputMode::English {
-                    return self.response(true, Some(key.text));
+                    return self.english_character(key);
                 }
                 let previous = if self.raw.len() >= 128 {
                     self.commit(false, true).commit_text
@@ -160,21 +194,34 @@ impl Engine {
                     None
                 };
                 if self.raw.is_empty() {
-                    self.token_preferences = self.store.preferences();
-                    self.terms = self.base_terms.clone();
-                    if let Ok(terms) = self.store.english_terms() {
-                        self.terms
-                            .extend(terms.into_iter().map(|s| s.to_ascii_lowercase()));
-                    }
+                    self.begin_token();
                 }
                 self.raw.push(key);
+                self.snippet_dismissed = false;
                 self.refresh();
                 self.response(true, previous)
             }
             Key::Backspace if !self.raw.is_empty() => {
                 self.raw.pop();
+                self.snippet_dismissed = false;
                 self.refresh();
                 self.response(true, None)
+            }
+            Key::Escape if self.state.snippet_suggestion.is_some() => {
+                self.snippet_dismissed = true;
+                self.state.snippet_suggestion = None;
+                if self.input_mode == InputMode::English {
+                    let response = self.commit(false, true);
+                    self.snippet_start_allowed = false;
+                    response
+                } else {
+                    self.response(true, None)
+                }
+            }
+            Key::Escape if self.input_mode == InputMode::English && !self.raw.is_empty() => {
+                let response = self.commit(false, true);
+                self.snippet_start_allowed = false;
+                response
             }
             Key::Escape if self.state.candidates_visible => {
                 self.state.candidates_visible = false;
@@ -196,8 +243,25 @@ impl Engine {
                 }
             }
             Key::Enter if !self.raw.is_empty() => self.commit(false, true),
+            Key::Tab if !key.modifiers.shift && self.state.snippet_suggestion.is_some() => {
+                let trigger = self
+                    .state
+                    .snippet_suggestion
+                    .as_ref()
+                    .unwrap()
+                    .trigger
+                    .clone();
+                self.confirm_snippet(&trigger)
+            }
             Key::Left | Key::Right | Key::Tab if !self.raw.is_empty() => self.commit(false, false),
+            Key::Up | Key::Down
+                if self.input_mode == InputMode::English && !self.raw.is_empty() =>
+            {
+                self.commit(false, false)
+            }
             Key::Down | Key::Up if !self.raw.is_empty() => {
+                self.snippet_dismissed = true;
+                self.state.snippet_suggestion = None;
                 let count = self.state.candidates.len();
                 if count > 0 {
                     let selected = match (self.state.selected_index, key.key) {
@@ -213,6 +277,62 @@ impl Engine {
             }
             _ => self.response(false, None),
         }
+    }
+
+    fn begin_token(&mut self) {
+        (self.token_preferences, self.token_snippets) = self.store.settings_snapshot();
+        self.terms = self.base_terms.clone();
+        if let Ok(terms) = self.store.english_terms() {
+            self.terms
+                .extend(terms.into_iter().map(|s| s.to_ascii_lowercase()));
+        }
+    }
+
+    fn snippet_prefix(&self, raw: &str) -> bool {
+        self.token_preferences.snippets_enabled
+            && self
+                .token_snippets
+                .iter()
+                .any(|s| s.trigger.starts_with(raw))
+    }
+
+    fn english_character(&mut self, key: KeyStroke) -> EngineResponse {
+        if self.raw.is_empty() {
+            if self.snippet_start_allowed {
+                self.begin_token();
+            }
+            if !self.snippet_start_allowed || !self.snippet_prefix(&key.text) {
+                self.snippet_start_allowed = key.text == " ";
+                return self.response(true, Some(key.text));
+            }
+        }
+        self.raw.push(key);
+        self.snippet_dismissed = false;
+        if self.snippet_prefix(&self.raw_text()) {
+            self.refresh();
+            return self.response(true, None);
+        }
+        let text = self.raw_text();
+        self.clear();
+        self.snippet_start_allowed = text.ends_with(char::is_whitespace);
+        self.response(true, Some(text))
+    }
+
+    fn confirm_snippet(&mut self, trigger: &str) -> EngineResponse {
+        let Some(snippet) = self
+            .state
+            .snippet_suggestion
+            .as_ref()
+            .filter(|s| s.trigger == trigger && self.raw_text() == trigger)
+        else {
+            return self.response(false, None);
+        };
+        let expansion = snippet.expansion.clone();
+        self.clear();
+        if self.input_mode == InputMode::English {
+            self.snippet_start_allowed = expansion.ends_with(char::is_whitespace);
+        }
+        self.response(true, Some(expansion))
     }
 
     fn raw_text(&self) -> String {
@@ -231,6 +351,18 @@ impl Engine {
         self.state = EngineResponse::default();
         self.pending_syllable = false;
         self.default_commit = raw.clone();
+        if self.token_preferences.snippets_enabled && !self.snippet_dismissed {
+            self.state.snippet_suggestion = self
+                .token_snippets
+                .iter()
+                .find(|s| s.trigger == raw)
+                .cloned();
+        }
+        if self.input_mode == InputMode::English {
+            self.state.preedit = raw;
+            self.state.selection_utf16.location = self.state.preedit.encode_utf16().count();
+            return;
+        }
         let interpretation = recognize(&raw, &self.terms);
         if interpretation != Interpretation::English {
             if let Ok(result) = self.backend.decode(&self.raw) {
@@ -315,5 +447,7 @@ impl Engine {
         self.state = EngineResponse::default();
         self.pending_syllable = false;
         self.default_commit.clear();
+        self.snippet_dismissed = false;
+        self.snippet_start_allowed = true;
     }
 }
