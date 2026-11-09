@@ -30,7 +30,7 @@ final class NativeTextClient: TextClient {
 final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
     var nativeClient: NativeTextClient?
-    var candidatePanel: CandidatePanel?
+    var panels: CompositionPanels?
     var settingsController: SettingsController?
     private let logger = Logger(subsystem: "dev.quickinput.inputmethod", category: "InputMethod")
 
@@ -47,17 +47,17 @@ final class InputController: IMKInputController {
                 let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
                 nativeClient = native
                 let c = SessionCoordinator(engine: session, client: native)
-                let panel = CandidatePanel()
-                panel.onSelect = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
+                let panel = CompositionPanels()
+                panel.onSelectCandidate = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
+                panel.onConfirmSnippet = { [weak c] trigger in _ = c?.handle(.confirmSnippet(trigger)) }
                 c.onPresentationChange = { [weak native] response in
-                    guard response.candidatesVisible, let native else { panel.hide(); return }
+                    guard response.candidatesVisible || response.snippetSuggestion != nil, let native else { panel.hide(); return }
                     let caret = native.caretRect()
                     let screen = NSScreen.screens.first { $0.frame.intersects(caret) } ?? NSScreen.main
                     guard let screen else { panel.hide(); return }
-                    panel.update(candidates: response.candidates, selectedIndex: response.selectedIndex,
-                                 caretRect: caret, visibleFrame: screen.visibleFrame)
+                    panel.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
                 }
-                candidatePanel = panel
+                panels = panel
                 settingsController = SettingsController()
                 coordinator = c
             } catch {

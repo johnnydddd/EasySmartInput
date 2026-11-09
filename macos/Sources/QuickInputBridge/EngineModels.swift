@@ -6,6 +6,22 @@ public enum InputKey: String, Encodable {
 public enum InputMode: String, Codable {
     case mixed, english
 }
+public enum PunctuationWidth: String, Codable {
+    case half, full
+}
+public struct InputPreferences: Codable, Equatable {
+    public var punctuationWidth: PunctuationWidth
+    public var snippetsEnabled: Bool
+    public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true) {
+        self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
+    }
+}
+public struct TextSnippet: Codable, Equatable, Identifiable {
+    public var trigger: String
+    public var expansion: String
+    public var id: String { trigger }
+    public init(trigger: String, expansion: String) { self.trigger = trigger; self.expansion = expansion }
+}
 public struct Modifiers: Encodable {
     public var shift: Bool, command: Bool, control: Bool, option: Bool
     public init(shift: Bool = false, command: Bool = false, control: Bool = false, option: Bool = false) {
@@ -19,6 +35,9 @@ public struct InputEvent: Encodable {
     var modifiers: Modifiers?
     var index: Int?
     var term: String?
+    var preferences: InputPreferences?
+    var trigger: String?
+    var expansion: String?
     public static func key(_ key: InputKey, text: String = "", modifiers: Modifiers = .init()) -> Self {
         var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
     }
@@ -26,6 +45,15 @@ public struct InputEvent: Encodable {
     public static let reset = Self(type: "reset")
     public static let toggleInputMode = Self(type: "toggle_input_mode")
     public static let listEnglishTerms = Self(type: "list_english_terms")
+    public static let getSettings = Self(type: "get_settings")
+    public static func updatePreferences(_ preferences: InputPreferences) -> Self {
+        var e = Self(type: "update_preferences"); e.preferences = preferences; return e
+    }
+    public static func upsertSnippet(_ snippet: TextSnippet) -> Self {
+        var e = Self(type: "upsert_snippet"); e.trigger = snippet.trigger; e.expansion = snippet.expansion; return e
+    }
+    public static func removeSnippet(_ trigger: String) -> Self { var e = Self(type: "remove_snippet"); e.trigger = trigger; return e }
+    public static func confirmSnippet(_ trigger: String) -> Self { var e = Self(type: "confirm_snippet"); e.trigger = trigger; return e }
     public static func selectCandidate(_ index: Int) -> Self { var e = Self(type: "select_candidate"); e.index = index; return e }
     public static func addEnglishTerm(_ term: String) -> Self { var e = Self(type: "add_english_term"); e.term = term; return e }
     public static func removeEnglishTerm(_ term: String) -> Self { var e = Self(type: "remove_english_term"); e.term = term; return e }
@@ -51,6 +79,9 @@ public struct EngineResponse: Codable {
     public var candidatesVisible: Bool
     public var selectedIndex: Int?
     public var englishTerms: [String]?
+    public var preferences: InputPreferences?
+    public var snippets: [TextSnippet]?
+    public var snippetSuggestion: TextSnippet?
     public var error: String?
     public static var empty: Self {
         Self(version: 1, handled: false, preedit: "", selectionUtf16: .init(location: 0, length: 0),

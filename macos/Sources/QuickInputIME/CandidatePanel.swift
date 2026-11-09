@@ -1,7 +1,7 @@
 import AppKit
 import QuickInputBridge
 
-private final class NonactivatingPanel: NSPanel {
+final class NonactivatingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }

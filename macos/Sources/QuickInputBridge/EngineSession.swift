@@ -30,7 +30,9 @@ public final class EngineSession {
     }
     deinit { qi_engine_destroy(handle) }
     public func handle(_ event: InputEvent) throws -> EngineResponse {
-        let data = try JSONEncoder().encode(EventRequest(event: event))
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let data = try encoder.encode(EventRequest(event: event))
         let buffer = data.withUnsafeBytes { bytes in
             qi_engine_handle_event(handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }

@@ -5,6 +5,7 @@ import QuickInputBridge
 @MainActor
 final class SettingsController {
     private var window: NSWindow?
+    private var model: SettingsModel?
     private let resourceDirectory: URL?
     private let userDataDirectory: URL
     init(resourceDirectory: URL? = Bundle.main.resourceURL, userDataDirectory: URL? = nil) {
@@ -13,15 +14,17 @@ final class SettingsController {
             .appendingPathComponent("QuickInput")
     }
     func show() {
-        if let window { activate(window); return }
+        if let window { model?.reload(); activate(window); return }
         guard let resources = resourceDirectory else { return }
         do {
             let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: userDataDirectory)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 450),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 580),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "QuickInput 設定"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: SettingsView(model: SettingsModel(engine: engine)))
+            let model = SettingsModel(engine: engine)
+            self.model = model
+            window.contentView = NSHostingView(rootView: SettingsView(model: model))
             window.center()
             self.window = window
             activate(window)

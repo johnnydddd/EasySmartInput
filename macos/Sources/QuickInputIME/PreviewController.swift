@@ -32,9 +32,10 @@ final class PreviewController: NSObject, NSWindowDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     private let textView = PreviewTextView()
-    private let panel = CandidatePanel()
+    private let panels = CompositionPanels()
     private var settings: SettingsController?
     private var coordinator: SessionCoordinator?
+    private var windowLifecycle: WindowSessionLifecycle?
     private let modeButton = NSButton(title: "中／英：混打", target: nil, action: nil)
 
     func show() throws {
@@ -48,16 +49,17 @@ final class PreviewController: NSObject, NSWindowDelegate {
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
         let coordinator = SessionCoordinator(engine: engine, client: textView)
         self.coordinator = coordinator
+        windowLifecycle = WindowSessionLifecycle(window: window, coordinator: coordinator)
         textView.coordinator = coordinator
-        panel.onSelect = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
+        panels.onSelectCandidate = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
+        panels.onConfirmSnippet = { [weak coordinator] trigger in _ = coordinator?.handle(.confirmSnippet(trigger)) }
         coordinator.onPresentationChange = { [weak self] response in
             guard let self else { return }
             self.modeButton.title = response.inputMode == .english ? "中／英：英文" : "中／英：混打"
-            guard response.candidatesVisible else { self.panel.hide(); return }
+            guard response.candidatesVisible || response.snippetSuggestion != nil else { self.panels.hide(); return }
             let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
             guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
-            self.panel.update(candidates: response.candidates, selectedIndex: response.selectedIndex,
-                              caretRect: caret, visibleFrame: screen.visibleFrame)
+            self.panels.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
         }
         window.title = "QuickInput 本機測試"
         window.isReleasedWhenClosed = false
@@ -70,7 +72,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         let hint = NSTextField(wrappingLabelWithString: "中／英鍵或按鈕切換混打／全英文。Shift 輸入大寫。向下鍵開啟候選、Enter 確認、Esc 返回。此視窗不會切換系統輸入法。")
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
-        let button = NSButton(title: "詞庫設定…", target: self, action: #selector(showSettings))
+        let button = NSButton(title: "設定…", target: self, action: #selector(showSettings))
         modeButton.target = self
         modeButton.action = #selector(toggleInputMode)
         modeButton.refusesFirstResponder = true
@@ -123,12 +125,9 @@ final class PreviewController: NSObject, NSWindowDelegate {
         _ = coordinator?.handle(.toggleInputMode)
         window.makeFirstResponder(textView)
     }
-    func windowDidBecomeKey(_ notification: Notification) {
-        coordinator?.synchronizeKeyboardModifiers()
-    }
     @objc private func showSettings() {
         coordinator?.commitComposition()
-        panel.hide()
+        panels.hide()
         settings?.show()
     }
     private func configureMenus() {

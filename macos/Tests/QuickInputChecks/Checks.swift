@@ -46,6 +46,13 @@ struct QuickInputChecks {
             try expect(result.commitText == "Python", "English was changed")
             try expect(result.preedit.isEmpty, "Composition was not cleared")
         }
+        try run("testSettingsPreferencesWireRoundTrip") {
+            let e = try engine()
+            let r = try e.handle(.updatePreferences(.init(punctuationWidth: .full, snippetsEnabled: false)))
+            try expect(r.preferences == InputPreferences(punctuationWidth: .full, snippetsEnabled: false),
+                "Swift preferences were not encoded with the Rust wire keys")
+            _ = try e.handle(.updatePreferences(.init()))
+        }
         try run("testFFIBuffersAreReleasedOnDecodeFailure") {
             let bytes = Array("{}".utf8)
             let buffer = bytes.withUnsafeBufferPointer { qi_engine_handle_event(nil, $0.baseAddress, $0.count) }
@@ -351,6 +358,7 @@ struct QuickInputChecks {
             model.add()
             try expect(model.input == "two words" && model.terms.isEmpty, "Invalid operation was treated as success")
         }
+        try runSettingsSnippetChecks(resources: resources, temporaryDirectory: temp, run: run)
         print("Swift checks: \(passed) passed")
     }
 }

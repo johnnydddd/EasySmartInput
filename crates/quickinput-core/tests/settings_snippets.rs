@@ -321,3 +321,29 @@ fn snippet_identifiers_accept_typed_underscore_but_not_invalid_literal_events() 
         assert!(!r.handled && r.commit_text.as_deref() == Some("user"));
     }
 }
+
+#[test]
+fn fullwidth_punctuation_keeps_shift_underscore_inside_english_identifiers() {
+    let (mut e, _temp) = engine();
+    preferences(&mut e, "full", true);
+    type_text(&mut e, "main");
+    let r = send(
+        &mut e,
+        json!({"type":"key","key":"literal","text":"_","modifiers":{"shift":true}}),
+    );
+    assert!(r.commit_text.is_none());
+    assert_eq!(r.preedit, "main_");
+    for c in "id".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(
+        e.handle(InputEvent::Commit).commit_text.as_deref(),
+        Some("main_id")
+    );
+    type_text(&mut e, "main");
+    let r = send(
+        &mut e,
+        json!({"type":"key","key":"literal","text":"_","modifiers":{"option":true,"shift":true}}),
+    );
+    assert_eq!(r.commit_text.as_deref(), Some("main＿"));
+}

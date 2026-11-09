@@ -121,9 +121,17 @@ impl Engine {
         }
     }
 
-    fn key(&mut self, key: KeyStroke) -> EngineResponse {
+    fn key(&mut self, mut key: KeyStroke) -> EngineResponse {
         if key.modifiers.command || key.modifiers.control {
             return self.commit(false, false);
+        }
+        if key.key == Key::Literal
+            && key.text == "_"
+            && !key.modifiers.option
+            && !self.raw.is_empty()
+            && recognize(&self.raw_text(), &self.terms) == Interpretation::English
+        {
+            key.key = Key::Character;
         }
         if key.key == Key::Literal
             && !key.modifiers.option
