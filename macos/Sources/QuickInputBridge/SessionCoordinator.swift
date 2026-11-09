@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 @MainActor
 public final class SessionCoordinator {
@@ -6,6 +7,7 @@ public final class SessionCoordinator {
     private let client: any TextClient
     private var active = true
     private var ownsMarkedText = false
+    private var capsLockOn = NSEvent.modifierFlags.contains(.capsLock)
     public private(set) var presentation = EngineResponse.empty
     public var onPresentationChange: ((EngineResponse) -> Void)?
 
@@ -13,8 +15,29 @@ public final class SessionCoordinator {
         self.engine = engine; self.client = client
     }
     public func activate() {
+        synchronizeKeyboardModifiers()
         cancel()
         active = true
+    }
+    @discardableResult
+    public func handle(_ event: NSEvent) -> Bool {
+        guard active, client.isValid else { cancel(); return false }
+        if event.type == .leftMouseDown {
+            commitComposition()
+            return false
+        }
+        if event.type == .flagsChanged, event.keyCode == 57 {
+            let current = event.modifierFlags.contains(.capsLock)
+            let changed = current != capsLockOn
+            capsLockOn = current
+            guard event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty else { return false }
+            guard changed else { return true }
+        }
+        guard let input = InputEventMapper.convert(event) else { return false }
+        return handle(input)
+    }
+    public func synchronizeKeyboardModifiers(_ flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        capsLockOn = flags.contains(.capsLock)
     }
     @discardableResult
     public func handle(_ event: InputEvent) -> Bool {
@@ -61,10 +84,12 @@ public final class SessionCoordinator {
         active = false
     }
     public func cancel() {
+        let mode = presentation.inputMode
         _ = try? engine.handle(.reset)
         if ownsMarkedText, client.isValid { client.setMarkedText("", selection: NSRange(location: 0, length: 0)) }
         ownsMarkedText = false
         presentation = .empty
+        presentation.inputMode = mode
         onPresentationChange?(presentation)
     }
 }

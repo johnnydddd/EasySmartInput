@@ -86,9 +86,18 @@ pub enum InputEvent {
     SelectCandidate { index: usize },
     Commit,
     Reset,
+    ToggleInputMode,
     AddEnglishTerm { term: String },
     RemoveEnglishTerm { term: String },
     ListEnglishTerms,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputMode {
+    #[default]
+    Mixed,
+    English,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +122,7 @@ pub struct SelectionUtf16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineResponse {
     pub version: u32,
+    pub input_mode: InputMode,
     pub handled: bool,
     pub commit_text: Option<String>,
     pub preedit: String,
@@ -128,6 +138,7 @@ impl Default for EngineResponse {
     fn default() -> Self {
         Self {
             version: 1,
+            input_mode: InputMode::Mixed,
             handled: false,
             commit_text: None,
             preedit: String::new(),

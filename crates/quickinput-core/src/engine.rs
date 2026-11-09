@@ -15,6 +15,7 @@ pub struct Engine {
     state: EngineResponse,
     pending_syllable: bool,
     default_commit: String,
+    input_mode: InputMode,
 }
 
 impl Engine {
@@ -37,6 +38,7 @@ impl Engine {
             state: EngineResponse::default(),
             pending_syllable: false,
             default_commit: String::new(),
+            input_mode: InputMode::Mixed,
         })
     }
 
@@ -47,6 +49,16 @@ impl Engine {
                 self.response(true, None)
             }
             InputEvent::Commit => self.commit(false, true),
+            InputEvent::ToggleInputMode => {
+                let mut result = self.commit(false, true);
+                self.input_mode = match self.input_mode {
+                    InputMode::Mixed => InputMode::English,
+                    InputMode::English => InputMode::Mixed,
+                };
+                result.input_mode = self.input_mode;
+                result.handled = true;
+                result
+            }
             InputEvent::SelectCandidate { index } => {
                 if index >= self.state.candidates.len() {
                     let mut r = self.response(true, None);
@@ -113,6 +125,9 @@ impl Engine {
                     || key.text.as_bytes()[0].is_ascii_control()
                 {
                     return self.commit(false, false);
+                }
+                if self.input_mode == InputMode::English {
+                    return self.response(true, Some(key.text));
                 }
                 let previous = if self.raw.len() >= 128 {
                     self.commit(false, true).commit_text
@@ -225,6 +240,7 @@ impl Engine {
     fn response(&self, handled: bool, commit: Option<String>) -> EngineResponse {
         EngineResponse {
             handled,
+            input_mode: self.input_mode,
             commit_text: commit,
             error: self.state.error.clone().or_else(|| self.store.error()),
             ..self.state.clone()

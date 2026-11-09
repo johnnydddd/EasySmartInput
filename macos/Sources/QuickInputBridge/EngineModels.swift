@@ -3,6 +3,9 @@ import Foundation
 public enum InputKey: String, Encodable {
     case character, literal, space, enter, backspace, escape, tab, left, right, up, down
 }
+public enum InputMode: String, Codable {
+    case mixed, english
+}
 public struct Modifiers: Encodable {
     public var shift: Bool, command: Bool, control: Bool, option: Bool
     public init(shift: Bool = false, command: Bool = false, control: Bool = false, option: Bool = false) {
@@ -21,6 +24,7 @@ public struct InputEvent: Encodable {
     }
     public static let commit = Self(type: "commit")
     public static let reset = Self(type: "reset")
+    public static let toggleInputMode = Self(type: "toggle_input_mode")
     public static let listEnglishTerms = Self(type: "list_english_terms")
     public static func selectCandidate(_ index: Int) -> Self { var e = Self(type: "select_candidate"); e.index = index; return e }
     public static func addEnglishTerm(_ term: String) -> Self { var e = Self(type: "add_english_term"); e.term = term; return e }
@@ -38,6 +42,7 @@ public struct SelectionUtf16: Codable {
 }
 public struct EngineResponse: Codable {
     public var version: Int
+    public var inputMode: InputMode = .mixed
     public var handled: Bool
     public var commitText: String?
     public var preedit: String

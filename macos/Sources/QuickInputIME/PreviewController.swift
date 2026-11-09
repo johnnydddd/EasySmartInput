@@ -12,8 +12,16 @@ private final class PreviewTextView: NSTextView, TextClient {
         super.setMarkedText(text, selectedRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
     override func keyDown(with event: NSEvent) {
-        if let input = InputEventMapper.convert(event), coordinator?.handle(input) == true { return }
+        if coordinator?.handle(event) == true { return }
         super.keyDown(with: event)
+    }
+    override func flagsChanged(with event: NSEvent) {
+        if coordinator?.handle(event) == true { return }
+        super.flagsChanged(with: event)
+    }
+    override func mouseDown(with event: NSEvent) {
+        _ = coordinator?.handle(event)
+        super.mouseDown(with: event)
     }
 }
 
@@ -27,6 +35,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
     private let panel = CandidatePanel()
     private var settings: SettingsController?
     private var coordinator: SessionCoordinator?
+    private let modeButton = NSButton(title: "中／英：混打", target: nil, action: nil)
 
     func show() throws {
         configureMenus()
@@ -43,6 +52,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         panel.onSelect = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
         coordinator.onPresentationChange = { [weak self] response in
             guard let self else { return }
+            self.modeButton.title = response.inputMode == .english ? "中／英：英文" : "中／英：混打"
             guard response.candidatesVisible else { self.panel.hide(); return }
             let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
             guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
@@ -57,10 +67,14 @@ final class PreviewController: NSObject, NSWindowDelegate {
         title.font = .systemFont(ofSize: 24, weight: .semibold)
         let subtitle = NSTextField(labelWithString: "英文半形・保留大小寫・不補全")
         subtitle.textColor = .secondaryLabelColor
-        let hint = NSTextField(wrappingLabelWithString: "使用大千式注音。向下鍵開啟候選、Enter 確認、Esc 返回。此視窗直接測試引擎，不會切換系統輸入法。")
+        let hint = NSTextField(wrappingLabelWithString: "中／英鍵或按鈕切換混打／全英文。Shift 輸入大寫。向下鍵開啟候選、Enter 確認、Esc 返回。此視窗不會切換系統輸入法。")
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         let button = NSButton(title: "詞庫設定…", target: self, action: #selector(showSettings))
+        modeButton.target = self
+        modeButton.action = #selector(toggleInputMode)
+        modeButton.refusesFirstResponder = true
+        modeButton.toolTip = "切換中英混打與全英文輸入"
         let scroll = NSScrollView()
         scroll.borderType = .bezelBorder
         scroll.hasVerticalScroller = true
@@ -78,7 +92,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        for view in [title, subtitle, scroll, hint, button] {
+        for view in [title, subtitle, scroll, hint, modeButton, button] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -89,6 +103,8 @@ final class PreviewController: NSObject, NSWindowDelegate {
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             button.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
             button.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            modeButton.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -12),
+            modeButton.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             scroll.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 22),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
@@ -102,6 +118,13 @@ final class PreviewController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(textView)
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+    }
+    @objc private func toggleInputMode() {
+        _ = coordinator?.handle(.toggleInputMode)
+        window.makeFirstResponder(textView)
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        coordinator?.synchronizeKeyboardModifiers()
     }
     @objc private func showSettings() {
         coordinator?.commitComposition()

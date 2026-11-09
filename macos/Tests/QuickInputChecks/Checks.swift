@@ -114,6 +114,87 @@ struct QuickInputChecks {
             try expect(response.preedit == "Pyt", "Prefix was expanded")
             try expect(response.candidates.filter { $0.kind == "raw" }.allSatisfy { $0.text == "Pyt" }, "Unrequested English candidate")
         }
+        try run("testLanguageKeyCommitsCompositionAndSwitchesToDirectEnglish") {
+            let client = RealTextClient()
+            client.view.string = "prefix "
+            client.view.setSelectedRange(NSRange(location: 7, length: 0))
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            type("g3m/4", into: c)
+            let raw = CGEvent(keyboardEventSource: nil, virtualKey: 57, keyDown: true)!
+            raw.type = .flagsChanged
+            raw.flags = .maskAlphaShift
+            guard let event = NSEvent(cgEvent: raw), let input = InputEventMapper.convert(event) else {
+                throw CheckFailure.failed("The 中／英 key was not recognized")
+            }
+            try expect(c.handle(input), "Language toggle was passed through")
+            try expect(client.view.string == "prefix 使用" && !client.view.hasMarkedText(), "Switching lost or duplicated composition")
+            type("su3PythonAPI", into: c)
+            try expect(client.view.string == "prefix 使用su3PythonAPI" && !client.view.hasMarkedText(),
+                "English mode decoded Zhuyin or buffered letters")
+            raw.flags = []
+            _ = c.handle(InputEventMapper.convert(NSEvent(cgEvent: raw)!)!)
+            type("su3", into: c)
+            try expect(c.presentation.candidates.contains { $0.text == "你" }, "Second language toggle failed to restore mixed mode")
+        }
+        try run("testLanguageKeyDuplicateFlagsDoNotToggleTwice") {
+            let client = RealTextClient()
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            let raw = CGEvent(keyboardEventSource: nil, virtualKey: 57, keyDown: true)!
+            raw.type = .flagsChanged
+            raw.flags = NSEvent.modifierFlags.contains(.capsLock) ? [] : .maskAlphaShift
+            _ = c.handle(NSEvent(cgEvent: raw)!)
+            _ = c.handle(NSEvent(cgEvent: raw)!) // Some keyboards send the same flags on release.
+            try expect(c.presentation.inputMode == .english, "A repeated modifier event toggled the language twice")
+            try expect(client.view.string == "keep selected text" && client.view.selectedRange() == NSRange(location: 5, length: 8),
+                "Switching an empty composition changed selected host text")
+            type("su3", into: c)
+            try expect(client.view.string == "keep su3 text" && !client.view.hasMarkedText(), "English mode did not insert at the selected range")
+            raw.flags = raw.flags.isEmpty ? .maskAlphaShift : []
+            _ = c.handle(NSEvent(cgEvent: raw)!)
+            try expect(c.presentation.inputMode == .mixed, "The next key press did not return to mixed mode")
+        }
+        try run("testLanguageKeyKeepsShiftCaseAndNativeShortcuts") {
+            let e = try engine()
+            _ = try e.handle(.toggleInputMode)
+            for (flags, native, basic, expected): (NSEvent.ModifierFlags, String, String, String) in [
+                ([.capsLock], "S", "s", "s"), ([.capsLock, .shift], "s", "S", "S")
+            ] {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: 0, windowNumber: 0, context: nil, characters: native,
+                    charactersIgnoringModifiers: basic, isARepeat: false, keyCode: 1)!
+                let r = try e.handle(InputEventMapper.convert(event)!)
+                try expect(r.commitText == expected, "Language switching changed letter case")
+            }
+            for modifier in [CGEventFlags.maskCommand, .maskControl, .maskAlternate, .maskShift] {
+                let raw = CGEvent(keyboardEventSource: nil, virtualKey: 57, keyDown: true)!
+                raw.type = .flagsChanged; raw.flags = [.maskAlphaShift, modifier]
+                try expect(InputEventMapper.convert(NSEvent(cgEvent: raw)!) == nil, "A modifier shortcut toggled the language")
+            }
+        }
+        try run("testNativeMouseClickCommitsBeforePassthrough") {
+            let client = RecordingClient()
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            type("Python", into: c)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            try expect(!c.handle(event), "Host mouse click was consumed")
+            try expect(client.inserted == ["Python"] && client.marked.isEmpty, "Mouse click did not commit before moving selection")
+            c.commitComposition()
+            try expect(client.inserted == ["Python"], "Mouse click duplicated composition")
+        }
+        try run("testEnglishModeSurvivesCancelAndSessionReactivation") {
+            let client = RecordingClient()
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            _ = c.handle(.toggleInputMode)
+            c.cancel()
+            try expect(c.presentation.inputMode == .english, "Cancel reset the visible mode but not the engine")
+            c.deactivate(); c.activate()
+            try expect(c.presentation.inputMode == .english, "Reactivation lost the visible English mode")
+            type("su3", into: c)
+            try expect(client.inserted == ["s", "u", "3"] && client.marked.isEmpty, "Reactivation changed the input behavior")
+            let other = SessionCoordinator(engine: try engine(), client: RecordingClient())
+            try expect(other.presentation.inputMode == .mixed, "Another session inherited a mode unexpectedly")
+        }
         try run("testPanelFitsVisibleFrame") {
             for screen in [NSRect(x: 0, y: 0, width: 1920, height: 1080), NSRect(x: -1440, y: 0, width: 1440, height: 900)] {
                 let caret = NSRect(x: screen.maxX - 10, y: 5, width: 1, height: 20)

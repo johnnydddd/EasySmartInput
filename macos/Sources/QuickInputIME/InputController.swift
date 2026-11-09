@@ -67,14 +67,18 @@ final class InputController: IMKInputController {
     }
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         MainActor.assumeIsolated {
-            guard let event, event.type == .keyDown, let coordinator else { return false }
+            guard let event, let coordinator else { return false }
             if IsSecureEventInputEnabled() {
                 coordinator.cancel()
                 return false
             }
-            guard let input = InputEventMapper.convert(event) else { return false }
-            return coordinator.handle(input)
+            return coordinator.handle(event)
         }
+    }
+    override func recognizedEvents(_ sender: Any!) -> Int {
+        // Adding modifier events disables IMK's default mouse commit handling.
+        let mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .leftMouseDown]
+        return Int(mask.rawValue)
     }
     override func activateServer(_ sender: Any!) {
         MainActor.assumeIsolated { nativeClient?.useQWERTYKeyboard(); coordinator?.activate() }
@@ -89,12 +93,21 @@ final class InputController: IMKInputController {
         var result: NSMenu!
         MainActor.assumeIsolated {
             let menu = NSMenu(title: "QuickInput")
+            let english = coordinator?.presentation.inputMode == .english
+            let mode = NSMenuItem(title: english ? "切換為中英混打" : "切換為全英文輸入",
+                action: #selector(toggleInputMode), keyEquivalent: "")
+            mode.target = self
+            menu.addItem(mode)
+            menu.addItem(.separator())
             let item = NSMenuItem(title: "QuickInput 設定…", action: #selector(showSettings), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
             result = menu
         }
         return result
+    }
+    @objc private func toggleInputMode() {
+        MainActor.assumeIsolated { _ = coordinator?.handle(.toggleInputMode) }
     }
     @objc private func showSettings() {
         MainActor.assumeIsolated {

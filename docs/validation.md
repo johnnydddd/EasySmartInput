@@ -16,9 +16,10 @@
 | 真實注音字典與混打 trace | Rust 測試通過，包含「使用 Python 開發後端 API」 |
 | 英文原樣保留、不補全 | Python/python、API/api、userId、getUserById、Pyt 等案例通過 |
 | 個人詞庫 | 持久化、大小寫、下個 token 生效、背景寫入及不可寫 fallback 通過 |
-| C ABI | Rust 合計 33 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
-| Swift 橋接 | 21 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
+| C ABI | Rust 合計 36 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
+| Swift 橋接 | 26 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
 | 半形鍵帽輸出 | 21 鍵 × Shift／Option／Option＋Shift 共 63 組映射通過，包含 Option 特殊字元、空 dead-key 文字、候選確認、選取範圍及快捷鍵優先序 |
+| 全英文模式 | 逐字 ASCII、注音歧義原文、候選切換前確認、修飾鍵去重、Shift 大小寫、快捷鍵、模式保留及滑鼠確認通過 |
 | callback 順序 | commit／deactivate 不同順序與重複呼叫均只送字一次 |
 | 鍵盤 layout | 注音鍵盤提供注音 glyph 時，回復宣告的大千式 QWERTY 按鍵；其他 Unicode 仍交還 App |
 | Rust 靜態檢查 | cargo fmt、clippy -D warnings 通過 |
@@ -36,6 +37,7 @@
 - 設定視窗版面與原生文字輸入畫面已透過 UI 截圖檢查。
 - 本機測試視窗的 Cmd+A／Backspace 已驗證，可全選並清除已確認文字。
 - 2026-11-09 標點增補：以實際按鍵完成 `使用 Python[API] <Rust> (2026)`；完整 Shift、Option＋Shift 符號列及 Option 下排字元已核對。自動化工具的 `equal` 名稱額外帶入 Shift（原始事件為 keycode 24、shift=true），因此該工具無法代表 Option＋等號的實體按鍵；這一組已由合成 NSEvent→Rust→回應驗證為 `=`，實體鍵仍待人工確認。
+- 2026-11-09 模式增補：在原生測試視窗用模式按鈕確認中文組字一次，英文模式輸出 `su3 Python[API]`，再切回混打輸出「使用」；模式指示與焦點均正確。工具的 `Caps_Lock` 實際送出兩個 keycode 57、flags=0 的 flagsChanged，沒有改變 Caps 狀態，因此未將此工具操作當成實體模式鍵驗證成功。合成 Caps 旗標轉換與重複事件的完整 Swift→Rust→NSTextView 路徑已通過；macOS 先處理輸入來源切換的設定與限制見 README。
 - 安裝腳本已在隔離的暫存資料夾跑兩次，確認舊版完整備份、新版不混入舊檔，簽章維持有效；未安裝到系統輸入法目錄。
 
 測試視窗使用實際 Rust 核心及 NSTextView，不能代表所有 App 的系統輸入法相容性。浮動候選視窗在視窗截圖中未被完整捕捉，已驗證鍵盤選字及幾何邊界；真實系統輸入法的多螢幕定位仍待人工確認。
@@ -45,6 +47,7 @@
 下列項目尚未測試，不宣稱相容：
 
 - TextEdit、Safari 文字欄位、VS Code 中的系統輸入法例句。
+- 實體中／英鍵在關閉 macOS 的 Caps Lock 切換輸入來源設定後，切換 QuickInput 內部模式；目前只有合成 flagsChanged 路徑與模式按鈕 UI 驗證。
 - 真實 App 間切換與實際 IMK callback 順序；目前只有 coordinator 回歸測試。
 - 真實多螢幕／縮放設定的游標附近定位；目前只有幾何邊界測試。
 - macOS 13 實機、其他 macOS 小版本、Intel。
@@ -73,3 +76,7 @@
 ## 2026-11-09 半形標點增補
 
 新增跨語言鍵帽測試先在 Shift＋1 無法立即送出 `!` 時失敗；Rust 的新 literal 鍵種也先驗證為不支援，再實作通過。組字確認、已選原文候選及不合法 literal 的回歸測試通過，未修飾的注音句點／斜線仍可形成中文。完整 Rust 33 項、Swift 21 項、fmt、clippy 與 release app 簽章驗證通過。此增補已另經唯讀獨立審閱，沒有 Critical／Important／Minor findings；實體 Option 事件路由以本機 UI 結果及上方等號限制記錄為準。
+
+## 2026-11-09 中／英實體鍵與全英文模式
+
+新增模式事件、Caps 鍵辨識、重複旗標、大小寫、滑鼠點擊確認與取消後模式指示的測試均先觀察失敗，再修正通過。Rust 新增 3 項模式測試；Swift 新增 5 項路徑檢查，包含真實 NSTextView 與 Rust。完整 Rust 36 項、Swift 26 項、fmt、clippy、release app 與 ad hoc 簽章通過。此增補經唯讀獨立審閱，沒有 Critical／Important／Minor findings；不同實體鍵盤事件、macOS 先切換輸入來源及真實 IMK 滑鼠遞送仍依上方驗收狀態保留，不宣稱已完成系統輸入法實測。

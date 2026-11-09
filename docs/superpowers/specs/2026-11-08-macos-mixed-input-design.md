@@ -70,6 +70,9 @@ Rust 持有原始 ASCII 按鍵，不以目前顯示的中文字反推輸入。�
 - 有組字時 Left／Right、Tab 先確認目前解讀，再交還原 App；第一版只在組字尾端輸入與刪除，不提供組字內游標編輯。Tab 沒有補全行為。
 - Command／Control 組合鍵先確認目前組字，再原樣交還快捷鍵。Option＋字母、方向鍵等其他按鍵也依此處理。
 - 2026-11-09 使用者確認「按照鍵帽輸出」：標準 QWERTY 的 21 個數字／符號鍵，Shift 送上排 ASCII 字元，Option 強制送下排 ASCII 字元，Option＋Shift 送上排 ASCII 字元；有組字先確認目前解讀或已選候選，再立即接上字元。`Shift+,`／`Shift+.` 分別為 `<`／`>`。未修飾的注音按鍵保持原有行為；Shift＋字母保留大小寫。完整鍵位表見 README。
+- 2026-11-09 使用者新增並確認鍵盤中／英／Caps Lock 實體鍵切換全英文：切換先確認目前候選，再於混打與全英文模式間切換。英文模式逐字送出單一 ASCII 可列印字元，不做注音或補全；Space／Enter／刪除與導覽交還 App。Shift 控制大小寫，Caps Lock 作為模式鍵，不啟用全大寫。Option／Shift 的鍵帽規則不變。
+- 工程選擇：模式屬於同一輸入 session 的執行期狀態，清除組字與再啟用不重設；新 session／重新啟動預設混打。測試視窗顯示模式按鈕，輸入法選單提供切換。僅接收自己的 Caps Lock flagsChanged 事件，依旗標狀態去重；含 Command／Control／Option／Shift 的組合不切換。啟用時同步目前旗標，避免其他 App 的修飾鍵狀態改變造成誤判。
+- IMK 訂閱 keyDown／flagsChanged／leftMouseDown；因增加事件遮罩會取消 IMK 預設滑鼠確認，左鍵點擊會先確認組字再交還 App。macOS 若先用中／英鍵切換系統輸入來源，遵循系統行為，不攔截全域事件或改寫系統偏好設定；固定使用內部模式的設定方式見 README。
 - `commitComposition` 只把目前 session 的文字送回同一個 client。`deactivateServer` 若仍有組字，先確認目前候選並送回該 controller 原本持有的舊 client，再清除 session 與候選視窗。不得以全域焦點查詢取得新的 client；兩個 callback 不論順序或重複次數都只確認一次。若舊 client 已失效，不把文字送給別的 App；記錄不含輸入內容的錯誤，交由原 App 處理已失效的文字欄位。
 - 貼上或非 ASCII 文字不走英文改寫；先處理現有組字，再交還原 App。
 - 系統限制輸入法或進入安全文字情境時，不強行繞過限制、不進行個人化學習。
@@ -79,6 +82,8 @@ Rust 持有原始 ASCII 按鍵，不以目前顯示的中文字反推輸入。�
 每個 session 只接受循序事件，Swift 從主執行緒呼叫；不共享跨 App 的活動組字。個人詞庫可共享，但活動狀態必須隔離。
 
 鍵帽輸出使用 `key: "literal"` 事件，由 Swift 依實體鍵碼與修飾鍵產生，避免 macOS Option 特殊字元或 dead key 進入注音辨識。Rust 僅接受單一 ASCII 數字或標點，Command／Control 優先交還 App。這是隨 app 一同發布的 version 1 JSON 協定新增鍵種，C ABI 記憶體所有權不變。
+
+模式切換新增 `type: "toggle_input_mode"`，每次回應的 `input_mode` 為 `mixed` 或 `english`。模式保留在 Rust engine，`reset` 僅清除組字；Swift coordinator 的模式顯示須與 engine 一致。
 
 Rust 模型：
 

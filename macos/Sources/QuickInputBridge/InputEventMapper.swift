@@ -2,6 +2,10 @@ import AppKit
 
 public enum InputEventMapper {
     public static func convert(_ event: NSEvent) -> InputEvent? {
+        if event.type == .flagsChanged, event.keyCode == 57,
+           event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty {
+            return .toggleInputMode
+        }
         guard event.type == .keyDown else { return nil }
         var key: InputKey
         switch event.keyCode {
@@ -18,6 +22,10 @@ public enum InputEventMapper {
         }
         let flags = event.modifierFlags
         var text = event.characters ?? ""
+        // Caps Lock is the language switch; Shift still controls letter case.
+        if flags.contains(.capsLock), flags.intersection([.command, .control, .option]).isEmpty {
+            text = event.charactersIgnoringModifiers ?? text
+        }
         // Shift follows the upper QWERTY keycap. Option forces a literal lower
         // keycap (upper with Shift), bypassing both Zhuyin and macOS dead keys.
         // Only the 21 digit/symbol keys qualify; native shortcuts take priority.
@@ -35,7 +43,6 @@ public enum InputEventMapper {
         }
         if key == .character, phonetic, let pair = qwerty[event.keyCode] {
             text = flags.contains(.shift) ? pair.1 : pair.0
-            if flags.contains(.capsLock), text.count == 1, text.first?.isLetter == true { text = text.uppercased() }
         }
         return .key(key, text: text,
             modifiers: .init(shift: flags.contains(.shift), command: flags.contains(.command),
