@@ -3,7 +3,7 @@ import AppKit
 public enum InputEventMapper {
     public static func convert(_ event: NSEvent) -> InputEvent? {
         guard event.type == .keyDown else { return nil }
-        let key: InputKey
+        var key: InputKey
         switch event.keyCode {
         case 36, 76: key = .enter
         case 48: key = .tab
@@ -18,6 +18,15 @@ public enum InputEventMapper {
         }
         let flags = event.modifierFlags
         var text = event.characters ?? ""
+        // Shift follows the upper QWERTY keycap. Option forces a literal lower
+        // keycap (upper with Shift), bypassing both Zhuyin and macOS dead keys.
+        // Only the 21 digit/symbol keys qualify; native shortcuts take priority.
+        if key == .character, !flags.contains(.command), !flags.contains(.control),
+           flags.contains(.shift) || flags.contains(.option),
+           let pair = qwerty[event.keyCode], pair.0.first?.isLetter == false {
+            key = .literal
+            text = flags.contains(.shift) ? pair.1 : pair.0
+        }
         // Another active Bopomofo layout can expose phonetic glyphs rather than
         // Latin characters. Normalize only those glyphs, using our declared
         // physical QWERTY layout; arbitrary Unicode and paste remain untouched.

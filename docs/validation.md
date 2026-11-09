@@ -16,14 +16,15 @@
 | 真實注音字典與混打 trace | Rust 測試通過，包含「使用 Python 開發後端 API」 |
 | 英文原樣保留、不補全 | Python/python、API/api、userId、getUserById、Pyt 等案例通過 |
 | 個人詞庫 | 持久化、大小寫、下個 token 生效、背景寫入及不可寫 fallback 通過 |
-| C ABI | Rust 合計 29 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
-| Swift 橋接 | 18 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
+| C ABI | Rust 合計 33 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
+| Swift 橋接 | 21 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
+| 半形鍵帽輸出 | 21 鍵 × Shift／Option／Option＋Shift 共 63 組映射通過，包含 Option 特殊字元、空 dead-key 文字、候選確認、選取範圍及快捷鍵優先序 |
 | callback 順序 | commit／deactivate 不同順序與重複呼叫均只送字一次 |
 | 鍵盤 layout | 注音鍵盤提供注音 glyph 時，回復宣告的大千式 QWERTY 按鍵；其他 Unicode 仍交還 App |
 | Rust 靜態檢查 | cargo fmt、clippy -D warnings 通過 |
 | app bundle | release 建置、Info.plist 檢查與 ad hoc 簽章通過 |
 | 執行期相依 | 僅系統 framework／library，沒有 Homebrew 或開發目錄 dylib |
-| 延遲 | 7,600 次 warm-up 後按鍵處理，p95 0.437 ms、最大 1.216 ms；只量測 Rust 核心 |
+| 延遲（標點增補前） | 7,600 次 warm-up 後按鍵處理，p95 0.437 ms、最大 1.216 ms；只量測 Rust 核心 |
 
 ## 本機 UI 驗證
 
@@ -34,6 +35,7 @@
 - 設定視窗新增英文辨識詞彙 `su` 後，下一 token 保留 `su` 原文。
 - 設定視窗版面與原生文字輸入畫面已透過 UI 截圖檢查。
 - 本機測試視窗的 Cmd+A／Backspace 已驗證，可全選並清除已確認文字。
+- 2026-11-09 標點增補：以實際按鍵完成 `使用 Python[API] <Rust> (2026)`；完整 Shift、Option＋Shift 符號列及 Option 下排字元已核對。自動化工具的 `equal` 名稱額外帶入 Shift（原始事件為 keycode 24、shift=true），因此該工具無法代表 Option＋等號的實體按鍵；這一組已由合成 NSEvent→Rust→回應驗證為 `=`，實體鍵仍待人工確認。
 - 安裝腳本已在隔離的暫存資料夾跑兩次，確認舊版完整備份、新版不混入舊檔，簽章維持有效；未安裝到系統輸入法目錄。
 
 測試視窗使用實際 Rust 核心及 NSTextView，不能代表所有 App 的系統輸入法相容性。浮動候選視窗在視窗截圖中未被完整捕捉，已驗證鍵盤選字及幾何邊界；真實系統輸入法的多螢幕定位仍待人工確認。
@@ -67,3 +69,7 @@
 修正過程另驗證 SwiftPM 未自動追蹤外部 Rust staticlib：新增由 archive SHA-256 產生的 Swift 建置指紋，只有 Rust archive 改變時才讓 Swift 重編譯／重新連結。Swift 檢查指令會先建置 Rust，避免舊 binary 使跨語言測試或成品失真。成本是維護一個自動產生、未加入版本控制的 Swift 檔案。
 
 審閱者無法在本環境判定的真實跨 App callback、失效遠端 client、系統候選定位、macOS 13，以及公開發行授權／公證，仍依上方清單保留為未驗證；沒有將測試視窗的成功當成系統相容性保證。
+
+## 2026-11-09 半形標點增補
+
+新增跨語言鍵帽測試先在 Shift＋1 無法立即送出 `!` 時失敗；Rust 的新 literal 鍵種也先驗證為不支援，再實作通過。組字確認、已選原文候選及不合法 literal 的回歸測試通過，未修飾的注音句點／斜線仍可形成中文。完整 Rust 33 項、Swift 21 項、fmt、clippy 與 release app 簽章驗證通過。此增補已另經唯讀獨立審閱，沒有 Critical／Important／Minor findings；實體 Option 事件路由以本機 UI 結果及上方等號限制記錄為準。

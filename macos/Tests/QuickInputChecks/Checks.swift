@@ -165,6 +165,64 @@ struct QuickInputChecks {
             let pass = try e.handle(InputEventMapper.convert(unicode)!)
             try expect(!pass.handled, "Unrelated Unicode text was rewritten")
         }
+        try run("testAllKeycapPunctuationCommitsHalfwidthImmediately") {
+            let e = try engine()
+            let keycaps: [(UInt16, String, String)] = [
+                (18,"1","!"), (19,"2","@"), (20,"3","#"), (21,"4","$"), (23,"5","%"),
+                (22,"6","^"), (26,"7","&"), (28,"8","*"), (25,"9","("), (29,"0",")"),
+                (27,"-","_"), (24,"=","+"), (33,"[","{"), (30,"]","}"), (42,"\\","|"),
+                (41,";",":"), (39,"'","\""), (43,",","<"), (47,".",">"), (44,"/","?"), (50,"`","~")
+            ]
+            for (code, lower, upper) in keycaps {
+                let variants: [(NSEvent.ModifierFlags, String, String)] = [
+                    ([.shift], upper, upper), ([.option], "´", lower),
+                    ([.option, .shift], "", upper)
+                ]
+                for (flags, native, expected) in variants {
+                    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                        timestamp: 0, windowNumber: 0, context: nil, characters: native,
+                        charactersIgnoringModifiers: lower, isARepeat: false, keyCode: code)!
+                    let r = try e.handle(InputEventMapper.convert(event)!)
+                    try expect(r.handled && r.commitText == expected && r.preedit.isEmpty,
+                        "Keycode \(code), modifiers \(flags.rawValue) did not immediately commit \(expected)")
+                    let after = try e.handle(.commit)
+                    try expect(after.commitText == nil, "Symbol was committed twice")
+                }
+            }
+        }
+        try run("testKeycapPunctuationReplacesOnlyOwnedMarkedText") {
+            let client = RealTextClient()
+            client.view.string = "prefix "
+            client.view.setSelectedRange(NSRange(location: 7, length: 0))
+            let c = SessionCoordinator(engine: try engine(), client: client)
+            type("g3m/4", into: c)
+            let symbol = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "<",
+                charactersIgnoringModifiers: ",", isARepeat: false, keyCode: 43)!
+            try expect(c.handle(InputEventMapper.convert(symbol)!), "Symbol was passed through")
+            c.commitComposition()
+            try expect(client.view.string == "prefix 使用<" && !client.view.hasMarkedText(),
+                "Punctuation duplicated or replaced the wrong text")
+            client.view.setSelectedRange(NSRange(location: 0, length: 6))
+            _ = c.handle(InputEventMapper.convert(symbol)!)
+            try expect(client.view.string == "< 使用<", "Literal failed to replace the selected host text once")
+        }
+        try run("testOptionShortcutsOutsideKeycapMappingPassThrough") {
+            let e = try engine()
+            let shortcuts: [(UInt16, NSEvent.ModifierFlags, String)] = [
+                (8, [.option], "ç"), (8, [.option, .shift], "Ç"), (123, [.option], ""),
+                (18, [.command, .option, .shift], "!"), (43, [.control, .option], ",")
+            ]
+            for (code, flags, text) in shortcuts {
+                for c in "API" { _ = try e.handle(.key(.character, text: String(c))) }
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+                let r = try e.handle(InputEventMapper.convert(event)!)
+                try expect(!r.handled && r.commitText == "API" && r.preedit.isEmpty,
+                    "Native shortcut was consumed or rewritten")
+            }
+        }
         try run("testEmptyCompositionPreservesRealTextSelection") {
             for action in ["left", "right", "tab", "shortcut", "commit", "deactivate", "cancel", "activate"] {
                 let client = RealTextClient()

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum InputKey: String, Encodable {
-    case character, space, enter, backspace, escape, tab, left, right, up, down
+    case character, literal, space, enter, backspace, escape, tab, left, right, up, down
 }
 public struct Modifiers: Encodable {
     public var shift: Bool, command: Bool, control: Bool, option: Bool

@@ -86,7 +86,24 @@ impl Engine {
     }
 
     fn key(&mut self, key: KeyStroke) -> EngineResponse {
-        if key.modifiers.command || key.modifiers.control || key.modifiers.option {
+        if key.modifiers.command || key.modifiers.control {
+            return self.commit(false, false);
+        }
+        if key.key == Key::Literal {
+            if key.text.len() != 1
+                || !key.text.as_bytes()[0].is_ascii_digit()
+                    && !key.text.as_bytes()[0].is_ascii_punctuation()
+            {
+                return self.commit(false, false);
+            }
+            let mut result = self.commit(false, true);
+            let mut text = result.commit_text.take().unwrap_or_default();
+            text.push_str(&key.text);
+            result.commit_text = Some(text);
+            result.handled = true;
+            return result;
+        }
+        if key.modifiers.option {
             return self.commit(false, false);
         }
         match key.key {

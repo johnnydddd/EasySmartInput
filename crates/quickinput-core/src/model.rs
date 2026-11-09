@@ -17,6 +17,8 @@ pub struct Modifiers {
 #[serde(rename_all = "snake_case")]
 pub enum Key {
     Character,
+    /// A digit or punctuation keycap normalized by the host keyboard adapter.
+    Literal,
     Space,
     Enter,
     Backspace,
