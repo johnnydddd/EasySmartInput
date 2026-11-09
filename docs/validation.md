@@ -25,9 +25,9 @@
 | 鍵盤 layout | 注音鍵盤提供注音 glyph 時，回復宣告的大千式 QWERTY 按鍵；其他 Unicode 仍交還 App |
 | Rust 靜態檢查 | cargo fmt、clippy -D warnings 通過 |
 | app bundle | release 建置、Info.plist 檢查與 ad hoc 簽章通過 |
-| DMG 打包 | `QuickInput-0.1.0-arm64-dev.dmg`（4,065,711 bytes）建立、映像核對碼、唯讀掛載、App 簽章及 SHA-256 驗證通過；App 身分與安裝說明一致 |
+| DMG 打包 | `QuickInput-0.2.0-arm64-dev.dmg`（4,164,406 bytes）建立、映像核對碼、唯讀掛載、App 簽章及 SHA-256 驗證通過；App 身分與安裝說明一致 |
 | 執行期相依 | 僅系統 framework／library，沒有 Homebrew 或開發目錄 dylib |
-| 延遲（設定與片語增補後） | 7,600 次 warm-up 後按鍵處理，p95 0.449 ms、最大 1.273 ms；只量測 Rust 核心與預設空片語清單，未涵蓋大型個人片語集合 |
+| 延遲（設定與片語增補後） | 7,600 次 warm-up 後按鍵處理，p95 0.431 ms、最大 1.255 ms；只量測 Rust 核心與預設空片語清單，未涵蓋大型個人片語集合 |
 
 ## 本機 UI 驗證
 
@@ -100,3 +100,5 @@
 設定視窗一開啟，自動化服務 SkyComputerUseService 在 Array.remove(at:) 發生 assertion crash；QuickInput 本身仍執行，沒有對應的 App crash report。重新連線／重設工具與獨立測試程序均無法完成設定頁的 UI 自動化讀取。因此設定資料 CRUD 已由真實 Rust＋SettingsModel 驗證，設定頁版面、滑鼠新增／編輯／刪除、提示按鈕點擊仍待人工驗收；沒有將工具失敗記為成功。其餘真實 IMK、跨 App、多螢幕、Caps Lock 攔截及 macOS 13 限制維持上方狀態。
 
 額外邊界回歸：英文模式在沒有 marked text 時收到外部 commit（例如滑鼠點擊）或切換模式，亦需重新允許新的片語比對；english_probe_restarts_after_external_commit_or_mode_change 已觀察 RED→GREEN。最終完整 Rust 47 項、Swift 33 項、fmt／clippy 通過。
+
+0.2.0 最終交付：DMG 位於主要專案 dist/dmg，已驗證映像核對碼、唯讀掛載、bundle ID／版本 0.2.0（build 2）、掛載 App 與最終 release executable 位元組一致、更新後安裝說明、App 簽章與 SHA-256。最終 warm latency：7,600 samples，p95 0.431 ms，max 1.255 ms。

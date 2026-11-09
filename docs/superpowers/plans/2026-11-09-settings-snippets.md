@@ -58,7 +58,8 @@
 
 - [x] Write/run failing real Rust+NSTextView and SettingsModel checks for settings persistence/CRUD, exact replacement, cancellation and shortcuts.
 - [x] Add JSON models/model operations; create native settings pages and shared panel coordinator.
-- [x] Run Swift checks and release build; use native Preview to verify settings add/edit/delete, Chinese punctuation, Tab insertion and Esc.
+- [x] Run Swift checks and release build; use native Preview to verify Chinese punctuation, Tab insertion, Esc and multiline text. Settings model add/edit/delete covered by real Rust checks.
+- [ ] Manual settings layout/mouse CRUD and floating-panel visual/click acceptance: automation service crashes on settings-window reads; explicitly documented as pending.
 - [x] Run complete relevant suites, record evidence and commit.
 
 ## Task 4 — Review and deliver
