@@ -56,9 +56,14 @@ impl Engine {
                 self.clear();
                 self.response(true, None)
             }
-            InputEvent::Commit => self.commit(false, true),
+            InputEvent::Commit => {
+                let response = self.commit(false, true);
+                self.snippet_start_allowed = true;
+                response
+            }
             InputEvent::ToggleInputMode => {
                 let mut result = self.commit(false, true);
+                self.snippet_start_allowed = true;
                 self.input_mode = match self.input_mode {
                     InputMode::Mixed => InputMode::English,
                     InputMode::English => InputMode::Mixed,

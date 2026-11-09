@@ -347,3 +347,36 @@ fn fullwidth_punctuation_keeps_shift_underscore_inside_english_identifiers() {
     );
     assert_eq!(r.commit_text.as_deref(), Some("main＿"));
 }
+
+#[test]
+fn english_probe_restarts_after_external_commit_or_mode_change() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "URL");
+    e.handle(InputEvent::ToggleInputMode);
+    for c in "ordinary".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    // IMK commit callbacks and Preview mouse clicks can arrive without marked text.
+    assert!(e.handle(InputEvent::Commit).commit_text.is_none());
+    let mut r = EngineResponse::default();
+    for c in "apiurl".chars() {
+        r = e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert!(
+        r.snippet_suggestion.is_some(),
+        "External commit did not start a new input boundary"
+    );
+    e.handle(InputEvent::Commit);
+    for c in "ordinary".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    e.handle(InputEvent::ToggleInputMode);
+    e.handle(InputEvent::ToggleInputMode);
+    for c in "apiurl".chars() {
+        r = e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert!(
+        r.snippet_suggestion.is_some(),
+        "Mode change retained the previous English word boundary"
+    );
+}

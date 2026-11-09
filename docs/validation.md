@@ -16,7 +16,7 @@
 | 真實注音字典與混打 trace | Rust 測試通過，包含「使用 Python 開發後端 API」 |
 | 英文原樣保留、不補全 | Python/python、API/api、userId、getUserById、Pyt 等案例通過 |
 | 個人詞庫 | 持久化、大小寫、下個 token 生效、背景寫入及不可寫 fallback 通過 |
-| C ABI | Rust 合計 46 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
+| C ABI | Rust 合計 47 項測試通過，包含錯誤請求、NULL、範圍限制、panic 停用及 1,000 次生命週期通過 |
 | Swift 橋接 | 33 項可執行檢查通過，包含真實 Rust round-trip、錯誤路徑釋放 buffer、UTF-16 與 client 隔離通過 |
 | 設定與快捷片語 | SQLite 舊資料遷移、持久化／共享 fallback、中文標點／英文例外、精確代號／Tab、快照、過期提示、UTF-16／多行及設定欄位合併通過 |
 | 半形鍵帽輸出 | 21 鍵 × Shift／Option／Option＋Shift 共 63 組映射通過，包含 Option 特殊字元、空 dead-key 文字、候選確認、選取範圍及快捷鍵優先序 |
@@ -91,10 +91,12 @@
 
 ## 2026-11-09 設定與快捷片語
 
-新增三個原生 SwiftUI 設定分頁：標點符號、快捷片語與英文詞庫。Rust 新增 10 項測試，Swift 新增 7 項檢查；完整 Rust 46 項、Swift 33 項、fmt／clippy 與 release 建置通過。跨語言偏好編碼先觀察到 snake_case 不一致造成設定失效，再修正通過。
+新增三個原生 SwiftUI 設定分頁：標點符號、快捷片語與英文詞庫。Rust 新增 11 項測試，Swift 新增 7 項檢查；完整 Rust 47 項、Swift 33 項、fmt／clippy 與 release 建置通過。跨語言偏好編碼先觀察到 snake_case 不一致造成設定失效，再修正通過。
 
 獨立審閱提出 3 項 Important（無 Critical／Minor），均修正並驗證 RED→GREEN：混打全形時 Shift 底線須保留英文識別字；同一 store 的多個設定 controller 需合併新鮮偏好，避免覆寫其他欄位；Preview 視窗與 App 失去焦點時須結束組字及提示。新增 WindowSessionLifecycle 觀察 AppKit 通知，維持非啟用提示按鈕不搶焦點的設計。
 
 原生按鍵使用獨立測試程序（只修改測試 bundle ID 與臨時資料路徑，其他功能程式碼相同）確認：apiurl＋Tab 僅插入一次網址，Esc 保留代號，codeblock＋Tab 插入含換行／emoji 的原文，中文標點輸出 `，。「」（）`，全英文標點為 `,.[]`，英文模式也可 Tab 插入片語。結果截圖在主要專案 `artifacts/quickinput-settings-2026-11-09/input-verification.png`。浮動面板未被單視窗截圖捕捉，不以此宣稱視覺／滑鼠驗收完成。
 
 設定視窗一開啟，自動化服務 SkyComputerUseService 在 Array.remove(at:) 發生 assertion crash；QuickInput 本身仍執行，沒有對應的 App crash report。重新連線／重設工具與獨立測試程序均無法完成設定頁的 UI 自動化讀取。因此設定資料 CRUD 已由真實 Rust＋SettingsModel 驗證，設定頁版面、滑鼠新增／編輯／刪除、提示按鈕點擊仍待人工驗收；沒有將工具失敗記為成功。其餘真實 IMK、跨 App、多螢幕、Caps Lock 攔截及 macOS 13 限制維持上方狀態。
+
+額外邊界回歸：英文模式在沒有 marked text 時收到外部 commit（例如滑鼠點擊）或切換模式，亦需重新允許新的片語比對；english_probe_restarts_after_external_commit_or_mode_change 已觀察 RED→GREEN。最終完整 Rust 47 項、Swift 33 項、fmt／clippy 通過。

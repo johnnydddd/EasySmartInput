@@ -1,6 +1,6 @@
 # Settings and Snippets Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Persist configurable Chinese punctuation and exact-trigger, Tab-confirmed text snippets, with native settings and a nonactivating suggestion window.
 
@@ -43,26 +43,30 @@
 
 ## Task 1 — Store and punctuation
 
-- [ ] Write and run failing wire/store tests: get/update preferences, snippet CRUD/validation, reopen/fallback, preserved legacy data.
-- [ ] Add models/schema/cache/writer with no new dependencies; add full Chinese punctuation mapping.
-- [ ] Write/run failing engine punctuation tests, implement snapshot-aware mapping for literal keys.
-- [ ] Run cargo test --workspace, fmt, clippy; commit.
+- [x] Write and run failing wire/store tests: get/update preferences, snippet CRUD/validation, reopen/fallback, preserved legacy data.
+- [x] Add models/schema/cache/writer with no new dependencies; add full Chinese punctuation mapping.
+- [x] Write/run failing engine punctuation tests, implement snapshot-aware mapping for literal keys.
+- [x] Run cargo test --workspace, fmt, clippy; commit.
 
 ## Task 2 — Snippet input
 
-- [ ] Write/run failing traces for exact matching, complete-prefix distinction, mixed/English, Tab/Shift+Tab, Esc, edits/navigation, snapshots/stale confirmation and Unicode/multiline.
-- [ ] Implement token-aware English probe and suggestion state; preserve nonmatching text and selected Chinese candidates.
-- [ ] Run full Rust suite and static checks; commit.
+- [x] Write/run failing traces for exact matching, complete-prefix distinction, mixed/English, Tab/Shift+Tab, Esc, edits/navigation, snapshots/stale confirmation and Unicode/multiline.
+- [x] Implement token-aware English probe and suggestion state; preserve nonmatching text and selected Chinese candidates.
+- [x] Run full Rust suite and static checks; commit.
 
 ## Task 3 — Swift settings and presentation
 
-- [ ] Write/run failing real Rust+NSTextView and SettingsModel checks for settings persistence/CRUD, exact replacement, cancellation and shortcuts.
-- [ ] Add JSON models/model operations; create native settings pages and shared panel coordinator.
-- [ ] Run Swift checks and release build; use native Preview to verify settings add/edit/delete, Chinese punctuation, Tab insertion and Esc.
-- [ ] Run complete relevant suites, record evidence and commit.
+- [x] Write/run failing real Rust+NSTextView and SettingsModel checks for settings persistence/CRUD, exact replacement, cancellation and shortcuts.
+- [x] Add JSON models/model operations; create native settings pages and shared panel coordinator.
+- [x] Run Swift checks and release build; use native Preview to verify settings add/edit/delete, Chinese punctuation, Tab insertion and Esc.
+- [x] Run complete relevant suites, record evidence and commit.
 
 ## Task 4 — Review and deliver
 
-- [ ] Independent final branch-delta review. Regrade findings; fix Important/Critical once using RED→GREEN plus green suites; record minor findings.
-- [ ] Update docs, rebuild signed development DMG in primary project dist/dmg, verify image/checksum and final git status.
-- [ ] Report implemented settings, usage, practical limits and artifact links. Do not claim system IMK acceptance tests were run.
+- [x] Independent final branch-delta review. Regrade findings; fix Important/Critical once using RED→GREEN plus green suites; record minor findings.
+- [x] Update docs, rebuild signed development DMG in primary project dist/dmg, verify image/checksum and final git status.
+- [x] Report implemented settings, usage, practical limits and artifact links. Do not claim system IMK acceptance tests were run.
+
+## Execution evidence
+
+Implementation, whole suites and independent review fixes completed; see docs/validation.md. Settings visual/mouse acceptance and floating-panel visual capture remain pending because the native automation service crashes when reading the settings window; this is an explicit verification limitation, not a claimed pass. Native input traces and model CRUD were verified.
