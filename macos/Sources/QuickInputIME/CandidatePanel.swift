@@ -42,7 +42,7 @@ final class CandidatePanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         table.delegate = self
         table.target = self
         table.action = #selector(clickedCandidate)
-        table.setAccessibilityLabel("QuickInput 候選字")
+        table.setAccessibilityLabel("EasySmartInput 候選字")
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true

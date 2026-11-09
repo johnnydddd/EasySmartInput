@@ -1,6 +1,6 @@
-QuickInput 開發測試版 — macOS 輸入法
+EasySmartInput 開發測試版 — macOS 輸入法
 
-這個磁碟映像包含 QuickInput.app 與第三方元件說明。
+這個磁碟映像包含 EasySmartInput.app 與第三方元件說明。
 目前提供本機開發測試用建置；App 使用 ad hoc 簽章，尚未完成 Apple 公證。
 設定最低 macOS 13，但目前僅在 Apple Silicon、macOS 26.2 建置及測試。
 系統輸入法的跨 App 行為與中／英實體鍵，仍需安裝啟用後實際確認。
@@ -13,25 +13,25 @@ QuickInput 開發測試版 — macOS 輸入法
    ~/Library/
 
 3. 開啟其中的「Input Methods」資料夾；若沒有此資料夾，請新增資料夾並命名為 Input Methods。
-4. 若資料夾內已有 QuickInput.app，先將舊版移至其他資料夾保留備份。
-5. 將此磁碟映像內的 QuickInput.app 拖曳複製到 Input Methods 資料夾。
+4. 若資料夾內已有 EasySmartInput.app，先將舊版移至其他資料夾保留備份。
+5. 將此磁碟映像內的 EasySmartInput.app 拖曳複製到 Input Methods 資料夾。
 
 完成後的 App 位置為：
-   ~/Library/Input Methods/QuickInput.app
+   ~/Library/Input Methods/EasySmartInput.app
 
 二、啟用
 
 1. 開啟「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」。
-2. 搜尋 QuickInput，或在「繁體中文」下尋找 QuickInput／QuickInput 注音，再按「加入」。
+2. 搜尋 EasySmartInput，或在「繁體中文」下尋找 EasySmartInput／EasySmartInput 注音，再按「加入」。
 3. 若找不到，先儲存工作，登出 macOS 再登入，然後重試。
-4. 從螢幕右上角輸入法選單選擇 QuickInput。
+4. 從螢幕右上角輸入法選單選擇 EasySmartInput。
 5. 安裝完成後可退出此磁碟映像；使用的是已複製到 Input Methods 的 App。
 
 三、中／英鍵與全英文模式
 
-若要使用 QuickInput 內部的中英切換，請在「文字輸入 → 編輯」關閉
+若要使用 EasySmartInput 內部的中英切換，請在「文字輸入 → 編輯」關閉
 「使用大寫鎖定鍵來切換…」；否則 macOS 可能先用此鍵切換到 ABC 輸入來源。
-QuickInput 不會自行修改系統設定。
+EasySmartInput 不會自行修改系統設定。
 
 按一次中／英／Caps Lock 實體鍵切換全英文，再按一次回到中英混打。
 切換前先確認目前組字；全英文逐字半形輸出，不補全，大寫使用 Shift。
@@ -47,8 +47,8 @@ https://support.apple.com/zh-tw/guide/mac-help/mchl84525d76/mac
 
 四、標點符號與快捷片語設定
 
-從輸入法選單開啟「QuickInput 設定…」，有標點符號、快捷片語及英文詞庫三個分頁。
-混打標點可選半形或中文標點；中文模式例如 Option＋句點輸出「。」、
+從輸入法選單開啟「EasySmartInput 設定…」，有標點符號、快捷片語及英文詞庫三個分頁。
+混打標點可選半形或全形（中文標點）；全形例如 Option＋句點輸出「。」、
 Option＋方括號輸出「「」」、Shift＋方括號輸出「『』」。全英文及數字固定半形。
 
 快捷片語可新增、編輯內容、刪除及開關提示。
@@ -62,11 +62,15 @@ Esc 關閉提示，Enter／Space 不會展開，Shift＋Tab 保留原本導覽�
 五、更新、還原與移除
 
 更新：先切換到 ABC，備份舊版，再複製新版；若仍執行舊版，登出再登入。
-還原：先切換到 ABC，移開新版，將備份的 QuickInput.app 放回 Input Methods，再登出登入。
-移除：先切換到 ABC，在系統設定移除 QuickInput 輸入來源，再將已安裝的 App 移到垃圾桶。
+由 QuickInput 0.2.0 升級：新版名稱及系統識別碼已改為 EasySmartInput。
+先切換到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊的 QuickInput 輸入來源並備份舊 App。
+個人資料沿用下方原有目錄，詞庫、快捷片語與標點偏好不需搬移。
+還原：先切換到 ABC，移開新版，將備份的 EasySmartInput.app 放回 Input Methods，再登出登入。
+移除：先切換到 ABC，在系統設定移除 EasySmartInput 輸入來源，再將已安裝的 App 移到垃圾桶。
 
 個人詞庫位於：
    ~/Library/Application Support/QuickInput/user.sqlite3
 更新或移除 App 不會自動刪除個人詞庫。
+資料目錄中的 QuickInput 名稱為相容性保留，請勿手動改名。
 
 第三方來源與授權資訊請參閱 THIRD_PARTY_NOTICES.md 與 App 內的 Resources。

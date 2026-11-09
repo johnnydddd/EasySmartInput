@@ -1,4 +1,4 @@
-//! Platform-independent QuickInput composition engine.
+//! Platform-independent EasySmartInput composition engine.
 mod engine;
 mod model;
 mod recognizer;

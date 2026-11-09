@@ -1,6 +1,6 @@
 # Third-party notices
 
-QuickInput uses chewing 0.13.1, Copyright the libchewing contributors,
+EasySmartInput uses chewing 0.13.1, Copyright the libchewing contributors,
 under LGPL-2.1-or-later. Its corresponding source is available at
 https://codeberg.org/chewing/libchewing/src/tag/v0.13.1.
 

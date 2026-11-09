@@ -1,4 +1,4 @@
-# QuickInput
+# EasySmartInput
 
 macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人詞庫；Swift 負責 InputMethodKit、候選視窗與設定。
 
@@ -6,7 +6,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 ## 先試用
 
-建置後開啟 `dist/QuickInput Preview.app`，可直接在本機測試視窗輸入；它不會安裝或切換系統輸入來源。這個視窗使用真實 Rust 核心及原生 NSTextView，不能取代其他 App 的系統輸入法相容性驗收。
+建置後開啟 `dist/EasySmartInput Preview.app`，可直接在本機測試視窗輸入；它不會安裝或切換系統輸入來源。這個視窗使用真實 Rust 核心及原生 NSTextView，不能取代其他 App 的系統輸入法相容性驗收。
 
 ## 建置
 
@@ -18,8 +18,8 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 產出：
 
-- `dist/QuickInput.app`：系統輸入法，安裝後使用。
-- `dist/QuickInput Preview.app`：直接開啟的本機測試工具。
+- `dist/EasySmartInput.app`：系統輸入法，安裝後使用。
+- `dist/EasySmartInput Preview.app`：直接開啟的本機測試工具。
 
 初次建置會下載固定版本、經 SHA-256 驗證的官方酷音原始碼及詞庫，並使用官方工具編譯字典。一般打字不需要網路或 Homebrew，app 內已包含執行期字典。兩個 app 都只有本機開發用的 ad hoc 簽署，尚未完成 Apple 公證。
 
@@ -29,7 +29,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 ./scripts/build-dmg.sh
 ```
 
-腳本會先建置最新 App，再於主要專案資料夾的 `dist/dmg/` 產生 `QuickInput-<版本>-<架構>-dev.dmg` 與對應 `.sha256` 檢查碼。即使從獨立 Git 工作樹打包，交付檔也會集中到主要專案；App 與打包暫存檔仍位於目前工作樹的 `dist/`。DMG 內包含 `QuickInput.app`、繁體中文安裝說明及第三方元件說明；複製 App 時保留其簽章，映像使用壓縮唯讀格式並經 `hdiutil verify` 驗證。
+腳本會先建置最新 App，再於主要專案資料夾的 `dist/dmg/` 產生 `EasySmartInput-<版本>-<架構>-dev.dmg` 與對應 `.sha256` 檢查碼。即使從獨立 Git 工作樹打包，交付檔也會集中到主要專案；App 與打包暫存檔仍位於目前工作樹的 `dist/`。DMG 內包含 `EasySmartInput.app`、繁體中文安裝說明及第三方元件說明；複製 App 時保留其簽章，映像使用壓縮唯讀格式並經 `hdiutil verify` 驗證。
 
 開啟 DMG 後，依內附說明把 App 複製至 `~/Library/Input Methods/`，再到系統設定加入輸入來源。此流程建立開發測試用映像，不執行 Developer ID 簽署或 Apple 公證。公開發行的簽署、公證與第三方授權交付仍依第一版限制處理。
 
@@ -41,11 +41,13 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 ./scripts/install-dev.sh
 ```
 
-它會複製至 `~/Library/Input Methods/QuickInput.app`，遇到舊版先備份；不切換輸入來源、不變更預設鍵盤、不終止現有輸入法程序。
+它會複製至 `~/Library/Input Methods/EasySmartInput.app`，遇到舊版先備份；不切換輸入來源、不變更預設鍵盤、不終止現有輸入法程序。
 
-接著到「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」尋找 QuickInput／繁體中文。若尚未出現，登出再登入後重試。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
+接著到「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」尋找 EasySmartInput／繁體中文。若尚未出現，登出再登入後重試。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
 
-升級時先切到其他輸入來源，再執行安裝。若仍使用舊程式，登出再登入。還原時移開新版，再將帶時間戳的備份改回 QuickInput.app；移除時先移除系統設定中的輸入來源，再用 Finder 將已安裝 app 移到垃圾桶。個人詞庫不會隨 app 被刪除。
+升級時先切到其他輸入來源，再執行安裝。若仍使用舊程式，登出再登入。還原時移開新版，再將帶時間戳的備份改回 EasySmartInput.app；移除時先移除系統設定中的輸入來源，再用 Finder 將已安裝 app 移到垃圾桶。個人詞庫不會隨 app 被刪除。
+
+由 QuickInput 0.2.0 升級：新版名稱為 EasySmartInput，系統識別碼也已更新。先切到 ABC，再安裝並加入 EasySmartInput 輸入來源；確認可用後，移除舊的 QuickInput 輸入來源並備份舊 App。既有資料目錄沿用原路徑，英文詞庫、快捷片語與標點偏好可繼續使用，不需搬移資料庫。專案資料夾及內部 Rust／Swift 模組名稱保留，與 App 的對外名稱分開管理。
 
 ## 操作
 
@@ -73,7 +75,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 切換前會確認目前解讀或已選候選，避免遺失或重複組字。清除組字與同一 session 再啟用會保留模式；新的文字輸入 session 及重新啟動預設為混打。測試視窗的「中／英：混打／英文」按鈕可查看與切換模式，正式輸入法選單也提供切換項目。
 
-macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設定。若系統先處理按鍵並切到 ABC，便由 ABC 輸入；若要固定留在 QuickInput 使用內部模式，請在「系統設定 → 鍵盤 → 文字輸入 → 編輯」手動關閉「使用大寫鎖定鍵來切換…」。QuickInput 僅處理送到自己的事件，不修改這項系統設定。設定說明見 [Apple 支援](https://support.apple.com/zh-tw/guide/mac-help/mchl84525d76/mac)。
+macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設定。若系統先處理按鍵並切到 ABC，便由 ABC 輸入；若要固定留在 EasySmartInput 使用內部模式，請在「系統設定 → 鍵盤 → 文字輸入 → 編輯」手動關閉「使用大寫鎖定鍵來切換…」。EasySmartInput 僅處理送到自己的事件，不修改這項系統設定。設定說明見 [Apple 支援](https://support.apple.com/zh-tw/guide/mac-help/mchl84525d76/mac)。
 
 ### 標點與數字
 
@@ -119,7 +121,7 @@ macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設
 
 ## 個人詞庫與資料
 
-從輸入法選單開啟「QuickInput 設定…」，或在 Preview 點「設定…」。設定頁提供標點符號、快捷片語及英文詞庫三個分頁。英文詞彙比對忽略大小寫，但送出文字仍維持原始輸入；新增詞彙及其他設定從下一段組字生效。
+從輸入法選單開啟「EasySmartInput 設定…」，或在 Preview 點「設定…」。設定頁提供標點符號、快捷片語及英文詞庫三個分頁。英文詞彙比對忽略大小寫，但送出文字仍維持原始輸入；新增詞彙及其他設定從下一段組字生效。
 
 快捷片語可新增、編輯內容、刪除及開關提示。代號區分大小寫，限 1–64 個字元，以英文字母開頭，後續可含英數、底線與連字號；內容可為網址、中文、emoji 或多行程式片段，最多 8192 UTF-8 bytes。例：新增 `apiurl` → `https://api.example.com/`，在新組字／空白後完整輸入 `apiurl`，游標附近出現提示，按 Tab 或點「Tab 插入」才替換。
 
@@ -127,6 +129,7 @@ macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設
 
 - 正式輸入法資料：`~/Library/Application Support/QuickInput/user.sqlite3`。
 - 本機測試資料：系統暫存目錄下的 `QuickInputPreview/user.sqlite3`。
+- 上述舊名稱目錄為更名相容性保留；請勿手動改名，避免建立新的空白詞庫。
 - 儲存內容：標點／片語偏好、自訂快捷片語、個人英文詞彙與中文選字頻率，不記錄逐鍵紀錄或整段輸入歷史。
 - SQLite 寫入由背景 writer 執行；無法儲存時仍可在記憶體模式輸入，錯誤狀態可在設定中查看。
 

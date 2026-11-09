@@ -40,10 +40,12 @@ final class PreviewController: NSObject, NSWindowDelegate {
 
     func show() throws {
         configureMenus()
-        let override = ProcessInfo.processInfo.environment["QUICKINPUT_RESOURCES"]
+        let override = ProcessInfo.processInfo.environment["EASYSMARTINPUT_RESOURCES"]
+            ?? ProcessInfo.processInfo.environment["QUICKINPUT_RESOURCES"]
         guard let resources = override.map({ URL(fileURLWithPath: $0) }) ?? Bundle.main.resourceURL else {
             throw QuickInputError.engine("Missing preview resources")
         }
+        // Preserve the separate development profile across the product rename.
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("QuickInputPreview")
         settings = SettingsController(resourceDirectory: resources, userDataDirectory: data)
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
@@ -61,7 +63,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
             guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
             self.panels.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
         }
-        window.title = "QuickInput 本機測試"
+        window.title = "EasySmartInput 本機測試"
         window.isReleasedWhenClosed = false
         window.delegate = self
         let content = NSView()
@@ -133,8 +135,8 @@ final class PreviewController: NSObject, NSWindowDelegate {
     private func configureMenus() {
         let menu = NSMenu()
         let applicationItem = NSMenuItem()
-        let applicationMenu = NSMenu(title: "QuickInput Preview")
-        applicationMenu.addItem(withTitle: "結束 QuickInput 測試", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let applicationMenu = NSMenu(title: "EasySmartInput Preview")
+        applicationMenu.addItem(withTitle: "結束 EasySmartInput 測試", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         applicationItem.submenu = applicationMenu
         menu.addItem(applicationItem)
         let editItem = NSMenuItem()

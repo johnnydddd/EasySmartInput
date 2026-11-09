@@ -26,13 +26,13 @@ final class NativeTextClient: TextClient {
     }
 }
 
-@objc(QuickInputController)
+@objc(EasySmartInputController)
 final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
     var nativeClient: NativeTextClient?
     var panels: CompositionPanels?
     var settingsController: SettingsController?
-    private let logger = Logger(subsystem: "dev.quickinput.inputmethod", category: "InputMethod")
+    private let logger = Logger(subsystem: "dev.easysmartinput.inputmethod", category: "InputMethod")
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
@@ -40,6 +40,7 @@ final class InputController: IMKInputController {
             guard let inputClient = inputClient as AnyObject?,
                   inputClient is any IMKTextInput,
                   let resources = Bundle.main.resourceURL else { return }
+            // Keep the existing profile location across the EasySmartInput rename.
             let data = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("QuickInput")
             do {
@@ -92,14 +93,14 @@ final class InputController: IMKInputController {
     override func menu() -> NSMenu! {
         var result: NSMenu!
         MainActor.assumeIsolated {
-            let menu = NSMenu(title: "QuickInput")
+            let menu = NSMenu(title: "EasySmartInput")
             let english = coordinator?.presentation.inputMode == .english
             let mode = NSMenuItem(title: english ? "切換為中英混打" : "切換為全英文輸入",
                 action: #selector(toggleInputMode), keyEquivalent: "")
             mode.target = self
             menu.addItem(mode)
             menu.addItem(.separator())
-            let item = NSMenuItem(title: "QuickInput 設定…", action: #selector(showSettings), keyEquivalent: "")
+            let item = NSMenuItem(title: "EasySmartInput 設定…", action: #selector(showSettings), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
             result = menu

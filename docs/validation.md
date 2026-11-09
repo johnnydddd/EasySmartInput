@@ -1,6 +1,20 @@
-# QuickInput 開發版驗證
+# EasySmartInput 開發版驗證
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
+
+## 2026-11-10 更名驗證
+
+產品由 QuickInput 更名為 EasySmartInput，版本 0.2.1／build 3。以下舊驗證紀錄保留當時名稱與產物資訊。
+
+- 更新 App／Preview 名稱、視窗與選單文案、輔助使用標籤、SPM executable product、bundle／input-source IDs、IMK connection 與 Objective-C controller 名稱。
+- `./scripts/test-swift.sh`：33 項檢查通過。shell 語法、Info.plist lint 及 `git diff --check` 通過。
+- `./scripts/build-dmg.sh`：產生主要專案 `dist/dmg/EasySmartInput-0.2.1-arm64-dev.dmg`（4,168,671 bytes）；映像核對碼與 SHA-256 通過。
+- 實際唯讀掛載 DMG，確認僅含 EasySmartInput.app、安裝說明及第三方說明。App 執行檔、版本、IMK connection／controller、input-mode IDs、PDF 資源及 ad hoc 簽章均一致；已卸載驗證映像。
+- 初次驗證腳本使用 `nm -gU`，未列出 release binary 中的 local Objective-C class symbol。確認完整 `nm` 及 `otool -ov` 均含 EasySmartInputController 後，修正驗證方式並通過，未修改產品程式來配合檢查。
+- Preview bundle 身分、執行檔、移除輸入法註冊 metadata、LSUIElement=false 及簽章檢查通過。
+- `./scripts/test-install.sh`：臨時目錄安裝、保留舊版備份、乾淨覆寫通過；另確認舊環境變數 QUICKINPUT_INSTALL_DIR 仍可使用，且不變動同目錄中無關的 QuickInput.app。
+- 正式資料仍使用 `~/Library/Application Support/QuickInput/user.sqlite3`；Preview 仍使用原有臨時 QuickInputPreview 目錄。不搬移或刪除既有資料庫，設定與輸入控制器繼續讀取同一路徑。
+- 獨立程式碼審查未發現可操作問題。實際 macOS IMK 註冊、新輸入來源啟用及跨 App 行為未在本次測試；不因打包成功宣稱已完成該驗收。
 
 ## 環境
 

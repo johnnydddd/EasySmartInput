@@ -24,7 +24,7 @@ struct SettingsView: View {
             Text("混打時的標點符號").font(.title2.weight(.semibold))
             Picker("標點模式", selection: Binding(get: { model.preferences.punctuationWidth }, set: { model.setPunctuationWidth($0) })) {
                 Text("半形 , . [ ]").tag(PunctuationWidth.half)
-                Text("中文標點 ，。「」").tag(PunctuationWidth.full)
+                Text("全形 ，。「」").tag(PunctuationWidth.full)
             }.pickerStyle(.segmented)
             Text("Shift／Option 送出的標點依這個設定輸出。全英文模式始終使用半形。")
                 .foregroundStyle(.secondary)

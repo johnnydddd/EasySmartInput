@@ -1,4 +1,4 @@
-//! Owned C ABI for QuickInput's Rust engine.
+//! Owned C ABI for EasySmartInput's Rust engine.
 use quickinput_core::{Engine, EngineConfig, EngineResponse, EventRequest};
 use std::{
     ffi::{c_char, CStr},

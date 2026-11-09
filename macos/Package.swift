@@ -4,9 +4,9 @@ import Foundation
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
 let package = Package(
-    name: "QuickInput",
+    name: "EasySmartInput",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "QuickInputIME", targets: ["QuickInputIME"])],
+    products: [.executable(name: "EasySmartInputIME", targets: ["QuickInputIME"])],
     targets: [
         .systemLibrary(name: "CQuickInput"),
         .target(name: "QuickInputBridge", dependencies: ["CQuickInput"],

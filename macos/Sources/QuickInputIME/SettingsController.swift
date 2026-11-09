@@ -10,6 +10,7 @@ final class SettingsController {
     private let userDataDirectory: URL
     init(resourceDirectory: URL? = Bundle.main.resourceURL, userDataDirectory: URL? = nil) {
         self.resourceDirectory = resourceDirectory
+        // Keep the existing profile location across the EasySmartInput rename.
         self.userDataDirectory = userDataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("QuickInput")
     }
@@ -20,7 +21,7 @@ final class SettingsController {
             let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: userDataDirectory)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 580),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "QuickInput 設定"
+            window.title = "EasySmartInput 設定"
             window.isReleasedWhenClosed = false
             let model = SettingsModel(engine: engine)
             self.model = model
@@ -30,7 +31,7 @@ final class SettingsController {
             activate(window)
         } catch {
             let alert = NSAlert()
-            alert.messageText = "無法載入 QuickInput"
+            alert.messageText = "無法載入 EasySmartInput"
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }

@@ -17,7 +17,7 @@ final class SnippetPanel: NSObject {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
-        panel.setAccessibilityLabel("QuickInput 快捷片語提示")
+        panel.setAccessibilityLabel("EasySmartInput 快捷片語提示")
         let content = NSVisualEffectView()
         content.material = .popover
         content.state = .active
