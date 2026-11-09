@@ -16,6 +16,7 @@ pub struct Engine {
     pending_syllable: bool,
     default_commit: String,
     input_mode: InputMode,
+    token_preferences: InputPreferences,
 }
 
 impl Engine {
@@ -39,6 +40,7 @@ impl Engine {
             pending_syllable: false,
             default_commit: String::new(),
             input_mode: InputMode::Mixed,
+            token_preferences: InputPreferences::default(),
         })
     }
 
@@ -74,6 +76,21 @@ impl Engine {
                 r.english_terms = self.store.english_terms().ok();
                 r
             }
+            InputEvent::GetSettings => self.settings_response(None),
+            InputEvent::UpdatePreferences { preferences } => {
+                let result = self.store.update_preferences(preferences);
+                self.settings_response(result.err())
+            }
+            InputEvent::UpsertSnippet { trigger, expansion } => {
+                let result = self
+                    .store
+                    .upsert_snippet(TextSnippet { trigger, expansion });
+                self.settings_response(result.err())
+            }
+            InputEvent::RemoveSnippet { trigger } => {
+                let result = self.store.remove_snippet(&trigger);
+                self.settings_response(result.err())
+            }
             InputEvent::AddEnglishTerm { term } => {
                 let result = self.store.add_english_term(&term);
                 let mut r = self.response(true, None);
@@ -108,9 +125,17 @@ impl Engine {
             {
                 return self.commit(false, false);
             }
+            let width = if self.input_mode == InputMode::English {
+                PunctuationWidth::Half
+            } else if self.raw.is_empty() {
+                self.store.preferences().punctuation_width
+            } else {
+                self.token_preferences.punctuation_width
+            };
+            let symbol = width.convert(key.text.as_bytes()[0] as char);
             let mut result = self.commit(false, true);
             let mut text = result.commit_text.take().unwrap_or_default();
-            text.push_str(&key.text);
+            text.push(symbol);
             result.commit_text = Some(text);
             result.handled = true;
             return result;
@@ -135,6 +160,7 @@ impl Engine {
                     None
                 };
                 if self.raw.is_empty() {
+                    self.token_preferences = self.store.preferences();
                     self.terms = self.base_terms.clone();
                     if let Ok(terms) = self.store.english_terms() {
                         self.terms
@@ -245,6 +271,18 @@ impl Engine {
             error: self.state.error.clone().or_else(|| self.store.error()),
             ..self.state.clone()
         }
+    }
+    fn settings_response(&self, error: Option<EngineError>) -> EngineResponse {
+        let mut r = self.response(true, None);
+        if let Some(error) = error {
+            r.error = Some(error.to_string());
+        } else {
+            let (preferences, snippets) = self.store.settings_snapshot();
+            r.preferences = Some(preferences);
+            r.snippets = Some(snippets);
+            r.english_terms = self.store.english_terms().ok();
+        }
+        r
     }
 
     fn commit(&mut self, space: bool, handled: bool) -> EngineResponse {

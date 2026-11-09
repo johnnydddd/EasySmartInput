@@ -1,5 +1,7 @@
-use crate::EngineError;
-use rusqlite::{params, Connection};
+use crate::{
+    settings::validate_trigger, EngineError, InputPreferences, PunctuationWidth, TextSnippet,
+};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -16,11 +18,16 @@ static REGISTRY: OnceLock<Registry> = OnceLock::new();
 struct Cache {
     terms: HashMap<String, String>,
     choices: HashMap<(String, String), u64>,
+    preferences: InputPreferences,
+    snippets: HashMap<String, String>,
 }
 enum Write {
     Add(String, String),
     Remove(String),
     Choice(String, String, u64),
+    Preferences(InputPreferences),
+    Snippet(TextSnippet),
+    RemoveSnippet(String),
     Flush(mpsc::Sender<Result<(), StoreError>>),
 }
 struct StoreInner {
@@ -94,9 +101,46 @@ impl UserStore {
             CREATE TABLE IF NOT EXISTS english_terms(term TEXT NOT NULL, normalized TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS choices(reading TEXT NOT NULL, text TEXT NOT NULL,
             count INTEGER NOT NULL CHECK(count >= 0), last_used INTEGER NOT NULL,
-            PRIMARY KEY(reading,text));").map_err(db_error)?;
+            PRIMARY KEY(reading,text));
+            CREATE TABLE IF NOT EXISTS input_preferences(id INTEGER PRIMARY KEY CHECK(id=1),
+                punctuation_width TEXT NOT NULL, snippets_enabled INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS snippets(trigger TEXT PRIMARY KEY, expansion TEXT NOT NULL);").map_err(db_error)?;
         let mut cache = Cache::default();
+        let preferences = db
+            .query_row(
+                "SELECT punctuation_width,snippets_enabled FROM input_preferences WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        if let Some((width, enabled)) = preferences {
+            cache.preferences = InputPreferences {
+                punctuation_width: match width.as_str() {
+                    "half" => PunctuationWidth::Half,
+                    "full" => PunctuationWidth::Full,
+                    _ => return Err(EngineError("Invalid stored punctuation width".into())),
+                },
+                snippets_enabled: enabled,
+            };
+        }
         {
+            let mut statement = db
+                .prepare("SELECT trigger,expansion FROM snippets")
+                .map_err(db_error)?;
+            for row in statement
+                .query_map([], |r| {
+                    Ok(TextSnippet {
+                        trigger: r.get(0)?,
+                        expansion: r.get(1)?,
+                    })
+                })
+                .map_err(db_error)?
+            {
+                let snippet = row.map_err(db_error)?;
+                snippet.validate()?;
+                cache.snippets.insert(snippet.trigger, snippet.expansion);
+            }
             let mut statement = db
                 .prepare("SELECT normalized,term FROM english_terms")
                 .map_err(db_error)?;
@@ -148,6 +192,13 @@ impl UserStore {
                             ON CONFLICT(reading,text) DO UPDATE SET count=excluded.count,last_used=excluded.last_used",
                             params![reading,text,count.min(i64::MAX as u64) as i64,now])
                     }
+                    Write::Preferences(preferences) => db.execute(
+                        "INSERT INTO input_preferences VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET punctuation_width=excluded.punctuation_width,snippets_enabled=excluded.snippets_enabled",
+                        params![if preferences.punctuation_width == PunctuationWidth::Full {"full"} else {"half"},preferences.snippets_enabled]),
+                    Write::Snippet(snippet) => db.execute(
+                        "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
+                        params![snippet.trigger,snippet.expansion]),
+                    Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
                     Write::Flush(reply) => {
                         let result = writer_error
                             .lock()
@@ -211,6 +262,41 @@ impl UserStore {
             ));
         }
         Ok(())
+    }
+    pub fn preferences(&self) -> InputPreferences {
+        self.inner.cache.lock().unwrap().preferences
+    }
+    pub fn settings_snapshot(&self) -> (InputPreferences, Vec<TextSnippet>) {
+        let cache = self.inner.cache.lock().unwrap();
+        let mut snippets: Vec<_> = cache
+            .snippets
+            .iter()
+            .map(|(trigger, expansion)| TextSnippet {
+                trigger: trigger.clone(),
+                expansion: expansion.clone(),
+            })
+            .collect();
+        snippets.sort_by(|a, b| a.trigger.cmp(&b.trigger));
+        (cache.preferences, snippets)
+    }
+    pub fn update_preferences(&self, preferences: InputPreferences) -> Result<(), StoreError> {
+        self.inner.cache.lock().unwrap().preferences = preferences;
+        self.enqueue(Write::Preferences(preferences))
+    }
+    pub fn upsert_snippet(&self, snippet: TextSnippet) -> Result<(), StoreError> {
+        snippet.validate()?;
+        self.inner
+            .cache
+            .lock()
+            .unwrap()
+            .snippets
+            .insert(snippet.trigger.clone(), snippet.expansion.clone());
+        self.enqueue(Write::Snippet(snippet))
+    }
+    pub fn remove_snippet(&self, trigger: &str) -> Result<(), StoreError> {
+        validate_trigger(trigger)?;
+        self.inner.cache.lock().unwrap().snippets.remove(trigger);
+        self.enqueue(Write::RemoveSnippet(trigger.into()))
     }
     pub fn add_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;

@@ -1,3 +1,4 @@
+use crate::{InputPreferences, TextSnippet};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -90,6 +91,10 @@ pub enum InputEvent {
     AddEnglishTerm { term: String },
     RemoveEnglishTerm { term: String },
     ListEnglishTerms,
+    GetSettings,
+    UpdatePreferences { preferences: InputPreferences },
+    UpsertSnippet { trigger: String, expansion: String },
+    RemoveSnippet { trigger: String },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +136,9 @@ pub struct EngineResponse {
     pub candidates_visible: bool,
     pub selected_index: Option<usize>,
     pub english_terms: Option<Vec<String>>,
+    pub preferences: Option<InputPreferences>,
+    pub snippets: Option<Vec<TextSnippet>>,
+    pub snippet_suggestion: Option<TextSnippet>,
     pub error: Option<String>,
 }
 
@@ -147,6 +155,9 @@ impl Default for EngineResponse {
             candidates_visible: false,
             selected_index: None,
             english_terms: None,
+            preferences: None,
+            snippets: None,
+            snippet_suggestion: None,
             error: None,
         }
     }
