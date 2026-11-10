@@ -81,7 +81,7 @@
 
 - [x] Implement native UI and runtime integration, build App, fix compile errors, and verify existing checks still pass.
 - [x] Render same-source settings/HUD/candidate examples with isolated sample data; visually inspect font sizes, pages, pin controls, errors and light/dark appearance. Label native renders honestly if desktop automation remains unavailable.
-- [ ] Commit task.
+- [x] Commit task.
 
 ### Task 4: Verification, package and documentation
 
@@ -89,7 +89,7 @@
 
 **Interfaces:** consumes all preceding features; produces EasySmartInput-0.3.0-arm64-dev.dmg and SHA-256 in primary dist/dmg.
 
-- [ ] Document new UI, shortcut scope/restrictions, backup replacement semantics and feature 6 cancellation; update version/build.
-- [ ] Run required Rust/Swift/build checks, measure warm-key latency, verify installer backup behavior and readonly-mounted DMG metadata/resources/signatures/SHA-256.
-- [ ] Dispatch one fresh final reviewer over this task range; fix Important/Critical findings with reproducing tests and green suite, record deferred minors if any.
-- [ ] Commit final verification and deliver package, usage notes and explicit limits of actual IMK/UI validation.
+- [x] Document new UI, shortcut scope/restrictions, backup replacement semantics and feature 6 cancellation; update version/build.
+- [x] Run required Rust/Swift/build checks, measure warm-key latency, verify installer backup behavior and readonly-mounted DMG metadata/resources/signatures/SHA-256.
+- [x] Dispatch one fresh final reviewer over this task range; fix Important/Critical findings with reproducing tests and green suite, record deferred minors if any.
+- [x] Commit final verification and deliver package, usage notes and explicit limits of actual IMK/UI validation.

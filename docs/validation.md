@@ -2,6 +2,22 @@
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
+## 2026-11-10 個人化與備份（0.3.0）
+
+本次完成模式提示、IME 啟用期間的自訂快捷鍵、候選字個人化與置頂、JSON 備份與還原。使用者後續取消「選取文字建立片語」，沒有加入 AX、剪貼簿讀取或全域鍵盤監聽。版本 0.3.0／build 5，產品身分、圖示及既有資料路徑保留。
+
+- Rust workspace：59 項通過（新增 12 項），fmt／clippy clean。涵蓋舊設定遷移、範圍／快捷鍵驗證、置頂不提交、水平／分頁導覽、各區段備份 round trip、未知格式／重複資料／16 MiB 上限、SQLite 還原失敗不部分覆蓋、記憶體 fallback 及活動 token 快照。
+- Swift contract checks：42 項通過（原 33＋新增 9）。驗證舊 Codable 預設、實際 NSEvent 組合、repeat／inactive／原生快捷鍵、錄製已存在組合不觸發動作、有效模式通知、絕對分頁索引、實際 JSON 檔案匯出／匯入及置頂模型。
+- 獨立最終審查發現一個活動 token 頻率快照問題，以及一個極大頻率值邊界。兩者各由新測試重現 RED，再於同一修正回合 GREEN；後者雖原標為 Minor，但合法備份會讓正常選字後無法再次匯出，因此按有效輸入的可還原性列入修正。沒有延後的小項目。
+- 選字頻率改用 Arc 快照；還原不改變已開始的 token，下一 token 才採用新排序。學習頻率飽和於 i64::MAX，與資料庫及備份格式一致。整套 Rust／Swift 檢查於修正後重跑通過。
+- Release 熱路徑 7600 samples：p95 **0.451 ms**、max **1.266 ms**，低於 10 ms 目標。資料集為既有暖機 trace、預設空白片語／置頂設定；不等同真實 IMK／SwiftUI 的端到端延遲。
+- App 編譯沒有新增警告；安裝備份、shell 語法、plist lint 及 diff 檢查通過。
+- `EasySmartInput-0.3.0-arm64-dev.dmg` **4,500,550 bytes**，映像驗證、SHA-256、唯讀掛載、arm64 執行檔、IMK 身分、圖示、目前安裝說明、僅系統 dylib 依賴與 App／Preview ad hoc 簽章均通過。驗證後已卸載映像。
+- CUA 成功讀取 Preview 主視窗；點開設定後，SkyComputerUseService 再次發生 EXC_BREAKPOINT／native pipe closed，EasySmartInput 仍執行，沒有對應 App crash report。沒有更動測試設定資料。
+- 改以隔離資料與實際 SwiftUI／AppKit 產生原生視窗渲染，目視檢查六頁設定、水平／垂直候選、星號／換頁按鈕與模式提示。NavigationSplitView 的材質無法完整 cache，故實際產品改用固定側欄按鈕後重新檢查，畫面完整。
+- 渲染與說明位於主要專案 `artifacts/easysmartinput-personalization-0.3.0/`。這些不是桌面截圖，示例使用 20 pt／每頁 5 個／範例快捷鍵，正式預設為 15 pt／8 個／垂直／快捷鍵未設定。
+- 真實 IMK 安裝啟用、跨 App、安全輸入、所有滑鼠操作、快捷鍵錄製與原生檔案面板、實體 Caps Lock、多螢幕行為仍待系統驗收；不以原生渲染或 contract checks 取代這些驗收。
+
 ## 2026-11-10 暖瓷朱紅圖示驗證
 
 使用者選定「中／E」斜向構圖與配色 01。版本更新為 0.2.2／build 4，輸入邏輯、產品識別碼及資料路徑不變。
