@@ -8,20 +8,36 @@ public final class SessionCoordinator {
     private var active = true
     private var ownsMarkedText = false
     private var capsLockOn = NSEvent.modifierFlags.contains(.capsLock)
+    private var preferencesObserver: NSObjectProtocol?
     public private(set) var presentation = EngineResponse.empty
     public var onPresentationChange: ((EngineResponse) -> Void)?
+    public var onOpenSettings: (() -> Void)?
+    public var onModeStatusChange: ((InputMode, InputPreferences) -> Void)?
+    public var onSessionEnd: (() -> Void)?
 
     public init(engine: EngineSession, client: any TextClient) {
         self.engine = engine; self.client = client
+        refreshPreferences()
+        preferencesObserver = NotificationCenter.default.addObserver(forName: .easySmartInputPreferencesDidChange,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPreferences() }
+            }
     }
+    deinit { if let preferencesObserver { NotificationCenter.default.removeObserver(preferencesObserver) } }
+    public var preferences: InputPreferences { presentation.preferences ?? .init() }
     public func activate() {
         synchronizeKeyboardModifiers()
         cancel()
         active = true
+        refreshPreferences()
     }
     @discardableResult
     public func handle(_ event: NSEvent) -> Bool {
         guard active, client.isValid else { cancel(); return false }
+        if event.type == .keyDown, let action = preferences.shortcuts.action(matching: event) {
+            if !event.isARepeat { performShortcut(action) }
+            return true
+        }
         if event.type == .leftMouseDown {
             commitComposition()
             return false
@@ -55,6 +71,9 @@ public final class SessionCoordinator {
     }
     public func apply(_ response: EngineResponse) {
         guard client.isValid else { return }
+        let previous = presentation
+        var response = response
+        response.preferences = response.preferences ?? presentation.preferences ?? .init()
         if let commit = response.commitText, !commit.isEmpty {
             client.insertText(commit)
             // insertText replaces and ends our marked range. Sending another
@@ -71,6 +90,44 @@ public final class SessionCoordinator {
         }
         presentation = response
         onPresentationChange?(response)
+        notifyModeStatus(previous: previous)
+    }
+    public func refreshPreferences() {
+        do {
+            let previous = presentation
+            let response = try engine.handle(.getPreferences)
+            presentation.preferences = response.preferences
+            presentation.inputMode = response.inputMode
+            presentation.error = response.error
+            onPresentationChange?(presentation)
+            notifyModeStatus(previous: previous)
+        } catch {
+            presentation.error = error.localizedDescription
+            onPresentationChange?(presentation)
+        }
+    }
+    private func notifyModeStatus(previous: EngineResponse) {
+        let oldWidth = previous.inputMode == .english ? PunctuationWidth.half : (previous.preferences ?? .init()).punctuationWidth
+        let newWidth = presentation.inputMode == .english ? PunctuationWidth.half : preferences.punctuationWidth
+        if active, client.isValid, preferences.showModeHint,
+           previous.inputMode != presentation.inputMode || oldWidth != newWidth {
+            onModeStatusChange?(presentation.inputMode, preferences)
+        }
+    }
+    private func performShortcut(_ action: ShortcutAction) {
+        if action == .toggleInputMode { _ = handle(.toggleInputMode); return }
+        commitComposition()
+        if action == .openSettings { onOpenSettings?(); return }
+        do {
+            guard var value = try engine.handle(.getPreferences).preferences else { return }
+            if action == .togglePunctuationWidth { value.punctuationWidth = value.punctuationWidth == .half ? .full : .half }
+            if action == .toggleSnippets { value.snippetsEnabled.toggle() }
+            apply(try engine.handle(.updatePreferences(value)))
+            NotificationCenter.default.post(name: .easySmartInputPreferencesDidChange, object: nil)
+        } catch {
+            presentation.error = error.localizedDescription
+            onPresentationChange?(presentation)
+        }
     }
     public func commitComposition() {
         guard active else { return }
@@ -84,12 +141,15 @@ public final class SessionCoordinator {
         active = false
     }
     public func cancel() {
+        onSessionEnd?()
         let mode = presentation.inputMode
+        let prefs = presentation.preferences
         _ = try? engine.handle(.reset)
         if ownsMarkedText, client.isValid { client.setMarkedText("", selection: NSRange(location: 0, length: 0)) }
         ownsMarkedText = false
         presentation = .empty
         presentation.inputMode = mode
+        presentation.preferences = prefs
         onPresentationChange?(presentation)
     }
 }

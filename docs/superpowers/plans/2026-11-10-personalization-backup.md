@@ -47,7 +47,7 @@
 
 - [x] Write behavioral tests for preferences migration/ranges/shortcut duplicates, candidate pin/order/page navigation, backup round trip and invalid/oversize/SQL-failure rejection. Run and observe missing-feature failures.
 - [x] Implement types/validation, schema migration, ordered writer/cache operations, backup reader and atomic restore, token pin snapshots, new events and candidate navigation.
-- [ ] Run cargo fmt, targeted tests, full workspace tests and clippy. Expected: all green, no regressions to token/input guarantees. Commit task.
+- [x] Run cargo fmt, targeted tests, full workspace tests and clippy. Expected: all green, no regressions to token/input guarantees. Commit task.
 
 ### Task 2: Swift models, shortcuts, coordinator and backup operations
 
@@ -62,7 +62,7 @@
 - SettingsModel provides field-scoped preference edits, pin removal, atomic JSON export, bounded backup summary decoding and import-by-path; posts a local preference-change notification on success.
 - CandidatePage computes absolute visible range, current page and previous/next highlight indices without touching composition.
 
-- [ ] Write checks for Codable compatibility, real NSEvent bindings/reserved/repeat/inactive paths, page indices, notifications and actual file backup round trip.
+- [x] Write checks for Codable compatibility, real NSEvent bindings/reserved/repeat/inactive paths, page indices, notifications and actual file backup round trip.
 - [ ] Implement bridge/coordinator/model helpers; run targeted and complete ./scripts/test-swift.sh. Expected: original 33 checks plus new checks pass. Commit task.
 
 ### Task 3: Native HUD, configurable candidates and settings UI

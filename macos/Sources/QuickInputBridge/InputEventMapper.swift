@@ -18,6 +18,8 @@ public enum InputEventMapper {
         case 124: key = .right
         case 125: key = .down
         case 126: key = .up
+        case 116: key = .pageUp
+        case 121: key = .pageDown
         default: key = .character
         }
         let flags = event.modifierFlags
@@ -48,6 +50,7 @@ public enum InputEventMapper {
             modifiers: .init(shift: flags.contains(.shift), command: flags.contains(.command),
                              control: flags.contains(.control), option: flags.contains(.option)))
     }
+    public static func keyLabel(for keyCode: UInt16) -> String? { qwerty[keyCode]?.0.uppercased() }
     private static let qwerty: [UInt16: (String, String)] = [
         0: ("a","A"), 1: ("s","S"), 2: ("d","D"), 3: ("f","F"), 4: ("h","H"), 5: ("g","G"),
         6: ("z","Z"), 7: ("x","X"), 8: ("c","C"), 9: ("v","V"), 11: ("b","B"),

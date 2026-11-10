@@ -2,6 +2,7 @@ import Foundation
 
 public enum InputKey: String, Encodable {
     case character, literal, space, enter, backspace, escape, tab, left, right, up, down
+    case pageUp = "page_up", pageDown = "page_down"
 }
 public enum InputMode: String, Codable {
     case mixed, english
@@ -9,11 +10,47 @@ public enum InputMode: String, Codable {
 public enum PunctuationWidth: String, Codable {
     case half, full
 }
+public enum CandidateOrientation: String, Codable {
+    case vertical, horizontal
+}
 public struct InputPreferences: Codable, Equatable {
     public var punctuationWidth: PunctuationWidth
     public var snippetsEnabled: Bool
-    public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true) {
+    public var showModeHint: Bool
+    public var modeHintDurationMs: Int
+    public var candidateFontSize: Int
+    public var candidatePageSize: Int
+    public var candidateOrientation: CandidateOrientation
+    public var shortcuts: ShortcutPreferences
+    public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true,
+                showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
+                candidateFontSize: Int = 15, candidatePageSize: Int = 8,
+                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init()) {
         self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
+        self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
+        self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
+        self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
+    }
+    private enum CodingKeys: String, CodingKey {
+        case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
+        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self()
+        punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
+        snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
+        showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
+        modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
+        candidateFontSize = try values.decodeIfPresent(Int.self, forKey: .candidateFontSize) ?? defaults.candidateFontSize
+        candidatePageSize = try values.decodeIfPresent(Int.self, forKey: .candidatePageSize) ?? defaults.candidatePageSize
+        candidateOrientation = try values.decodeIfPresent(CandidateOrientation.self, forKey: .candidateOrientation) ?? defaults.candidateOrientation
+        shortcuts = try values.decodeIfPresent(ShortcutPreferences.self, forKey: .shortcuts) ?? defaults.shortcuts
+    }
+    public var validationError: String? {
+        guard (500...3000).contains(modeHintDurationMs), (12...32).contains(candidateFontSize),
+              (3...12).contains(candidatePageSize) else { return "提示時間、候選字大小或每頁數量超出範圍" }
+        return shortcuts.validationError
     }
 }
 public struct TextSnippet: Codable, Equatable, Identifiable {
@@ -38,6 +75,9 @@ public struct InputEvent: Encodable {
     var preferences: InputPreferences?
     var trigger: String?
     var expansion: String?
+    var reading: String?
+    var pinned: Bool?
+    var path: String?
     public static func key(_ key: InputKey, text: String = "", modifiers: Modifiers = .init()) -> Self {
         var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
     }
@@ -46,6 +86,13 @@ public struct InputEvent: Encodable {
     public static let toggleInputMode = Self(type: "toggle_input_mode")
     public static let listEnglishTerms = Self(type: "list_english_terms")
     public static let getSettings = Self(type: "get_settings")
+    public static let getPreferences = Self(type: "get_preferences")
+    public static let getBackup = Self(type: "get_backup")
+    public static func importBackup(_ path: String) -> Self { var e = Self(type: "import_backup"); e.path = path; return e }
+    public static func setPinnedCandidate(_ candidate: PinnedCandidate, pinned: Bool) -> Self {
+        var e = Self(type: "set_pinned_candidate"); e.reading = candidate.reading; e.text = candidate.text; e.pinned = pinned; return e
+    }
+    public static func highlightCandidate(_ index: Int) -> Self { var e = Self(type: "highlight_candidate"); e.index = index; return e }
     public static func updatePreferences(_ preferences: InputPreferences) -> Self {
         var e = Self(type: "update_preferences"); e.preferences = preferences; return e
     }
@@ -63,6 +110,17 @@ struct EventRequest: Encodable { let version = 1; let event: InputEvent }
 public struct Candidate: Codable {
     public let text: String
     public let kind: String
+    public let isPinned: Bool
+    public init(text: String, kind: String, isPinned: Bool = false) {
+        self.text = text; self.kind = kind; self.isPinned = isPinned
+    }
+    private enum CodingKeys: String, CodingKey { case text, kind, isPinned }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+        kind = try values.decode(String.self, forKey: .kind)
+        isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
 }
 public struct SelectionUtf16: Codable {
     public var location: Int, length: Int
@@ -82,6 +140,9 @@ public struct EngineResponse: Codable {
     public var preferences: InputPreferences?
     public var snippets: [TextSnippet]?
     public var snippetSuggestion: TextSnippet?
+    public var candidateReading: String?
+    public var pinnedCandidates: [PinnedCandidate]?
+    public var backup: BackupDocument?
     public var error: String?
     public static var empty: Self {
         Self(version: 1, handled: false, preedit: "", selectionUtf16: .init(location: 0, length: 0),

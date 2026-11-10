@@ -8,6 +8,8 @@ public final class SettingsModel: ObservableObject {
     @Published public var error: String?
     @Published public var preferences = InputPreferences()
     @Published public var snippets: [TextSnippet] = []
+    @Published public var pinnedCandidates: [PinnedCandidate] = []
+    @Published public var notice: String?
     @Published public var snippetTrigger = ""
     @Published public var snippetExpansion = ""
     @Published public private(set) var editingTrigger: String?
@@ -19,6 +21,7 @@ public final class SettingsModel: ObservableObject {
             terms = response.englishTerms ?? []
             preferences = response.preferences ?? .init()
             snippets = response.snippets ?? []
+            pinnedCandidates = response.pinnedCandidates ?? []
             error = response.error
         } catch { self.error = error.localizedDescription }
     }
@@ -46,19 +49,23 @@ public final class SettingsModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     public func setPunctuationWidth(_ width: PunctuationWidth) {
-        savePreferences { $0.punctuationWidth = width }
+        editPreferences { $0.punctuationWidth = width }
     }
     public func setSnippetsEnabled(_ enabled: Bool) {
-        savePreferences { $0.snippetsEnabled = enabled }
+        editPreferences { $0.snippetsEnabled = enabled }
     }
-    private func savePreferences(_ edit: (inout InputPreferences) -> Void) {
+    public func editPreferences(_ edit: (inout InputPreferences) -> Void) {
         do {
             let current = try engine.handle(.getSettings)
             guard var value = current.preferences else { error = current.error ?? "無法讀取設定"; return }
             edit(&value)
+            if let message = value.validationError { error = message; return }
             let response = try engine.handle(.updatePreferences(value))
             if let saved = response.preferences { preferences = saved }
             error = response.error
+            if response.snippets != nil {
+                NotificationCenter.default.post(name: .easySmartInputPreferencesDidChange, object: nil)
+            }
         } catch { self.error = error.localizedDescription }
     }
     public func editSnippet(_ snippet: TextSnippet) {
@@ -84,6 +91,42 @@ public final class SettingsModel: ObservableObject {
             snippets = saved; error = response.error
             if editingTrigger == trigger { clearSnippetEditor() }
         } catch { self.error = error.localizedDescription }
+    }
+    public func setShortcut(_ binding: ShortcutBinding?, for action: ShortcutAction) {
+        editPreferences { $0.shortcuts.set(binding, for: action) }
+    }
+    public func removePin(_ pin: PinnedCandidate) {
+        do {
+            let response = try engine.handle(.setPinnedCandidate(pin, pinned: false))
+            guard let pins = response.pinnedCandidates else { error = response.error ?? "無法移除置頂詞"; return }
+            pinnedCandidates = pins
+            error = response.error
+        } catch { self.error = error.localizedDescription }
+    }
+    public func exportBackup(to url: URL) {
+        do {
+            guard url.isFileURL else { throw QuickInputError.engine("請選擇本機備份檔案位置") }
+            let response = try engine.handle(.getBackup)
+            guard let document = response.backup else { throw QuickInputError.engine(response.error ?? "無法建立備份") }
+            try document.encodedData().write(to: url, options: .atomic)
+            error = response.error
+            notice = "已匯出備份：" + url.lastPathComponent
+        } catch { self.error = error.localizedDescription; notice = nil }
+    }
+    public func importBackup(from url: URL) {
+        do {
+            _ = try BackupDocument.read(from: url)
+            let response = try engine.handle(.importBackup(url.path))
+            guard let prefs = response.preferences, let terms = response.englishTerms,
+                  let snippets = response.snippets, let pins = response.pinnedCandidates else {
+                throw QuickInputError.engine(response.error ?? "無法還原備份")
+            }
+            self.preferences = prefs; self.terms = terms; self.snippets = snippets; pinnedCandidates = pins
+            error = response.error
+            clearSnippetEditor()
+            notice = "已還原備份：" + url.lastPathComponent
+            NotificationCenter.default.post(name: .easySmartInputPreferencesDidChange, object: nil)
+        } catch { self.error = error.localizedDescription; notice = nil }
     }
 }
 

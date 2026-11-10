@@ -359,6 +359,7 @@ struct QuickInputChecks {
             try expect(model.input == "two words" && model.terms.isEmpty, "Invalid operation was treated as success")
         }
         try runSettingsSnippetChecks(resources: resources, temporaryDirectory: temp, run: run)
+        try runPersonalizationChecks(resources: resources, temporaryDirectory: temp, run: run)
         print("Swift checks: \(passed) passed")
     }
 }

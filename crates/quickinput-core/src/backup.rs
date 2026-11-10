@@ -99,6 +99,9 @@ impl BackupDocument {
         if !path.is_absolute() {
             return Err(EngineError("備份路徑必須是絕對路徑".into()));
         }
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(EngineError("請選擇一般 JSON 備份檔案".into()));
+        }
         let mut data = Vec::new();
         std::fs::File::open(path)?
             .take(MAX_BACKUP_BYTES as u64 + 1)
