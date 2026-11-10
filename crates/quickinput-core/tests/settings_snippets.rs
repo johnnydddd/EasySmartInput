@@ -52,7 +52,7 @@ fn settings_migrate_legacy_data_with_safe_defaults() {
     let r = settings(&mut e);
     assert_eq!(
         r["preferences"],
-        json!({"punctuation_width":"half","snippets_enabled":true})
+        serde_json::to_value(InputPreferences::default()).unwrap()
     );
     assert_eq!(r["snippets"], json!([]));
     assert_eq!(r["english_terms"], json!(["MyTerm"]));

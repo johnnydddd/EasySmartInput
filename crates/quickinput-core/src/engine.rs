@@ -1,5 +1,9 @@
 use crate::*;
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub struct EngineConfig {
     pub resource_dir: PathBuf,
@@ -18,6 +22,7 @@ pub struct Engine {
     input_mode: InputMode,
     token_preferences: InputPreferences,
     token_snippets: Vec<TextSnippet>,
+    token_pins: Arc<BTreeSet<PinnedCandidate>>,
     snippet_dismissed: bool,
     snippet_start_allowed: bool,
 }
@@ -45,6 +50,7 @@ impl Engine {
             input_mode: InputMode::Mixed,
             token_preferences: InputPreferences::default(),
             token_snippets: Vec::new(),
+            token_pins: Arc::default(),
             snippet_dismissed: false,
             snippet_start_allowed: true,
         })
@@ -88,6 +94,32 @@ impl Engine {
                 r
             }
             InputEvent::GetSettings => self.settings_response(None),
+            InputEvent::GetPreferences => self.response(true, None),
+            InputEvent::GetBackup => {
+                let mut response = self.response(true, None);
+                match self.store.backup() {
+                    Ok(document) => response.backup = Some(document),
+                    Err(error) => response.error = Some(error.to_string()),
+                }
+                response
+            }
+            InputEvent::ImportBackup { path } => {
+                let result = BackupDocument::read(Path::new(&path))
+                    .and_then(|document| self.store.restore(document));
+                self.settings_response(result.err())
+            }
+            InputEvent::SetPinnedCandidate {
+                reading,
+                text,
+                pinned,
+            } => self.set_pinned_candidate(reading, text, pinned),
+            InputEvent::HighlightCandidate { index } => {
+                if !self.state.candidates_visible || index >= self.state.candidates.len() {
+                    return self.response(false, None);
+                }
+                self.state.selected_index = Some(index);
+                self.response(true, None)
+            }
             InputEvent::UpdatePreferences { preferences } => {
                 let result = self.store.update_preferences(preferences);
                 self.settings_response(result.err())
@@ -184,7 +216,15 @@ impl Engine {
         if self.input_mode == InputMode::English
             && matches!(
                 key.key,
-                Key::Space | Key::Enter | Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down
+                Key::Space
+                    | Key::Enter
+                    | Key::Tab
+                    | Key::Left
+                    | Key::Right
+                    | Key::Up
+                    | Key::Down
+                    | Key::PageUp
+                    | Key::PageDown
             )
             && self.raw.is_empty()
         {
@@ -266,7 +306,36 @@ impl Engine {
                     .clone();
                 self.confirm_snippet(&trigger)
             }
-            Key::Left | Key::Right | Key::Tab if !self.raw.is_empty() => self.commit(false, false),
+            Key::PageUp | Key::PageDown if self.state.candidates_visible => {
+                let index = self.state.selected_index.unwrap_or(0);
+                let count = self.state.candidates.len();
+                let page_size = self.store.preferences().candidate_page_size as usize;
+                self.state.selected_index = Some(if key.key == Key::PageUp {
+                    index.saturating_sub(page_size)
+                } else {
+                    (index + page_size).min(count.saturating_sub(1))
+                });
+                self.response(true, None)
+            }
+            Key::Left | Key::Right
+                if self.state.candidates_visible
+                    && self.store.preferences().candidate_orientation
+                        == CandidateOrientation::Horizontal =>
+            {
+                let count = self.state.candidates.len();
+                let index = self.state.selected_index.unwrap_or(0);
+                self.state.selected_index = Some(if key.key == Key::Left {
+                    (index + count - 1) % count
+                } else {
+                    (index + 1) % count
+                });
+                self.response(true, None)
+            }
+            Key::Left | Key::Right | Key::Tab | Key::PageUp | Key::PageDown
+                if !self.raw.is_empty() =>
+            {
+                self.commit(false, false)
+            }
             Key::Up | Key::Down
                 if self.input_mode == InputMode::English && !self.raw.is_empty() =>
             {
@@ -294,6 +363,7 @@ impl Engine {
 
     fn begin_token(&mut self) {
         (self.token_preferences, self.token_snippets) = self.store.settings_snapshot();
+        self.token_pins = self.store.pinned_snapshot();
         self.terms = self.base_terms.clone();
         if let Ok(terms) = self.store.english_terms() {
             self.terms
@@ -348,6 +418,52 @@ impl Engine {
         self.response(true, Some(expansion))
     }
 
+    fn set_pinned_candidate(
+        &mut self,
+        reading: String,
+        text: String,
+        pinned: bool,
+    ) -> EngineResponse {
+        let is_current = !self.raw.is_empty() && self.raw_text() == reading;
+        if pinned
+            && is_current
+            && self
+                .state
+                .candidates
+                .iter()
+                .any(|candidate| candidate.text == text && candidate.kind == CandidateKind::Raw)
+        {
+            return self.settings_response(Some(EngineError("原文候選不提供置頂".into())));
+        }
+        let selected = self
+            .state
+            .selected_index
+            .and_then(|index| self.state.candidates.get(index))
+            .map(|candidate| candidate.text.clone())
+            .unwrap_or_else(|| self.default_commit.clone());
+        let visible = self.state.candidates_visible;
+        let result = self
+            .store
+            .set_pinned_candidate(PinnedCandidate { reading, text }, pinned);
+        if result.is_ok() && is_current {
+            self.token_pins = self.store.pinned_snapshot();
+            self.refresh();
+            self.state.candidates_visible = visible;
+            if visible {
+                self.state.selected_index = self
+                    .state
+                    .candidates
+                    .iter()
+                    .position(|candidate| candidate.text == selected);
+                if self.state.selected_index.is_some() {
+                    self.state.preedit = selected;
+                    self.state.selection_utf16.location = self.state.preedit.encode_utf16().count();
+                }
+            }
+        }
+        self.settings_response(result.err())
+    }
+
     fn raw_text(&self) -> String {
         self.raw
             .iter()
@@ -386,13 +502,20 @@ impl Engine {
                         .candidates
                         .into_iter()
                         .map(|text| Candidate {
+                            is_pinned: self.token_pins.contains(&PinnedCandidate {
+                                reading: raw.clone(),
+                                text: text.clone(),
+                            }),
                             text,
                             kind: CandidateKind::Chinese,
                         })
                         .collect();
-                    self.state
-                        .candidates
-                        .sort_by_key(|c| std::cmp::Reverse(self.store.choice_count(&raw, &c.text)));
+                    self.state.candidates.sort_by_key(|c| {
+                        (
+                            std::cmp::Reverse(c.is_pinned),
+                            std::cmp::Reverse(self.store.choice_count(&raw, &c.text)),
+                        )
+                    });
                     self.default_commit = self.state.candidates[0].text.clone();
                     self.state.preedit = self.default_commit.clone();
                 }
@@ -401,9 +524,11 @@ impl Engine {
         if self.state.preedit.is_empty() {
             self.state.preedit = raw.clone();
         }
+        self.state.candidate_reading = Some(raw.clone());
         self.state.candidates.push(Candidate {
             text: raw,
             kind: CandidateKind::Raw,
+            is_pinned: false,
         });
         self.state.selection_utf16.location = self.state.preedit.encode_utf16().count();
     }
@@ -413,6 +538,7 @@ impl Engine {
             handled,
             input_mode: self.input_mode,
             commit_text: commit,
+            preferences: Some(self.store.preferences()),
             error: self.state.error.clone().or_else(|| self.store.error()),
             ..self.state.clone()
         }
@@ -426,6 +552,7 @@ impl Engine {
             r.preferences = Some(preferences);
             r.snippets = Some(snippets);
             r.english_terms = self.store.english_terms().ok();
+            r.pinned_candidates = Some(self.store.pinned_candidates());
         }
         r
     }
@@ -457,6 +584,7 @@ impl Engine {
 
     fn clear(&mut self) {
         self.raw.clear();
+        self.token_pins = Arc::default();
         self.state = EngineResponse::default();
         self.pending_syllable = false;
         self.default_commit.clear();

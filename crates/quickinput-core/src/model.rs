@@ -1,4 +1,4 @@
-use crate::{InputPreferences, TextSnippet};
+use crate::{BackupDocument, InputPreferences, PinnedCandidate, TextSnippet};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -29,6 +29,8 @@ pub enum Key {
     Right,
     Up,
     Down,
+    PageUp,
+    PageDown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,18 +86,46 @@ pub struct EventRequest {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputEvent {
     Key(KeyStroke),
-    SelectCandidate { index: usize },
+    SelectCandidate {
+        index: usize,
+    },
     Commit,
     Reset,
     ToggleInputMode,
-    AddEnglishTerm { term: String },
-    RemoveEnglishTerm { term: String },
+    AddEnglishTerm {
+        term: String,
+    },
+    RemoveEnglishTerm {
+        term: String,
+    },
     ListEnglishTerms,
     GetSettings,
-    UpdatePreferences { preferences: InputPreferences },
-    UpsertSnippet { trigger: String, expansion: String },
-    RemoveSnippet { trigger: String },
-    ConfirmSnippet { trigger: String },
+    GetPreferences,
+    SetPinnedCandidate {
+        reading: String,
+        text: String,
+        pinned: bool,
+    },
+    HighlightCandidate {
+        index: usize,
+    },
+    GetBackup,
+    ImportBackup {
+        path: String,
+    },
+    UpdatePreferences {
+        preferences: InputPreferences,
+    },
+    UpsertSnippet {
+        trigger: String,
+        expansion: String,
+    },
+    RemoveSnippet {
+        trigger: String,
+    },
+    ConfirmSnippet {
+        trigger: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +147,7 @@ pub enum CandidateKind {
 pub struct Candidate {
     pub text: String,
     pub kind: CandidateKind,
+    pub is_pinned: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -140,6 +171,9 @@ pub struct EngineResponse {
     pub preferences: Option<InputPreferences>,
     pub snippets: Option<Vec<TextSnippet>>,
     pub snippet_suggestion: Option<TextSnippet>,
+    pub candidate_reading: Option<String>,
+    pub pinned_candidates: Option<Vec<PinnedCandidate>>,
+    pub backup: Option<BackupDocument>,
     pub error: Option<String>,
 }
 
@@ -159,6 +193,9 @@ impl Default for EngineResponse {
             preferences: None,
             snippets: None,
             snippet_suggestion: None,
+            candidate_reading: None,
+            pinned_candidates: None,
+            backup: None,
             error: None,
         }
     }

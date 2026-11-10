@@ -1,9 +1,10 @@
 use crate::{
-    settings::validate_trigger, EngineError, InputPreferences, PunctuationWidth, TextSnippet,
+    settings::validate_trigger, BackupDocument, EngineError, InputPreferences, LearnedChoice,
+    PinnedCandidate, PunctuationWidth, TextSnippet,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex, OnceLock, Weak},
     thread::JoinHandle,
@@ -20,6 +21,7 @@ struct Cache {
     choices: HashMap<(String, String), u64>,
     preferences: InputPreferences,
     snippets: HashMap<String, String>,
+    pins: Arc<BTreeSet<PinnedCandidate>>,
 }
 enum Write {
     Add(String, String),
@@ -28,6 +30,8 @@ enum Write {
     Preferences(InputPreferences),
     Snippet(TextSnippet),
     RemoveSnippet(String),
+    Pin(PinnedCandidate, bool),
+    Restore(Box<BackupDocument>, mpsc::Sender<Result<(), StoreError>>),
     Flush(mpsc::Sender<Result<(), StoreError>>),
 }
 struct StoreInner {
@@ -94,7 +98,7 @@ impl UserStore {
         if let Some(inner) = registry.get(&key).and_then(Weak::upgrade) {
             return Ok(Self { inner });
         }
-        let db = Connection::open(&key).map_err(db_error)?;
+        let mut db = Connection::open(&key).map_err(db_error)?;
         db.busy_timeout(Duration::from_millis(200))
             .map_err(db_error)?;
         db.execute_batch("PRAGMA journal_mode=WAL;
@@ -104,7 +108,9 @@ impl UserStore {
             PRIMARY KEY(reading,text));
             CREATE TABLE IF NOT EXISTS input_preferences(id INTEGER PRIMARY KEY CHECK(id=1),
                 punctuation_width TEXT NOT NULL, snippets_enabled INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS snippets(trigger TEXT PRIMARY KEY, expansion TEXT NOT NULL);").map_err(db_error)?;
+            CREATE TABLE IF NOT EXISTS snippets(trigger TEXT PRIMARY KEY, expansion TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS extended_preferences(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pinned_candidates(reading TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(reading,text));").map_err(db_error)?;
         let mut cache = Cache::default();
         let preferences = db
             .query_row(
@@ -114,6 +120,7 @@ impl UserStore {
             )
             .optional()
             .map_err(db_error)?;
+        let has_legacy_preferences = preferences.is_some();
         if let Some((width, enabled)) = preferences {
             cache.preferences = InputPreferences {
                 punctuation_width: match width.as_str() {
@@ -122,9 +129,44 @@ impl UserStore {
                     _ => return Err(EngineError("Invalid stored punctuation width".into())),
                 },
                 snippets_enabled: enabled,
+                ..InputPreferences::default()
             };
         }
+        if let Some(json) = db
+            .query_row(
+                "SELECT json FROM extended_preferences WHERE id=1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(db_error)?
         {
+            let mut extended: InputPreferences = serde_json::from_str(&json)
+                .map_err(|error| EngineError(format!("Invalid stored preferences: {error}")))?;
+            if has_legacy_preferences {
+                extended.punctuation_width = cache.preferences.punctuation_width;
+                extended.snippets_enabled = cache.preferences.snippets_enabled;
+            }
+            extended.validate()?;
+            cache.preferences = extended;
+        }
+        {
+            let mut statement = db
+                .prepare("SELECT reading,text FROM pinned_candidates")
+                .map_err(db_error)?;
+            for row in statement
+                .query_map([], |row| {
+                    Ok(PinnedCandidate {
+                        reading: row.get(0)?,
+                        text: row.get(1)?,
+                    })
+                })
+                .map_err(db_error)?
+            {
+                let pin = row.map_err(db_error)?;
+                pin.validate()?;
+                Arc::make_mut(&mut cache.pins).insert(pin);
+            }
             let mut statement = db
                 .prepare("SELECT trigger,expansion FROM snippets")
                 .map_err(db_error)?;
@@ -192,13 +234,26 @@ impl UserStore {
                             ON CONFLICT(reading,text) DO UPDATE SET count=excluded.count,last_used=excluded.last_used",
                             params![reading,text,count.min(i64::MAX as u64) as i64,now])
                     }
-                    Write::Preferences(preferences) => db.execute(
-                        "INSERT INTO input_preferences VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET punctuation_width=excluded.punctuation_width,snippets_enabled=excluded.snippets_enabled",
-                        params![if preferences.punctuation_width == PunctuationWidth::Full {"full"} else {"half"},preferences.snippets_enabled]),
+                    Write::Preferences(preferences) => db.transaction().and_then(|transaction| {
+                        save_preferences(&transaction, &preferences)?;
+                        transaction.commit()?;
+                        Ok(0)
+                    }),
                     Write::Snippet(snippet) => db.execute(
                         "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
                         params![snippet.trigger,snippet.expansion]),
                     Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
+                    Write::Pin(pin, pinned) => if pinned {
+                        db.execute("INSERT OR IGNORE INTO pinned_candidates VALUES(?1,?2)",params![pin.reading,pin.text])
+                    } else {
+                        db.execute("DELETE FROM pinned_candidates WHERE reading=?1 AND text=?2",params![pin.reading,pin.text])
+                    },
+                    Write::Restore(document, reply) => {
+                        let result = restore_database(&mut db, &document).map_err(db_error);
+                        *writer_error.lock().unwrap() = result.as_ref().err().map(ToString::to_string);
+                        let _ = reply.send(result);
+                        continue;
+                    }
                     Write::Flush(reply) => {
                         let result = writer_error
                             .lock()
@@ -249,7 +304,7 @@ impl UserStore {
         Ok(())
     }
 
-    fn validate(term: &str) -> Result<(), StoreError> {
+    pub(crate) fn validate(term: &str) -> Result<(), StoreError> {
         if term.is_empty()
             || term.len() > 128
             || !term.as_bytes()[0].is_ascii_alphabetic()
@@ -280,39 +335,37 @@ impl UserStore {
         (cache.preferences, snippets)
     }
     pub fn update_preferences(&self, preferences: InputPreferences) -> Result<(), StoreError> {
-        self.inner.cache.lock().unwrap().preferences = preferences;
+        preferences.validate()?;
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.preferences = preferences;
         self.enqueue(Write::Preferences(preferences))
     }
     pub fn upsert_snippet(&self, snippet: TextSnippet) -> Result<(), StoreError> {
         snippet.validate()?;
-        self.inner
-            .cache
-            .lock()
-            .unwrap()
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache
             .snippets
             .insert(snippet.trigger.clone(), snippet.expansion.clone());
         self.enqueue(Write::Snippet(snippet))
     }
     pub fn remove_snippet(&self, trigger: &str) -> Result<(), StoreError> {
         validate_trigger(trigger)?;
-        self.inner.cache.lock().unwrap().snippets.remove(trigger);
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.snippets.remove(trigger);
         self.enqueue(Write::RemoveSnippet(trigger.into()))
     }
     pub fn add_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
-        self.inner
-            .cache
-            .lock()
-            .unwrap()
-            .terms
-            .insert(normalized.clone(), term.into());
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.terms.insert(normalized.clone(), term.into());
         self.enqueue(Write::Add(term.into(), normalized))
     }
     pub fn remove_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
-        self.inner.cache.lock().unwrap().terms.remove(&normalized);
+        let mut cache = self.inner.cache.lock().unwrap();
+        cache.terms.remove(&normalized);
         self.enqueue(Write::Remove(normalized))
     }
     pub fn english_terms(&self) -> Result<Vec<String>, StoreError> {
@@ -329,16 +382,13 @@ impl UserStore {
         Ok(terms)
     }
     pub fn record_choice(&self, reading: &str, text: &str) -> Result<(), StoreError> {
-        let count = {
-            let mut cache = self.inner.cache.lock().unwrap();
-            let count = cache
-                .choices
-                .entry((reading.into(), text.into()))
-                .or_default();
-            *count = count.saturating_add(1);
-            *count
-        };
-        self.enqueue(Write::Choice(reading.into(), text.into(), count))
+        let mut cache = self.inner.cache.lock().unwrap();
+        let count = cache
+            .choices
+            .entry((reading.into(), text.into()))
+            .or_default();
+        *count = count.saturating_add(1);
+        self.enqueue(Write::Choice(reading.into(), text.into(), *count))
     }
     pub fn choice_count(&self, reading: &str, text: &str) -> u64 {
         self.inner
@@ -350,6 +400,94 @@ impl UserStore {
             .copied()
             .unwrap_or(0)
     }
+    pub(crate) fn pinned_snapshot(&self) -> Arc<BTreeSet<PinnedCandidate>> {
+        self.inner.cache.lock().unwrap().pins.clone()
+    }
+    pub fn pinned_candidates(&self) -> Vec<PinnedCandidate> {
+        self.pinned_snapshot().iter().cloned().collect()
+    }
+    pub fn set_pinned_candidate(
+        &self,
+        pin: PinnedCandidate,
+        pinned: bool,
+    ) -> Result<(), StoreError> {
+        pin.validate()?;
+        let mut cache = self.inner.cache.lock().unwrap();
+        if pinned {
+            Arc::make_mut(&mut cache.pins).insert(pin.clone());
+        } else {
+            Arc::make_mut(&mut cache.pins).remove(&pin);
+        }
+        self.enqueue(Write::Pin(pin, pinned))
+    }
+    pub fn backup(&self) -> Result<BackupDocument, StoreError> {
+        let cache = self.inner.cache.lock().unwrap();
+        let mut document = BackupDocument {
+            preferences: cache.preferences,
+            english_terms: cache.terms.values().cloned().collect(),
+            snippets: cache
+                .snippets
+                .iter()
+                .map(|(trigger, expansion)| TextSnippet {
+                    trigger: trigger.clone(),
+                    expansion: expansion.clone(),
+                })
+                .collect(),
+            pinned_candidates: cache.pins.iter().cloned().collect(),
+            choices: cache
+                .choices
+                .iter()
+                .map(|((reading, text), count)| LearnedChoice {
+                    reading: reading.clone(),
+                    text: text.clone(),
+                    count: *count,
+                })
+                .collect(),
+            ..BackupDocument::default()
+        };
+        drop(cache);
+        document
+            .english_terms
+            .sort_by_key(|term| term.to_ascii_lowercase());
+        document.snippets.sort_by(|a, b| a.trigger.cmp(&b.trigger));
+        document.choices.sort();
+        document.validate()?;
+        Ok(document)
+    }
+    pub fn restore(&self, document: BackupDocument) -> Result<(), StoreError> {
+        document.validate()?;
+        let replacement = Cache {
+            terms: document
+                .english_terms
+                .iter()
+                .map(|term| (term.to_ascii_lowercase(), term.clone()))
+                .collect(),
+            choices: document
+                .choices
+                .iter()
+                .map(|choice| ((choice.reading.clone(), choice.text.clone()), choice.count))
+                .collect(),
+            preferences: document.preferences,
+            snippets: document
+                .snippets
+                .iter()
+                .map(|snippet| (snippet.trigger.clone(), snippet.expansion.clone()))
+                .collect(),
+            pins: Arc::new(document.pinned_candidates.iter().cloned().collect()),
+        };
+        // Normal mutations enqueue under this same lock. No earlier mutation can
+        // enter the writer queue after this restore; writer never locks cache.
+        let mut cache = self.inner.cache.lock().unwrap();
+        if self.inner.sender.is_some() {
+            let (reply, receive) = mpsc::channel();
+            self.enqueue(Write::Restore(Box::new(document), reply))?;
+            receive
+                .recv()
+                .map_err(|_| EngineError("Personal dictionary writer stopped".into()))??;
+        }
+        *cache = replacement;
+        Ok(())
+    }
     pub fn flush(&self) -> Result<(), StoreError> {
         if self.inner.sender.is_none() {
             return self.error().map_or(Ok(()), |e| Err(EngineError(e)));
@@ -359,6 +497,45 @@ impl UserStore {
         rx.recv()
             .map_err(|_| EngineError("Personal dictionary writer stopped".into()))?
     }
+}
+
+fn save_preferences(db: &Connection, preferences: &InputPreferences) -> rusqlite::Result<()> {
+    db.execute("INSERT INTO input_preferences VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET punctuation_width=excluded.punctuation_width,snippets_enabled=excluded.snippets_enabled",
+        params![if preferences.punctuation_width == PunctuationWidth::Full {"full"} else {"half"},preferences.snippets_enabled])?;
+    db.execute("INSERT INTO extended_preferences VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
+        [serde_json::to_string(preferences).expect("Serializable preferences")])?;
+    Ok(())
+}
+
+fn restore_database(db: &mut Connection, document: &BackupDocument) -> rusqlite::Result<()> {
+    let transaction = db.transaction()?;
+    transaction.execute_batch("DELETE FROM english_terms; DELETE FROM snippets; DELETE FROM choices; DELETE FROM pinned_candidates;")?;
+    save_preferences(&transaction, &document.preferences)?;
+    for term in &document.english_terms {
+        transaction.execute(
+            "INSERT INTO english_terms VALUES(?1,?2)",
+            params![term, term.to_ascii_lowercase()],
+        )?;
+    }
+    for snippet in &document.snippets {
+        transaction.execute(
+            "INSERT INTO snippets VALUES(?1,?2)",
+            params![snippet.trigger, snippet.expansion],
+        )?;
+    }
+    for pin in &document.pinned_candidates {
+        transaction.execute(
+            "INSERT INTO pinned_candidates VALUES(?1,?2)",
+            params![pin.reading, pin.text],
+        )?;
+    }
+    for choice in &document.choices {
+        transaction.execute(
+            "INSERT INTO choices VALUES(?1,?2,?3,0)",
+            params![choice.reading, choice.text, choice.count as i64],
+        )?;
+    }
+    transaction.commit()
 }
 
 fn fallback_key(path: &Path) -> PathBuf {
