@@ -1,6 +1,6 @@
 use crate::*;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -23,6 +23,7 @@ pub struct Engine {
     token_preferences: InputPreferences,
     token_snippets: Vec<TextSnippet>,
     token_pins: Arc<BTreeSet<PinnedCandidate>>,
+    token_choices: Arc<HashMap<(String, String), u64>>,
     snippet_dismissed: bool,
     snippet_start_allowed: bool,
 }
@@ -51,6 +52,7 @@ impl Engine {
             token_preferences: InputPreferences::default(),
             token_snippets: Vec::new(),
             token_pins: Arc::default(),
+            token_choices: Arc::default(),
             snippet_dismissed: false,
             snippet_start_allowed: true,
         })
@@ -364,6 +366,7 @@ impl Engine {
     fn begin_token(&mut self) {
         (self.token_preferences, self.token_snippets) = self.store.settings_snapshot();
         self.token_pins = self.store.pinned_snapshot();
+        self.token_choices = self.store.choice_snapshot();
         self.terms = self.base_terms.clone();
         if let Ok(terms) = self.store.english_terms() {
             self.terms
@@ -513,7 +516,12 @@ impl Engine {
                     self.state.candidates.sort_by_key(|c| {
                         (
                             std::cmp::Reverse(c.is_pinned),
-                            std::cmp::Reverse(self.store.choice_count(&raw, &c.text)),
+                            std::cmp::Reverse(
+                                self.token_choices
+                                    .get(&(raw.clone(), c.text.clone()))
+                                    .copied()
+                                    .unwrap_or(0),
+                            ),
                         )
                     });
                     self.default_commit = self.state.candidates[0].text.clone();
@@ -573,6 +581,9 @@ impl Engine {
             .iter()
             .any(|c| c.kind == CandidateKind::Chinese && c.text == text)
         {
+            // Ranking is settled; release our snapshot before learning to avoid
+            // copying the map when no other token retains an older snapshot.
+            self.token_choices = Arc::default();
             let _ = self.store.record_choice(&self.raw_text(), &text);
         }
         if space {
@@ -585,6 +596,7 @@ impl Engine {
     fn clear(&mut self) {
         self.raw.clear();
         self.token_pins = Arc::default();
+        self.token_choices = Arc::default();
         self.state = EngineResponse::default();
         self.pending_syllable = false;
         self.default_commit.clear();

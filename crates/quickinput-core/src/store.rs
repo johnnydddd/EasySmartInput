@@ -18,7 +18,7 @@ static REGISTRY: OnceLock<Registry> = OnceLock::new();
 #[derive(Default)]
 struct Cache {
     terms: HashMap<String, String>,
-    choices: HashMap<(String, String), u64>,
+    choices: Arc<HashMap<(String, String), u64>>,
     preferences: InputPreferences,
     snippets: HashMap<String, String>,
     pins: Arc<BTreeSet<PinnedCandidate>>,
@@ -207,7 +207,7 @@ impl UserStore {
                 .map_err(db_error)?
             {
                 let (reading, text, count) = row.map_err(db_error)?;
-                cache.choices.insert((reading, text), count.max(0) as u64);
+                Arc::make_mut(&mut cache.choices).insert((reading, text), count.max(0) as u64);
             }
         }
         let (tx, rx) = mpsc::channel();
@@ -383,11 +383,10 @@ impl UserStore {
     }
     pub fn record_choice(&self, reading: &str, text: &str) -> Result<(), StoreError> {
         let mut cache = self.inner.cache.lock().unwrap();
-        let count = cache
-            .choices
+        let count = Arc::make_mut(&mut cache.choices)
             .entry((reading.into(), text.into()))
             .or_default();
-        *count = count.saturating_add(1);
+        *count = count.saturating_add(1).min(i64::MAX as u64);
         self.enqueue(Write::Choice(reading.into(), text.into(), *count))
     }
     pub fn choice_count(&self, reading: &str, text: &str) -> u64 {
@@ -402,6 +401,9 @@ impl UserStore {
     }
     pub(crate) fn pinned_snapshot(&self) -> Arc<BTreeSet<PinnedCandidate>> {
         self.inner.cache.lock().unwrap().pins.clone()
+    }
+    pub(crate) fn choice_snapshot(&self) -> Arc<HashMap<(String, String), u64>> {
+        self.inner.cache.lock().unwrap().choices.clone()
     }
     pub fn pinned_candidates(&self) -> Vec<PinnedCandidate> {
         self.pinned_snapshot().iter().cloned().collect()
@@ -462,11 +464,13 @@ impl UserStore {
                 .iter()
                 .map(|term| (term.to_ascii_lowercase(), term.clone()))
                 .collect(),
-            choices: document
-                .choices
-                .iter()
-                .map(|choice| ((choice.reading.clone(), choice.text.clone()), choice.count))
-                .collect(),
+            choices: Arc::new(
+                document
+                    .choices
+                    .iter()
+                    .map(|choice| ((choice.reading.clone(), choice.text.clone()), choice.count))
+                    .collect(),
+            ),
             preferences: document.preferences,
             snippets: document
                 .snippets

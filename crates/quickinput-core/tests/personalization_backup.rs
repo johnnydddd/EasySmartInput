@@ -357,3 +357,53 @@ fn memory_fallback_can_restore_and_export_without_hiding_storage_warning() {
     assert_eq!(response.english_terms.unwrap(), vec!["Recovered"]);
     assert_eq!(backup(&mut memory), document);
 }
+
+#[test]
+fn restored_choice_frequencies_wait_until_the_next_token() {
+    let (mut first, temp) = engine();
+    let mut second = Engine::new(EngineConfig {
+        resource_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources"),
+        user_data_dir: temp.path().to_owned(),
+    })
+    .unwrap();
+    let original = type_text(&mut second, "su3");
+    let restored = original
+        .candidates
+        .iter()
+        .find(|candidate| {
+            candidate.kind == CandidateKind::Chinese && candidate.text != original.preedit
+        })
+        .unwrap()
+        .text
+        .clone();
+    let mut document = backup(&mut first);
+    document["choices"] = json!([{"reading":"su3","text":restored,"count":999}]);
+    assert!(
+        import(&mut first, &document, &temp.path().join("frequencies.json"))
+            .error
+            .is_none()
+    );
+    press(&mut second, Key::Backspace);
+    let continued = second.handle(InputEvent::Key(KeyStroke::character('3')));
+    assert_eq!(continued.preedit, original.preedit);
+    assert_eq!(
+        press(&mut second, Key::Enter).commit_text.as_deref(),
+        Some(original.preedit.as_str())
+    );
+    assert_eq!(type_text(&mut second, "su3").preedit, restored);
+}
+
+#[test]
+fn maximum_valid_frequency_remains_exportable_after_learning() {
+    let (mut engine, temp) = engine();
+    let mut document = backup(&mut engine);
+    document["choices"] = json!([{"reading":"su3","text":"你","count":i64::MAX}]);
+    assert!(
+        import(&mut engine, &document, &temp.path().join("maximum.json"))
+            .error
+            .is_none()
+    );
+    assert_eq!(type_text(&mut engine, "su3").preedit, "你");
+    press(&mut engine, Key::Enter);
+    assert_eq!(backup(&mut engine)["choices"][0]["count"], json!(i64::MAX));
+}

@@ -18,7 +18,7 @@
 - Shortcut actions: toggle_input_mode, toggle_punctuation_width, open_settings, toggle_snippets. All default nil; require Option and Control or Command, optional Shift, and an existing QWERTY character key. Reject duplicates, repeats and reserved noncharacter keys.
 - Backup format EasySmartInputBackup/version 1; max 16 MiB. Include preferences, english_terms, snippets, pinned_candidates and learned choices. Keep FFI request bound at 64 KiB by importing via an absolute selected file path.
 - Validate fully before restore, persist in one SQLite transaction, replace cache only after DB success. Serialize enqueue with cache mutations. Memory fallback may restore in memory but retains its visible warning.
-- Active token snapshots cover terms, snippets, punctuation preferences and pinned ordering; explicit current-candidate pin may refresh immediately while retaining selection.
+- Active token snapshots cover terms, snippets, punctuation preferences, pinned ordering and learned frequencies; explicit current-candidate pin may refresh immediately while retaining selection.
 - Deliver DMG under primary project's dist/dmg; no live install/registration.
 
 ## Review Focus
