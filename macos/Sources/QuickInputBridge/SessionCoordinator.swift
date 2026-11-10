@@ -34,7 +34,8 @@ public final class SessionCoordinator {
     @discardableResult
     public func handle(_ event: NSEvent) -> Bool {
         guard active, client.isValid else { cancel(); return false }
-        if event.type == .keyDown, let action = preferences.shortcuts.action(matching: event) {
+        if event.type == .keyDown, !ShortcutRecordingState.isRecording,
+           let action = preferences.shortcuts.action(matching: event) {
             if !event.isARepeat { performShortcut(action) }
             return true
         }

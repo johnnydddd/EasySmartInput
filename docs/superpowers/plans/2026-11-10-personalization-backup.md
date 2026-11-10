@@ -63,7 +63,7 @@
 - CandidatePage computes absolute visible range, current page and previous/next highlight indices without touching composition.
 
 - [x] Write checks for Codable compatibility, real NSEvent bindings/reserved/repeat/inactive paths, page indices, notifications and actual file backup round trip.
-- [ ] Implement bridge/coordinator/model helpers; run targeted and complete ./scripts/test-swift.sh. Expected: original 33 checks plus new checks pass. Commit task.
+- [x] Implement bridge/coordinator/model helpers; run targeted and complete ./scripts/test-swift.sh. Expected: original 33 checks plus new checks pass. Commit task.
 
 ### Task 3: Native HUD, configurable candidates and settings UI
 
@@ -79,8 +79,8 @@
 - Settings sidebar: general/shortcuts, candidates, punctuation, snippets, English dictionary, backup. Native open/save panels and destructive restore confirmation show document counts.
 - Wire all callbacks in both IMK and Preview; existing secure-input and lifecycle cleanup hide HUD too.
 
-- [ ] Implement native UI and runtime integration, build App, fix compile errors, and verify existing checks still pass.
-- [ ] Render same-source settings/HUD/candidate examples with isolated sample data; visually inspect font sizes, pages, pin controls, errors and light/dark appearance. Label native renders honestly if desktop automation remains unavailable.
+- [x] Implement native UI and runtime integration, build App, fix compile errors, and verify existing checks still pass.
+- [x] Render same-source settings/HUD/candidate examples with isolated sample data; visually inspect font sizes, pages, pin controls, errors and light/dark appearance. Label native renders honestly if desktop automation remains unavailable.
 - [ ] Commit task.
 
 ### Task 4: Verification, package and documentation

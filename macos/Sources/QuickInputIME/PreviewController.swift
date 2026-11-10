@@ -55,10 +55,22 @@ final class PreviewController: NSObject, NSWindowDelegate {
         textView.coordinator = coordinator
         panels.onSelectCandidate = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
         panels.onConfirmSnippet = { [weak coordinator] trigger in _ = coordinator?.handle(.confirmSnippet(trigger)) }
+        panels.onHighlightCandidate = { [weak coordinator] index in _ = coordinator?.handle(.highlightCandidate(index)) }
+        panels.onPinCandidate = { [weak coordinator] pin, pinned in _ = coordinator?.handle(.setPinnedCandidate(pin, pinned: pinned)) }
+        coordinator.onSessionEnd = { [weak self] in self?.panels.hide() }
+        coordinator.onOpenSettings = { [weak self] in self?.showSettings() }
+        coordinator.onModeStatusChange = { [weak self] mode, preferences in
+            guard let self else { return }
+            let screen = self.window.screen ?? NSScreen.main
+            guard let screen else { return }
+            self.panels.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
+        }
         coordinator.onPresentationChange = { [weak self] response in
             guard let self else { return }
             self.modeButton.title = response.inputMode == .english ? "中／英：英文" : "中／英：混打"
-            guard response.candidatesVisible || response.snippetSuggestion != nil else { self.panels.hide(); return }
+            guard response.candidatesVisible || response.snippetSuggestion != nil else {
+                self.panels.update(response, caretRect: .zero, visibleFrame: .zero); return
+            }
             let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
             guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
             self.panels.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)

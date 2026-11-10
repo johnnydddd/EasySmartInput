@@ -1,28 +1,102 @@
 import SwiftUI
 import QuickInputBridge
 
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general, candidates, punctuation, snippets, englishTerms, backup
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .general: return "一般與快捷鍵"
+        case .candidates: return "候選字"
+        case .punctuation: return "標點符號"
+        case .snippets: return "快捷片語"
+        case .englishTerms: return "英文詞庫"
+        case .backup: return "備份與還原"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .general: return "keyboard"
+        case .candidates: return "textformat.size"
+        case .punctuation: return "character.cursor.ibeam"
+        case .snippets: return "text.badge.plus"
+        case .englishTerms: return "character.book.closed"
+        case .backup: return "externaldrive"
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @State private var selection: SettingsSection?
+    init(model: SettingsModel, initialSection: SettingsSection = .general) {
+        self.model = model
+        _selection = State(initialValue: initialSection)
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TabView {
-                punctuation.tabItem { Text("標點符號") }
-                snippets.tabItem { Text("快捷片語") }
-                englishTerms.tabItem { Text("英文詞庫") }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("EasySmartInput").font(.headline).padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 14)
+                ForEach(SettingsSection.allCases) { section in
+                    Button { selection = section } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: section.symbol).frame(width: 20)
+                            Text(section.title)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                        .background(RoundedRectangle(cornerRadius: 7).fill(selection == section ? Color.accentColor.opacity(0.14) : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(selection == section ? Color.accentColor : Color.primary)
+                    .accessibilityValue(selection == section ? "已選取" : "")
+                }
+                Spacer()
             }
-            if let error = model.error {
-                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+            .padding(.horizontal, 8).frame(width: 180)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .accessibilityLabel("設定分頁")
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView {
+                    Group {
+                        switch selection ?? .general {
+                        case .general: generalSettings
+                        case .candidates: candidateSettings
+                        case .punctuation: punctuation
+                        case .snippets: snippets
+                        case .englishTerms: englishTerms
+                        case .backup: backupSettings
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 5) {
+                    if let error = model.error {
+                        Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    if let notice = model.notice {
+                        Text(notice).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    Text("英文與數字固定半形・快捷片語需確認插入")
+                        .foregroundStyle(.secondary)
+                }.font(.caption).padding(14)
             }
-            Text("英文與數字固定半形・片語需明確確認・設定從下一段組字生效")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(20).frame(width: 620, height: 540).onAppear { model.reload() }
+        .frame(minWidth: 760, minHeight: 580)
+        .onAppear { model.reload() }
+    }
+
+    func preferenceBinding<Value>(_ key: WritableKeyPath<InputPreferences, Value>) -> Binding<Value> {
+        Binding(get: { model.preferences[keyPath: key] },
+                set: { value in model.editPreferences { $0[keyPath: key] = value } })
     }
 
     private var punctuation: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("混打時的標點符號").font(.title2.weight(.semibold))
-            Picker("標點模式", selection: Binding(get: { model.preferences.punctuationWidth }, set: { model.setPunctuationWidth($0) })) {
+            Picker("標點模式", selection: preferenceBinding(\.punctuationWidth)) {
                 Text("半形 , . [ ]").tag(PunctuationWidth.half)
                 Text("全形 ，。「」").tag(PunctuationWidth.full)
             }.pickerStyle(.segmented)
@@ -39,13 +113,13 @@ struct SettingsView: View {
             }
             Text("其他標點使用對應全形字元。注音按鍵、英文識別字內的符號與片語內容維持原文。")
                 .font(.callout).foregroundStyle(.secondary)
-            Spacer()
-        }.padding(20)
+        }.padding(24)
     }
 
     private var snippets: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle("啟用快捷片語提示", isOn: Binding(get: { model.preferences.snippetsEnabled }, set: { model.setSnippetsEnabled($0) }))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("快捷片語").font(.title2.weight(.semibold))
+            Toggle("啟用快捷片語提示", isOn: preferenceBinding(\.snippetsEnabled))
             Text("完整代號吻合才顯示提示，Tab 插入、Esc 關閉；不會自動展開。")
                 .font(.callout).foregroundStyle(.secondary)
             List {
@@ -61,7 +135,7 @@ struct SettingsView: View {
                             .buttonStyle(.borderless).accessibilityLabel("刪除片語 " + snippet.trigger)
                     }
                 }
-            }.frame(height: 130)
+            }.frame(height: 160)
             HStack {
                 TextField("代號，例如 apiurl", text: $model.snippetTrigger)
                     .textFieldStyle(.roundedBorder).disabled(model.editingTrigger != nil)
@@ -71,11 +145,11 @@ struct SettingsView: View {
             }
             Text("插入內容（可多行）").font(.callout)
             TextEditor(text: $model.snippetExpansion)
-                .font(.system(.body, design: .monospaced)).frame(height: 100)
+                .font(.system(.body, design: .monospaced)).frame(height: 140)
                 .border(Color(nsColor: .separatorColor)).accessibilityLabel("片語插入內容")
             Text("代號區分大小寫，限 1–64 個字元，以英文字母開頭，可含數字、底線與連字號。")
                 .font(.caption).foregroundStyle(.secondary)
-        }.padding(16)
+        }.padding(24)
     }
 
     private var englishTerms: some View {
@@ -98,7 +172,7 @@ struct SettingsView: View {
                             .buttonStyle(.borderless).accessibilityLabel("刪除 " + term)
                     }.accessibilityElement(children: .contain)
                 }
-            }
-        }.padding(20)
+            }.frame(height: 300)
+        }.padding(24)
     }
 }

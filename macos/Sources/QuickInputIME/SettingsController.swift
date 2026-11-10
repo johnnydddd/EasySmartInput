@@ -19,8 +19,9 @@ final class SettingsController {
         guard let resources = resourceDirectory else { return }
         do {
             let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: userDataDirectory)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 580),
-                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 660),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.contentMinSize = NSSize(width: 760, height: 580)
             window.title = "EasySmartInput 設定"
             window.isReleasedWhenClosed = false
             let model = SettingsModel(engine: engine)

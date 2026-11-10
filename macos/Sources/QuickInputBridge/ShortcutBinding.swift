@@ -4,6 +4,14 @@ public extension Notification.Name {
     static let easySmartInputPreferencesDidChange = Notification.Name("EasySmartInput.preferencesDidChange")
 }
 
+@MainActor
+public enum ShortcutRecordingState {
+    private static var sessions = 0
+    public static var isRecording: Bool { sessions > 0 }
+    public static func begin() { sessions += 1 }
+    public static func end() { sessions = max(0, sessions - 1) }
+}
+
 public enum ShortcutAction: String, CaseIterable, Identifiable {
     case toggleInputMode = "toggle_input_mode"
     case togglePunctuationWidth = "toggle_punctuation_width"

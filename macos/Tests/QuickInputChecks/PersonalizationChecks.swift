@@ -72,6 +72,16 @@ func runPersonalizationChecks(resources: URL, temporaryDirectory: URL,
         try expect(result.punctuationWidth == .full && !result.snippetsEnabled && result.candidateFontSize == 25, "Shortcut clobbered preferences")
         try expect(client.inserted == ["Python"], "Two actions duplicated composition")
     }
+    try run("testRecordingAConfiguredShortcutDoesNotExecuteItsAction") {
+        let e = try engine("shortcut-recording")
+        let coordinator = SessionCoordinator(engine: e, client: RecordingClient())
+        SettingsModel(engine: e).editPreferences { $0.shortcuts.set(binding, for: .openSettings) }
+        var opened = false
+        coordinator.onOpenSettings = { opened = true }
+        ShortcutRecordingState.begin()
+        defer { ShortcutRecordingState.end() }
+        try expect(!coordinator.handle(event()) && !opened, "Recording executed an existing shortcut")
+    }
     try run("testModeStatusNotificationsOnlyTrackEffectiveStatus") {
         let e = try engine("mode-status")
         let coordinator = SessionCoordinator(engine: e, client: RecordingClient())

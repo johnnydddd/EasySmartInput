@@ -51,8 +51,21 @@ final class InputController: IMKInputController {
                 let panel = CompositionPanels()
                 panel.onSelectCandidate = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
                 panel.onConfirmSnippet = { [weak c] trigger in _ = c?.handle(.confirmSnippet(trigger)) }
+                panel.onHighlightCandidate = { [weak c] index in _ = c?.handle(.highlightCandidate(index)) }
+                panel.onPinCandidate = { [weak c] pin, pinned in _ = c?.handle(.setPinnedCandidate(pin, pinned: pinned)) }
+                c.onSessionEnd = { panel.hide() }
+                c.onOpenSettings = { [weak self] in self?.showSettings() }
+                c.onModeStatusChange = { [weak native] mode, preferences in
+                    guard let native, native.isValid else { panel.hide(); return }
+                    let caret = native.caretRect()
+                    guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
+                    panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
+                }
                 c.onPresentationChange = { [weak native] response in
-                    guard response.candidatesVisible || response.snippetSuggestion != nil, let native else { panel.hide(); return }
+                    guard response.candidatesVisible || response.snippetSuggestion != nil else {
+                        panel.update(response, caretRect: .zero, visibleFrame: .zero); return
+                    }
+                    guard let native, native.isValid else { panel.hide(); return }
                     let caret = native.caretRect()
                     let screen = NSScreen.screens.first { $0.frame.intersects(caret) } ?? NSScreen.main
                     guard let screen else { panel.hide(); return }
@@ -113,6 +126,7 @@ final class InputController: IMKInputController {
     @objc private func showSettings() {
         MainActor.assumeIsolated {
             coordinator?.commitComposition()
+            panels?.hide()
             settingsController?.show()
         }
     }
