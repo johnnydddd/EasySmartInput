@@ -2,6 +2,14 @@
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
+## 2026-11-10 關於頁（0.3.1）
+
+- 設定側欄新增「關於」，內容包含軟體圖示、簡介、版本與組建編號。版本讀取目前 bundle 的 CFBundleShortVersionString／CFBundleVersion，不在 UI 寫死數字；缺少資料時顯示「未提供」。
+- 版本 0.3.1／build 6。App 編譯、plist lint、shell 語法與 diff 檢查通過。此為可逆的顯示頁新增，未修改引擎或資料模型，未新增鏡像測試或重跑前次的 59 Rust／42 Swift 檢查。
+- 以相同 AboutView 程式碼讀取實際 App bundle，產生原生視窗預覽並目視確認 0.3.1、組建 6、圖示與文字均完整。預覽在主要專案 artifacts/easysmartinput-about-0.3.1/about.png，為頁面內容渲染，並非桌面截圖。
+- DMG EasySmartInput-0.3.1-arm64-dev.dmg（4,505,868 bytes）映像驗證、SHA-256、唯讀掛載、版本／身分／圖示、AboutView 編譯產物、與已簽章建置 App 執行檔一致，以及 App／Preview 簽章檢查通過；驗證後卸載。
+- 驗證時未以最佳化後 binary 是否保留完整 key 字串判定版本 API，也未將已簽章 App 與簽章前的 SwiftPM binary 直接比較；最終使用 bundle metadata、原生渲染及已簽章建置產物核對。
+
 ## 2026-11-10 個人化與備份（0.3.0）
 
 本次完成模式提示、IME 啟用期間的自訂快捷鍵、候選字個人化與置頂、JSON 備份與還原。使用者後續取消「選取文字建立片語」，沒有加入 AX、剪貼簿讀取或全域鍵盤監聽。版本 0.3.0／build 5，產品身分、圖示及既有資料路徑保留。

@@ -47,7 +47,8 @@ https://support.apple.com/zh-tw/guide/mac-help/mchl84525d76/mac
 
 四、標點符號與快捷片語設定
 
-從輸入法選單開啟「EasySmartInput 設定…」，側欄有一般與快捷鍵、候選字、標點符號、快捷片語、英文詞庫、備份與還原。
+從輸入法選單開啟「EasySmartInput 設定…」，側欄有一般與快捷鍵、候選字、標點符號、快捷片語、英文詞庫、備份與還原，以及關於 EasySmartInput。
+「關於 EasySmartInput」顯示軟體圖示、介紹、目前版本與組建編號；版本資訊直接讀取 App，方便確認安裝版本。
 混打標點可選半形或全形（中文標點）；全形例如 Option＋句點輸出「。」、
 Option＋方括號輸出「「」」、Shift＋方括號輸出「『』」。全英文及數字固定半形。
 

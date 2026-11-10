@@ -2,7 +2,7 @@ import SwiftUI
 import QuickInputBridge
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, candidates, punctuation, snippets, englishTerms, backup
+    case general, candidates, punctuation, snippets, englishTerms, backup, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .snippets: return "快捷片語"
         case .englishTerms: return "英文詞庫"
         case .backup: return "備份與還原"
+        case .about: return "關於"
         }
     }
     var symbol: String {
@@ -22,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .snippets: return "text.badge.plus"
         case .englishTerms: return "character.book.closed"
         case .backup: return "externaldrive"
+        case .about: return "info.circle"
         }
     }
 }
@@ -68,6 +70,7 @@ struct SettingsView: View {
                         case .snippets: snippets
                         case .englishTerms: englishTerms
                         case .backup: backupSettings
+                        case .about: AboutView()
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
