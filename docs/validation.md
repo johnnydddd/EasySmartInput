@@ -2,6 +2,20 @@
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
+## 2026-11-10 暖瓷朱紅圖示驗證
+
+使用者選定「中／E」斜向構圖與配色 01。版本更新為 0.2.2／build 4，輸入邏輯、產品識別碼及資料路徑不變。
+
+- 原生 Swift 繪圖來源產生 16／32／128／256／512 pt 的 1x／2x PNG，共 10 張，另有 1024 PNG、App PDF、18 pt 選單 PDF 及 18／36 px 選單 PNG。16／32 pt 版本放大字形。
+- 檢查所有 iconset 檔案的實際像素尺寸與透明角落，1024 母版色彩資料為背景 #F4EFE6、朱紅中 #B3392F、墨灰 E #30343B。PDF media box 分別為 1024×1024 與 18×18 pt；選單 PNG 只有黑色與透明度。
+- iconutil 封裝與反向匯出 iconset 通過；母版、小尺寸 App 圖示及選單圖示淺／深色合成預覽已目視檢查。深色預覽為手動 template 著色模擬，並非實際系統選單截圖。
+- App／Preview 均設定 CFBundleIconFile=EasySmartInput.icns。輸入法及 mixed mode 設定 TISIconIsTemplate=true，保留 EasySmartInput.pdf 選單資源。此 template key 已對照本機 Apple 系統輸入法 bundle 的用法；實際系統呈現仍待安裝驗收。
+- DMG `EasySmartInput-0.2.2-arm64-dev.dmg`（4,215,292 bytes）映像驗證、SHA-256、唯讀掛載通過。DMG 中的 App 與 Preview 圖示均與交付 ICNS 逐位元組一致，圖示資源、版本與既有產品身分符合設定，兩者 ad hoc 簽章通過；驗證後已卸載映像。
+- `./scripts/test-install.sh`、shell 語法、plist lint 及 `git diff --check` 通過。沒有輸入邏輯變更，因此本次以圖示產物與打包驗證為主，未重跑前次已通過的 33 項 Swift 引擎檢查。
+- 圖示交付資料夾：主要專案 `artifacts/icon-design/easysmartinput-warm-porcelain-v1/`，含可重現繪圖來源與所有輸出。
+- 獨立程式碼審查未發現可操作問題；另確認輸出來源一致、App／Preview 內 ICNS 相同、PDF 差異僅生成時間／文件 ID，且預覽沒有裁切。
+- 本次未安裝、註冊或啟用系統輸入來源，未宣稱已驗收 Finder 快取更新或實際輸入法選單列顯示。
+
 ## 2026-11-10 更名驗證
 
 產品由 QuickInput 更名為 EasySmartInput，版本 0.2.1／build 3。以下舊驗證紀錄保留當時名稱與產物資訊。

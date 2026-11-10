@@ -23,6 +23,8 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 初次建置會下載固定版本、經 SHA-256 驗證的官方酷音原始碼及詞庫，並使用官方工具編譯字典。一般打字不需要網路或 Homebrew，app 內已包含執行期字典。兩個 app 都只有本機開發用的 ad hoc 簽署，尚未完成 Apple 公證。
 
+App 圖示採「中／E」斜向構圖與暖瓷朱紅配色（米白 #F4EFE6、朱紅 #B3392F、墨灰 #30343B）。建置時會產生完整 10 張 iconset PNG 並封裝為 ICNS；16／32 pt 版本放大字形。輸入法選單使用 18 pt 透明單色向量 PDF，設定為系統 template 圖示以配合淺／深色外觀。可執行 `swift scripts/make-icons.swift 輸出資料夾` 另行匯出 iconset、1024 PNG、App／選單 PDF 及 18／36 px 選單 PNG。
+
 ## 製作 DMG
 
 ```sh

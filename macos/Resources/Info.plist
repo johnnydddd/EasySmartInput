@@ -5,9 +5,10 @@
   <key>CFBundleExecutable</key><string>EasySmartInputIME</string>
   <key>CFBundleName</key><string>EasySmartInput</string>
   <key>CFBundleDisplayName</key><string>EasySmartInput 注音</string>
+  <key>CFBundleIconFile</key><string>EasySmartInput.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>0.2.1</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>0.2.2</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -15,6 +16,7 @@
   <key>InputMethodServerControllerClass</key><string>EasySmartInputController</string>
   <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod</string>
   <key>TISIntendedLanguage</key><string>zh-Hant</string>
+  <key>TISIconIsTemplate</key><true/>
   <key>tsInputMethodIconFileKey</key><string>EasySmartInput.pdf</string>
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
   <key>ComponentInputModeDict</key><dict>
@@ -22,6 +24,7 @@
       <key>dev.easysmartinput.inputmethod.Mixed</key><dict>
         <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod.Mixed</string>
         <key>TISIntendedLanguage</key><string>zh-Hant</string>
+        <key>TISIconIsTemplate</key><true/>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
         <key>tsInputModeDefaultStateKey</key><true/>
         <key>tsInputModeIsVisibleKey</key><true/>
