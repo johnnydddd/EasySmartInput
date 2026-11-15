@@ -1,5 +1,6 @@
 /target/
 /dist/
+/artifacts/
 /.superpowers/
 /.cache/
 /macos/.build/

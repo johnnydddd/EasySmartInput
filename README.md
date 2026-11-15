@@ -4,6 +4,19 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 英文使用半形、保留原始大小寫，不提供英文補全或自動改寫。第一版以程式開發敘述為主要情境，例如「使用 Python 開發後端 API」。
 
+專案儲存庫：[johnnydddd/EasySmartInput](https://github.com/johnnydddd/EasySmartInput)。目前 App 版本為 **0.3.1／組建 6**，可在「設定 → 關於」查看實際安裝版本。
+
+## 功能總覽
+
+- 大千式注音與半形英文混合輸入，可用中／英（Caps Lock）鍵切換全英文模式。
+- Shift／Option 依標準 QWERTY 鍵帽輸出符號，混打模式可選半形或全形中文標點。
+- 自訂快捷片語：完整輸入代號後顯示提示，按 Tab 或點擊確認才插入。
+- 個人英文詞庫、中文選字頻率與依讀音置頂候選詞。
+- 候選字體、每頁數量、水平／垂直排列，以及模式切換提示設定。
+- 四種自訂快捷鍵動作，僅在 EasySmartInput 啟用時生效。
+- 以 JSON 備份與還原個人資料及設定；一般輸入在本機處理，不需要網路。
+- 原生 SwiftUI 設定介面與可直接開啟的本機測試 App。
+
 ## 先試用
 
 建置後開啟 `dist/EasySmartInput Preview.app`，可直接在本機測試視窗輸入；它不會安裝或切換系統輸入來源。這個視窗使用真實 Rust 核心及原生 NSTextView，不能取代其他 App 的系統輸入法相容性驗收。
@@ -13,8 +26,12 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 需求：Apple Silicon Mac、Command Line Tools／Swift 6.2、Rust。此次實際建置環境為 macOS 26.2、Swift 6.2.1、Rust 1.99.1。程式設定最低 macOS 13，但尚未在 macOS 13 實機驗證。
 
 ```sh
+git clone https://github.com/johnnydddd/EasySmartInput.git
+cd EasySmartInput
 ./scripts/build-app.sh
 ```
+
+若已複製專案，在專案根目錄執行 `./scripts/build-app.sh` 即可。
 
 產出：
 
@@ -154,6 +171,21 @@ macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設
 - 上述舊名稱目錄為更名相容性保留；請勿手動改名，避免建立新的空白詞庫。
 - 儲存內容：標點／片語／模式提示／候選字／快捷鍵偏好、自訂快捷片語、置頂詞、個人英文詞彙與中文選字頻率，不記錄逐鍵紀錄或整段輸入歷史。
 - SQLite 寫入由背景 writer 執行；無法儲存時仍可在記憶體模式輸入，錯誤狀態可在設定中查看。
+
+## 程式碼結構與技術棧
+
+| 路徑 | 用途與技術 |
+|---|---|
+| `crates/quickinput-core/` | Rust 輸入引擎、酷音注音處理、個人詞庫與 SQLite 儲存 |
+| `crates/quickinput-ffi/` | Rust 對 Swift 提供的 C ABI 介面 |
+| `macos/Sources/QuickInputBridge/` | Swift 與 Rust 溝通、輸入事件及工作階段狀態 |
+| `macos/Sources/QuickInputIME/` | InputMethodKit 系統輸入法、AppKit 候選視窗與 SwiftUI 設定頁 |
+| `macos/Resources/` | App 版本、輸入來源設定及 DMG 安裝說明 |
+| `resources/` | 內建英文詞彙、酷音字典來源及版本鎖定資料 |
+| `scripts/` | 字典準備、建置、測試、圖示產生及 DMG 打包腳本 |
+| `docs/` | 設計、實作計畫與驗證紀錄 |
+
+`dist/`、`artifacts/`、`target/`、`macos/.build/`、`.cache/` 與 `.superpowers/` 是本機產物或工作紀錄，不納入 Git。正式 App 名稱為 EasySmartInput；內部的 `quickinput-*` crate、Swift 模組及相容性資料目錄保留舊名。
 
 ## 驗證
 
