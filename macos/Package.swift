@@ -6,10 +6,13 @@ let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingL
 let package = Package(
     name: "EasySmartInput",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "EasySmartInputIME", targets: ["QuickInputIME"])],
+    products: [.executable(name: "EasySmartInputIME", targets: ["QuickInputIME"]),
+               .executable(name: "EasySmartInputInstaller", targets: ["EasySmartInputInstaller"])],
     targets: [
         .systemLibrary(name: "CQuickInput"),
         .target(name: "InstallerCore"),
+        .executableTarget(name: "EasySmartInputInstaller", dependencies: ["InstallerCore"],
+            linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI")]),
         .executableTarget(name: "InstallerChecks", dependencies: ["InstallerCore"],
             path: "Tests/InstallerChecks"),
         .target(name: "QuickInputBridge", dependencies: ["CQuickInput"],

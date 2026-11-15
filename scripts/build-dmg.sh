@@ -8,7 +8,7 @@ if TASK_COMMON_GIT="$(git -C "$ROOT" rev-parse --path-format=absolute --git-comm
     PROJECT_ROOT="$(dirname "$TASK_COMMON_GIT")"
 fi
 OUTPUT_DIR="$PROJECT_ROOT/dist/dmg"
-"$ROOT/scripts/build-app.sh"
+"$ROOT/scripts/build-installer.sh"
 APP="$ROOT/dist/EasySmartInput.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 ARCH="$(lipo -archs "$APP/Contents/MacOS/EasySmartInputIME" | tr ' ' '-')"
@@ -17,10 +17,11 @@ mkdir -p "$OUTPUT_DIR"
 STAGING="$(mktemp -d "$ROOT/dist/.easysmartinput-dmg.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 mkdir -p "$STAGING/contents"
-ditto "$APP" "$STAGING/contents/EasySmartInput.app"
+ditto "$ROOT/dist/安裝 EasySmartInput.app" "$STAGING/contents/安裝 EasySmartInput.app"
 cp "$ROOT/macos/Resources/DMG-安裝說明.txt" "$STAGING/contents/安裝說明.txt"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGING/contents/THIRD_PARTY_NOTICES.md"
-codesign --verify --deep --strict "$STAGING/contents/EasySmartInput.app"
+codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app"
+codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app/Contents/Resources/Payload/EasySmartInput.app"
 hdiutil create -volname "EasySmartInput" -srcfolder "$STAGING/contents" \
     -fs HFS+ -format UDZO "$STAGING/$NAME"
 hdiutil verify "$STAGING/$NAME"

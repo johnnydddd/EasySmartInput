@@ -1,6 +1,6 @@
 # Graphical Installer Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver a DMG with a native graphical installer that backs up the old input method, installs the new App, and opens Keyboard settings.
 
@@ -37,11 +37,11 @@ Open DMG → double-click「安裝 EasySmartInput」→ click「安裝」→ aut
 
 **Interfaces:** AppInstaller.init(verify:copy:); install(source:destinationDirectory:) throws -> InstallationResult(destination:backup:version:). Static verifySignature(_:) and copyApplication(from:to:) use absolute system tools. PayloadMetadata.read(from:) validates the input-method bundle identifier, executable and version.
 
-- [ ] Write filesystem checks for fresh install, upgrade backup, missing/wrong payload, copy failure, staging/final verification failure, symlink destination, same/nested path, Chinese/spaced paths and concurrent installation. Keep all fixtures in temporary directories.
-- [ ] Run with a not-implemented core and record the expected failing checks.
-- [ ] Implement staged copy, pre/post verification, unique backups, rollback and a per-destination advisory lock.
-- [ ] Run checks to green; exercise real ditto/codesign against the built payload as integration coverage.
-- [ ] Commit the core and test changes.
+- [x] Write filesystem checks for fresh install, upgrade backup, missing/wrong payload, copy failure, staging/final verification failure, symlink destination, same/nested path, Chinese/spaced paths and concurrent installation. Keep all fixtures in temporary directories.
+- [x] Run with a not-implemented core and record the expected failing checks.
+- [x] Implement staged copy, pre/post verification, unique backups, rollback and a per-destination advisory lock.
+- [x] Run checks to green; exercise real ditto/codesign against the built payload as integration coverage.
+- [x] Commit the core and test changes.
 
 ### Task 2: Graphical installer and DMG integration
 
@@ -49,11 +49,11 @@ Open DMG → double-click「安裝 EasySmartInput」→ click「安裝」→ aut
 
 **Interfaces:** GUI consumes AppInstaller and PayloadMetadata from Task 1. build-installer.sh creates dist/安裝 EasySmartInput.app with Resources/Payload/EasySmartInput.app. build-dmg.sh invokes that script and packages the installer, installation guide and third-party notices.
 
-- [ ] Build a native installer with version, destination, ABC reminder, install/progress/success/retry states, backup reveal and Keyboard settings action. Disable closing and quitting during installation.
-- [ ] Build/sign the installer with an embedded signed payload; verify outer and inner signatures.
-- [ ] Update version and installation/build documentation for the new flow.
-- [ ] Build the DMG, mount read-only and run real core installation from the embedded payload into a temporary directory.
-- [ ] Inspect the GUI and commit changes.
+- [x] Build a native installer with version, destination, ABC reminder, install/progress/success/retry states, backup reveal and Keyboard settings action. Disable closing and quitting during installation.
+- [x] Build/sign the installer with an embedded signed payload; verify outer and inner signatures.
+- [x] Update version and installation/build documentation for the new flow.
+- [x] Build the DMG, mount read-only and run real core installation from the embedded payload into a temporary directory.
+- [x] Inspect the GUI and commit changes.
 
 ### Task 3: Verification and final review
 

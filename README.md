@@ -4,7 +4,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 英文使用半形、保留原始大小寫，不提供英文補全或自動改寫。第一版以程式開發敘述為主要情境，例如「使用 Python 開發後端 API」。
 
-專案儲存庫：[johnnydddd/EasySmartInput](https://github.com/johnnydddd/EasySmartInput)。目前 App 版本為 **0.3.1／組建 6**，可在「設定 → 關於」查看實際安裝版本。
+專案儲存庫：[johnnydddd/EasySmartInput](https://github.com/johnnydddd/EasySmartInput)。目前 App 版本為 **0.3.2／組建 7**，可在「設定 → 關於」查看實際安裝版本。
 
 ## 功能總覽
 
@@ -15,7 +15,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 - 候選字體、每頁數量、水平／垂直排列，以及模式切換提示設定。
 - 四種自訂快捷鍵動作，僅在 EasySmartInput 啟用時生效。
 - 以 JSON 備份與還原個人資料及設定；一般輸入在本機處理，不需要網路。
-- 原生 SwiftUI 設定介面與可直接開啟的本機測試 App。
+- 原生 SwiftUI 設定介面、可直接開啟的本機測試 App，以及 DMG 內的圖形化安裝程式。
 
 ## 先試用
 
@@ -38,7 +38,7 @@ cd EasySmartInput
 - `dist/EasySmartInput.app`：系統輸入法，安裝後使用。
 - `dist/EasySmartInput Preview.app`：直接開啟的本機測試工具。
 
-初次建置會下載固定版本、經 SHA-256 驗證的官方酷音原始碼及詞庫，並使用官方工具編譯字典。一般打字不需要網路或 Homebrew，app 內已包含執行期字典。兩個 app 都只有本機開發用的 ad hoc 簽署，尚未完成 Apple 公證。
+初次建置會下載固定版本、經 SHA-256 驗證的官方酷音原始碼及詞庫，並使用官方工具編譯字典。一般打字不需要網路或 Homebrew，app 內已包含執行期字典。建置產生的 App 都只有本機開發用的 ad hoc 簽署，尚未完成 Apple 公證。
 
 App 圖示採「中／E」斜向構圖與暖瓷朱紅配色（米白 #F4EFE6、朱紅 #B3392F、墨灰 #30343B）。建置時會產生完整 10 張 iconset PNG 並封裝為 ICNS；16／32 pt 版本放大字形。輸入法選單使用 18 pt 透明單色向量 PDF，設定為系統 template 圖示以配合淺／深色外觀。可執行 `swift scripts/make-icons.swift 輸出資料夾` 另行匯出 iconset、1024 PNG、App／選單 PDF 及 18／36 px 選單 PNG。
 
@@ -48,25 +48,33 @@ App 圖示採「中／E」斜向構圖與暖瓷朱紅配色（米白 #F4EFE6、�
 ./scripts/build-dmg.sh
 ```
 
-腳本會先建置最新 App，再於主要專案資料夾的 `dist/dmg/` 產生 `EasySmartInput-<版本>-<架構>-dev.dmg` 與對應 `.sha256` 檢查碼。即使從獨立 Git 工作樹打包，交付檔也會集中到主要專案；App 與打包暫存檔仍位於目前工作樹的 `dist/`。DMG 內包含 `EasySmartInput.app`、繁體中文安裝說明及第三方元件說明；複製 App 時保留其簽章，映像使用壓縮唯讀格式並經 `hdiutil verify` 驗證。
+腳本會建置輸入法與圖形化安裝程式，再於主要專案的 `dist/dmg/` 產生 `EasySmartInput-<版本>-<架構>-dev.dmg` 與 `.sha256` 檢查碼。DMG 內包含「安裝 EasySmartInput.app」、繁體中文安裝說明及第三方元件說明。輸入法 App 內嵌在安裝程式中，安裝時不需要另外下載，也不依賴 DMG 旁的其他檔案。
 
-開啟 DMG 後，依內附說明把 App 複製至 `~/Library/Input Methods/`，再到系統設定加入輸入來源。此流程建立開發測試用映像，不執行 Developer ID 簽署或 Apple 公證。公開發行的簽署、公證與第三方授權交付仍依第一版限制處理。
+若只需要建置安裝程式，可執行 `./scripts/build-installer.sh`，產物為 `dist/安裝 EasySmartInput.app`。安裝程式與內嵌 App 均驗證簽章，DMG 以壓縮唯讀格式封裝並經 `hdiutil verify` 驗證。目前仍為 ad hoc 簽署的開發測試版，尚未完成 Developer ID 簽署與 Apple 公證。
 
 ## 安裝系統輸入法
 
-確認要安裝後，在專案目錄自行執行：
+1. 先將目前輸入來源切換為 ABC。
+2. 開啟 DMG，雙擊「安裝 EasySmartInput」。
+3. 確認版本與安裝位置，按「安裝」。程式會建立資料夾、驗證安裝檔，並先備份舊版再安裝新版。
+4. 安裝完成後會自動開啟鍵盤設定。到「文字輸入 → 編輯 → ＋」，搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。
+5. 從螢幕右上角輸入法選單選擇 EasySmartInput，之後即可退出 DMG。
+
+安裝位置為 `~/Library/Input Methods/EasySmartInput.app`，只安裝至目前帳號，不變更系統預設輸入來源或個人詞庫。首次加入若清單尚未顯示，請先儲存工作，再登出 macOS 並重新登入。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
+
+更新同樣使用圖形化安裝程式。舊版會保留在帶時間戳的 `EasySmartInput.app.backup-*` 資料夾，成功頁提供「在 Finder 顯示備份」。安裝先在同一目的資料夾的隱藏暫存位置完成複製與驗證；若替換失敗，會嘗試還原舊版，並顯示錯誤。安裝期間無法關閉或結束安裝程式，以免中斷作業；程式不會強制結束正在執行的輸入法，也不會自行登出。
+
+若更新後仍使用舊程式，請登出再登入。還原時先切到 ABC，移開新版，再將備份改回 `EasySmartInput.app`。移除時先在系統設定移除輸入來源，再用 Finder 將已安裝 App 移到垃圾桶。個人詞庫不會隨 App 被刪除。
+
+開發者也可在已建置的專案根目錄執行：
 
 ```sh
 ./scripts/install-dev.sh
 ```
 
-它會複製至 `~/Library/Input Methods/EasySmartInput.app`，遇到舊版先備份；不切換輸入來源、不變更預設鍵盤、不終止現有輸入法程序。
+這個命令列方式同樣會複製 App 並備份舊版，之後需自行開啟鍵盤設定加入輸入來源。
 
-接著到「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」尋找 EasySmartInput／繁體中文。若尚未出現，登出再登入後重試。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
-
-升級時先切到其他輸入來源，再執行安裝。若仍使用舊程式，登出再登入。還原時移開新版，再將帶時間戳的備份改回 EasySmartInput.app；移除時先移除系統設定中的輸入來源，再用 Finder 將已安裝 app 移到垃圾桶。個人詞庫不會隨 app 被刪除。
-
-由 QuickInput 0.2.0 升級：新版名稱為 EasySmartInput，系統識別碼也已更新。先切到 ABC，再安裝並加入 EasySmartInput 輸入來源；確認可用後，移除舊的 QuickInput 輸入來源並備份舊 App。既有資料目錄沿用原路徑，英文詞庫、快捷片語與標點偏好可繼續使用，不需搬移資料庫。專案資料夾及內部 Rust／Swift 模組名稱保留，與 App 的對外名稱分開管理。
+由 QuickInput 0.2.0 升級：新版名稱為 EasySmartInput，系統識別碼也已更新。先切到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊的 QuickInput 輸入來源並備份舊 App。既有資料目錄沿用原路徑，英文詞庫、快捷片語與標點偏好可繼續使用，不需搬移資料庫。內部 Rust／Swift 模組名稱保留舊名，與 App 的對外名稱分開管理。
 
 ## 操作
 
@@ -180,6 +188,8 @@ macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設
 | `crates/quickinput-ffi/` | Rust 對 Swift 提供的 C ABI 介面 |
 | `macos/Sources/QuickInputBridge/` | Swift 與 Rust 溝通、輸入事件及工作階段狀態 |
 | `macos/Sources/QuickInputIME/` | InputMethodKit 系統輸入法、AppKit 候選視窗與 SwiftUI 設定頁 |
+| `macos/Sources/InstallerCore/` | 安裝檔驗證、暫存複製、舊版備份與失敗還原 |
+| `macos/Sources/EasySmartInputInstaller/` | 原生圖形化安裝介面與鍵盤設定引導 |
 | `macos/Resources/` | App 版本、輸入來源設定及 DMG 安裝說明 |
 | `resources/` | 內建英文詞彙、酷音字典來源及版本鎖定資料 |
 | `scripts/` | 字典準備、建置、測試、圖示產生及 DMG 打包腳本 |
@@ -194,6 +204,7 @@ macOS 也提供用中／英鍵切換非拉丁與 ABC 等拉丁輸入來源的設
 ~/.cargo/bin/cargo fmt --check
 ~/.cargo/bin/cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/test-swift.sh
+./scripts/test-installer.sh
 ~/.cargo/bin/cargo test -p quickinput-core --release --test latency -- --ignored --nocapture
 ```
 
