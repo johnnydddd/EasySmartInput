@@ -11,6 +11,7 @@ final class InstallerModel: ObservableObject {
     @Published private(set) var result: InstallationResult?
     @Published private(set) var failure: String?
     @Published private(set) var settingsOpenFailed = false
+    @Published private(set) var registration: InputSourceRegistration?
 
     init(source: URL? = Bundle.main.resourceURL?.appendingPathComponent("Payload/EasySmartInput.app"),
          destinationDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods")) {
@@ -35,9 +36,11 @@ final class InstallerModel: ObservableObject {
         Task {
             defer { isInstalling = false }
             do {
-                result = try await Task.detached(priority: .userInitiated) {
+                let installed = try await Task.detached(priority: .userInitiated) {
                     try AppInstaller().install(source: source, destinationDirectory: directory)
                 }.value
+                result = installed
+                registration = InputSourceRegistrar.register(at: installed.destination)
                 isInstalling = false
                 openKeyboardSettings()
             } catch { failure = error.localizedDescription }

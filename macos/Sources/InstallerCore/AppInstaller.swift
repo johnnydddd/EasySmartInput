@@ -9,7 +9,15 @@ public struct PayloadMetadata: Sendable {
         do {
             let data = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  info["CFBundleIdentifier"] as? String == "dev.easysmartinput.inputmethod",
+                  info["CFBundleIdentifier"] as? String == InputMethodIdentity.bundleIdentifier,
+                  info["InputMethodConnectionName"] as? String == InputMethodIdentity.connectionName,
+                  info["InputMethodServerControllerClass"] as? String == "EasySmartInputController",
+                  let modes = info["ComponentInputModeDict"] as? [String: Any],
+                  let list = modes["tsInputModeListKey"] as? [String: Any],
+                  let mode = list[InputMethodIdentity.modeIdentifier] as? [String: Any],
+                  mode["TISInputSourceID"] as? String == InputMethodIdentity.modeIdentifier,
+                  let visible = modes["tsVisibleInputModeOrderedArrayKey"] as? [String],
+                  visible.contains(InputMethodIdentity.modeIdentifier),
                   info["CFBundleExecutable"] as? String == "EasySmartInputIME",
                   let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty,
                   let build = info["CFBundleVersion"] as? String, !build.isEmpty,

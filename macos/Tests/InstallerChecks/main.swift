@@ -35,7 +35,7 @@ final class Fixture {
         source = root.appendingPathComponent("安裝來源 空間/EasySmartInput.app")
         directory = root.appendingPathComponent("使用者 空間/Input Methods")
         try FileManager.default.createDirectory(at: source.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
-        let info: [String: Any] = ["CFBundleIdentifier": "dev.easysmartinput.inputmethod", "CFBundleExecutable": "EasySmartInputIME", "CFBundleShortVersionString": "9.8.7", "CFBundleVersion": "99"]
+        let info: [String: Any] = ["CFBundleIdentifier": "dev.easysmartinput.inputmethod.EasySmartInput", "InputMethodConnectionName": "dev.easysmartinput.inputmethod.EasySmartInput_Connection", "InputMethodServerControllerClass": "EasySmartInputController", "ComponentInputModeDict": ["tsInputModeListKey": ["dev.easysmartinput.inputmethod.EasySmartInput.Mixed": ["TISInputSourceID": "dev.easysmartinput.inputmethod.EasySmartInput.Mixed"]], "tsVisibleInputModeOrderedArrayKey": ["dev.easysmartinput.inputmethod.EasySmartInput.Mixed"]], "CFBundleExecutable": "EasySmartInputIME", "CFBundleShortVersionString": "9.8.7", "CFBundleVersion": "99"]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: source.appendingPathComponent("Contents/Info.plist"))
         try Data("fixture-new-executable".utf8).write(to: source.appendingPathComponent("Contents/MacOS/EasySmartInputIME"))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent("Contents/MacOS/EasySmartInputIME").path)
@@ -57,6 +57,48 @@ final class Fixture {
 }
 
 var checks: [(String, () throws -> Void)] = [
+    ("old non-discoverable bundle identity is rejected", {
+        let f = try Fixture(); try f.oldInstall()
+        let path = f.source.appendingPathComponent("Contents/Info.plist")
+        var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: path), format: nil) as! [String: Any]
+        info["CFBundleIdentifier"] = "dev.easysmartinput.inputmethod"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: path)
+        try expectError(invalidPayload) { _ = try f.installer().install(source: f.source, destinationDirectory: f.directory) }
+        try f.expectOldIntact()
+    }),
+    ("inconsistent IMK connection is rejected before replacement", {
+        let f = try Fixture(); try f.oldInstall()
+        let path = f.source.appendingPathComponent("Contents/Info.plist")
+        var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: path), format: nil) as! [String: Any]
+        info["InputMethodConnectionName"] = "old_connection"
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: path)
+        try expectError(invalidPayload) { _ = try f.installer().install(source: f.source, destinationDirectory: f.directory) }
+        try f.expectOldIntact()
+    }),
+    ("noErr without the expected mode is not registration success", {
+        try MainActor.assumeIsolated {
+            let report = InputSourceRegistrar.register(at: URL(fileURLWithPath: "/temporary/fixture.app"), register: { _ in 0 }, sourceIDs: { [] })
+            try expect(!report.isAvailable, "Empty catalog reported success")
+        }
+    }),
+    ("expected registered mode is recognized", {
+        try MainActor.assumeIsolated {
+            let report = InputSourceRegistrar.register(at: URL(fileURLWithPath: "/temporary/fixture.app"), register: { _ in 0 }, sourceIDs: { ["dev.easysmartinput.inputmethod.EasySmartInput.Mixed"] })
+            try expect(report.isAvailable, "Registered mode was missed")
+        }
+    }),
+    ("parent or wrong input mode does not satisfy registration", {
+        try MainActor.assumeIsolated {
+            let report = InputSourceRegistrar.register(at: URL(fileURLWithPath: "/temporary/fixture.app"), register: { _ in 0 }, sourceIDs: { ["dev.easysmartinput.inputmethod.EasySmartInput", "dev.easysmartinput.inputmethod.EasySmartInput.Other"] })
+            try expect(!report.isAvailable, "Wrong catalog entry reported success")
+        }
+    }),
+    ("registration error is not hidden by a stale catalog entry", {
+        try MainActor.assumeIsolated {
+            let report = InputSourceRegistrar.register(at: URL(fileURLWithPath: "/temporary/fixture.app"), register: { _ in -50 }, sourceIDs: { ["dev.easysmartinput.inputmethod.EasySmartInput.Mixed"] })
+            try expect(!report.isAvailable && report.status == -50, "Registration error was hidden")
+        }
+    }),
     ("fresh install handles Chinese and spaced paths", {
         let f = try Fixture()
         let result = try f.installer().install(source: f.source, destinationDirectory: f.directory)

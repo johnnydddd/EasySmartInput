@@ -92,8 +92,15 @@ struct InstallerView: View {
 
     @ViewBuilder private var successContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("安裝完成", systemImage: "checkmark.circle.fill")
-                .font(.title3.weight(.semibold)).foregroundStyle(.green)
+            if model.registration?.isAvailable == true {
+                Label("安裝完成，輸入來源已登錄", systemImage: "checkmark.circle.fill")
+                    .font(.title3.weight(.semibold)).foregroundStyle(.green)
+            } else {
+                Label("App 檔案已安裝，輸入來源尚待系統載入", systemImage: "exclamationmark.triangle.fill")
+                    .font(.headline).foregroundStyle(.orange)
+                Text("請先儲存工作，登出 macOS 再登入後重新查看輸入方式。若仍未出現，請保留此版本並回報問題。")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             Text("接著加入輸入來源").font(.headline)
             Text("1. 在鍵盤設定的「文字輸入」按「編輯」，再按「＋」。\n2. 搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。\n3. 從螢幕右上角輸入法選單選擇 EasySmartInput。")
                 .lineSpacing(5).fixedSize(horizontal: false, vertical: true)

@@ -11,6 +11,9 @@ APP="$STAGING/EasySmartInput.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/dictionaries"
 cp "$ROOT/macos/.build/release/EasySmartInputIME" "$APP/Contents/MacOS/"
 cp "$ROOT/macos/Resources/Info.plist" "$APP/Contents/"
+for localization in "$ROOT/macos/Resources/"*.lproj; do
+    ditto "$localization" "$APP/Contents/Resources/$(basename "$localization")"
+done
 cp "$ROOT/resources/english-terms.txt" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 cp "$ROOT/resources/dictionaries/manifest.json" "$ROOT/resources/dictionaries/compiler.Cargo.lock" "$APP/Contents/Resources/dictionaries/"
 ditto "$ROOT/resources/dictionaries/generated" "$APP/Contents/Resources/dictionaries/generated"

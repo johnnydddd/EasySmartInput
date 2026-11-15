@@ -1,28 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>dev.easysmartinput.inputmethod</string>
+  <key>CFBundleIdentifier</key><string>dev.easysmartinput.inputmethod.EasySmartInput</string>
   <key>CFBundleExecutable</key><string>EasySmartInputIME</string>
   <key>CFBundleName</key><string>EasySmartInput</string>
   <key>CFBundleDisplayName</key><string>EasySmartInput 注音</string>
   <key>CFBundleIconFile</key><string>EasySmartInput.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>7</string>
-  <key>CFBundleShortVersionString</key><string>0.3.2</string>
+  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleShortVersionString</key><string>0.3.3</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>InputMethodConnectionName</key><string>EasySmartInput_Connection</string>
+  <key>InputMethodConnectionName</key><string>dev.easysmartinput.inputmethod.EasySmartInput_Connection</string>
   <key>InputMethodServerControllerClass</key><string>EasySmartInputController</string>
-  <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod</string>
+  <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod.EasySmartInput</string>
   <key>TISIntendedLanguage</key><string>zh-Hant</string>
   <key>TISIconIsTemplate</key><true/>
   <key>tsInputMethodIconFileKey</key><string>EasySmartInput.pdf</string>
   <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
   <key>ComponentInputModeDict</key><dict>
     <key>tsInputModeListKey</key><dict>
-      <key>dev.easysmartinput.inputmethod.Mixed</key><dict>
-        <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod.Mixed</string>
+      <key>dev.easysmartinput.inputmethod.EasySmartInput.Mixed</key><dict>
+        <key>TISInputSourceID</key><string>dev.easysmartinput.inputmethod.EasySmartInput.Mixed</string>
         <key>TISIntendedLanguage</key><string>zh-Hant</string>
         <key>TISIconIsTemplate</key><true/>
         <key>tsInputModeCharacterRepertoireKey</key><array><string>Hant</string><string>Latn</string></array>
@@ -33,6 +33,6 @@
         <key>tsInputModeMenuIconFileKey</key><string>EasySmartInput.pdf</string>
       </dict>
     </dict>
-    <key>tsVisibleInputModeOrderedArrayKey</key><array><string>dev.easysmartinput.inputmethod.Mixed</string></array>
+    <key>tsVisibleInputModeOrderedArrayKey</key><array><string>dev.easysmartinput.inputmethod.EasySmartInput.Mixed</string></array>
   </dict>
 </dict></plist>

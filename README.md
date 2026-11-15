@@ -4,7 +4,7 @@ macOS 注音／英文混合輸入法。Rust 負責注音、英文辨識與個人
 
 英文使用半形、保留原始大小寫，不提供英文補全或自動改寫。第一版以程式開發敘述為主要情境，例如「使用 Python 開發後端 API」。
 
-專案儲存庫：[johnnydddd/EasySmartInput](https://github.com/johnnydddd/EasySmartInput)。目前 App 版本為 **0.3.2／組建 7**，可在「設定 → 關於」查看實際安裝版本。
+專案儲存庫：[johnnydddd/EasySmartInput](https://github.com/johnnydddd/EasySmartInput)。目前 App 版本為 **0.3.3／組建 8**，可在「設定 → 關於」查看實際安裝版本。
 
 ## 功能總覽
 
@@ -57,8 +57,10 @@ App 圖示採「中／E」斜向構圖與暖瓷朱紅配色（米白 #F4EFE6、�
 1. 先將目前輸入來源切換為 ABC。
 2. 開啟 DMG，雙擊「安裝 EasySmartInput」。
 3. 確認版本與安裝位置，按「安裝」。程式會建立資料夾、驗證安裝檔，並先備份舊版再安裝新版。
-4. 安裝完成後會自動開啟鍵盤設定。到「文字輸入 → 編輯 → ＋」，搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。
+4. 安裝完成後會登錄輸入法並確認 macOS 能列出實際輸入模式，再自動開啟鍵盤設定。到「文字輸入 → 編輯 → ＋」，搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。
 5. 從螢幕右上角輸入法選單選擇 EasySmartInput，之後即可退出 DMG。
+
+0.3.3 修正 0.3.2 在重啟後仍無法出現的識別碼格式問題。已安裝 0.3.2 的使用者可直接執行新版安裝程式更新；個人詞庫與設定沿用原有資料。
 
 安裝位置為 `~/Library/Input Methods/EasySmartInput.app`，只安裝至目前帳號，不變更系統預設輸入來源或個人詞庫。首次加入若清單尚未顯示，請先儲存工作，再登出 macOS 並重新登入。系統輸入法不能像一般 App 一樣靠雙擊開始在所有軟體輸入。
 

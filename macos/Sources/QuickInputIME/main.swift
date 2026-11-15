@@ -15,7 +15,13 @@ MainActor.assumeIsolated {
         }
     } else {
         app.setActivationPolicy(.accessory)
-        let server = IMKServer(name: "EasySmartInput_Connection", bundleIdentifier: "dev.easysmartinput.inputmethod")
+        guard let identifier = Bundle.main.bundleIdentifier,
+              let connection = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
+              !connection.isEmpty,
+              let server = IMKServer(name: connection, bundleIdentifier: identifier) else {
+            fputs("EasySmartInput could not initialize its input method server.\n", stderr)
+            exit(1)
+        }
         withExtendedLifetime(server) { app.run() }
     }
 }

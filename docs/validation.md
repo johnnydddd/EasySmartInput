@@ -2,6 +2,17 @@
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
+## 2026-11-16 輸入來源辨識修正（0.3.3）
+
+- 使用者實際安裝及重啟後仍找不到輸入法。已確認原 0.3.2 的安裝位置、簽章、arm64 執行檔與無 quarantine 屬性均正常，但 TIS 的 318 個已安裝來源沒有 EasySmartInput。重新註冊雖回傳 noErr，仍無來源；單獨補 CFBundleSignature 也無效。
+- 實際逐項驗證確認 bundle identifier 格式為根因：原 `dev.easysmartinput.inputmethod` 改為包含內部 `.inputmethod.` 名稱段的 `dev.easysmartinput.inputmethod.EasySmartInput`，同步 Mixed 模式 ID 後，系統即列出 parent 與 zh-Hant 模式。完整修正版再將 IMK server 改為讀取自身 bundle 的 ID／connection，避免程式仍引用舊名稱；connection 採同一 bundle namespace。沒有保留無效的 CFBundleSignature 實驗變更。
+- 新增模式名稱的 en／zh-Hant InfoPlist.strings，系統查詢的名稱為 EasySmartInput。PayloadMetadata 會拒絕舊版不可辨識的 ID、錯誤的連線及不完整的模式資訊。圖形安裝程式在主執行緒註冊並確認實際模式存在，noErr 加空清單不視為成功；未辨識時顯示檔案已安裝但輸入來源待載入的警告。
+- 19 項安裝／登錄檢查全部通過，包括舊識別碼拒絕、連線一致性、noErr／空清單、預期模式、錯誤模式及錯誤狀態／舊快取。先觀察 RED（7/19 通過），再修正至完整 GREEN（19/19）；另有 17/17 無實際 payload 的單元檢查。既有 42 項 Swift 檢查與 CLI 安裝備份 sandbox 檢查通過。Rust 引擎未變更，本次沒有重跑 Rust 套件。
+- 在使用者已提出安裝故障修復的範圍內，保留原 App 與診斷版本備份，並以經驗證的 0.3.3／build 8 App 交易式更新實際使用者安裝。未讀取或修改 QuickInput 個人資料庫，也未呼叫 TISSelectInputSource／TISEnableInputSource。系統沿用原有 mode default state 將模式標為 enabled；最後快照確認 EasySmartInput 並未被選為目前來源。
+- 修復後及 DMG 驗證後重新以獨立程序查詢，皆能列出名稱 EasySmartInput、語言 zh-Hant 的 Mixed 模式，共 320 個已安裝來源。這是系統 API 驗證，沒有宣稱已目視確認鍵盤設定畫面或完成跨 App 打字驗收；本回合無可用電腦操作工具，未改用其他 UI 自動化方式。
+- `EasySmartInput-0.3.3-arm64-dev.dmg` 為 4,676,361 bytes，SHA-256：`aedf3171b5e161eb57a6fdd669f8daaba5f509b4880bc37cf9cc5864c5edd8ad`。映像、唯讀掛載、安裝程式／內嵌 App／實際安裝 App 簽章、版本、在地化資源、安裝說明一致性及已安裝與 DMG 執行檔／Info.plist 一致均通過，測試映像已卸載。目前仍為 ad hoc 開發簽署。
+- 現場輸入來源查詢、備份位置、RED／GREEN 日誌與報告位於 `artifacts/easysmartinput-registration-fix-0.3.3/`。輸入法識別碼格式亦與 [第三方輸入法作者的安裝檢查](https://github.com/scholay/rimes/blob/main/build_install.sh) 及 [實作經驗紀錄](https://github.com/ptrinh/viettelex/blob/main/docs/MACOS_IME_NOTES.md) 一致；上述因果判定以本機實測為準。
+
 ## 2026-11-16 圖形化安裝（0.3.2）
 
 - 新增獨立 SwiftUI／AppKit 安裝程式，內嵌完整輸入法 App，安裝至目前帳號的 `~/Library/Input Methods/EasySmartInput.app`。提供版本、目的地、進度、錯誤、舊版備份位置與鍵盤設定引導；不切換輸入來源、不強制結束輸入法、不登出，也不修改個人詞庫。

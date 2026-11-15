@@ -32,7 +32,7 @@ final class InputController: IMKInputController {
     var nativeClient: NativeTextClient?
     var panels: CompositionPanels?
     var settingsController: SettingsController?
-    private let logger = Logger(subsystem: "dev.easysmartinput.inputmethod", category: "InputMethod")
+    private let logger = Logger(subsystem: "dev.easysmartinput.inputmethod.EasySmartInput", category: "InputMethod")
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
