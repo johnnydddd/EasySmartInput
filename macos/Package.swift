@@ -9,6 +9,9 @@ let package = Package(
     products: [.executable(name: "EasySmartInputIME", targets: ["QuickInputIME"])],
     targets: [
         .systemLibrary(name: "CQuickInput"),
+        .target(name: "InstallerCore"),
+        .executableTarget(name: "InstallerChecks", dependencies: ["InstallerCore"],
+            path: "Tests/InstallerChecks"),
         .target(name: "QuickInputBridge", dependencies: ["CQuickInput"],
             linkerSettings: [.unsafeFlags(["-L", root + "/target/release"]),
                              .linkedLibrary("System"), .linkedLibrary("c"), .linkedLibrary("m")]),
