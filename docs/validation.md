@@ -2,6 +2,17 @@
 
 初次驗證：2026-11-08；修正後複核：2026-11-09（Asia/Taipei）。
 
+## 2026-11-16 圖形化安裝（0.3.2）
+
+- 新增獨立 SwiftUI／AppKit 安裝程式，內嵌完整輸入法 App，安裝至目前帳號的 `~/Library/Input Methods/EasySmartInput.app`。提供版本、目的地、進度、錯誤、舊版備份位置與鍵盤設定引導；不切換輸入來源、不強制結束輸入法、不登出，也不修改個人詞庫。
+- 安裝核心先驗證來源，再於目的資料夾暫存複製並驗證；之後以唯一名稱備份舊版、換入新版並再次驗證。失敗時保留或還原舊版；若還原也失敗，提供保留檔案位置。以 advisory lock 防止同一目的地同時安裝，拒絕同名非資料夾／符號連結及來源目的地重疊。
+- 13 項 InstallerChecks 先在 not-implemented 核心得到 0/13 的 RED，再實作至 13/13 GREEN，涵蓋中文及空白路徑、首次安裝、備份、個人資料保留、缺少／錯誤 bundle、複製失敗、暫存及換入後驗證失敗、符號連結、重疊路徑、並行安裝、實際簽署 App 的安裝及竄改拒絕。所有寫入皆使用暫存資料夾。
+- 最終 13 項安裝檢查以 dist App 及唯讀 DMG 內嵌 App 各執行一次，全部通過。既有 42 項 Swift 檢查、59 項 Rust 測試與 CLI 安裝備份 sandbox 檢查通過；shell 語法、plist、README 連結／版本及 git diff 檢查通過。
+- 版本 0.3.2／build 7。安裝程式的版本直接取自內嵌輸入法。`EasySmartInput-0.3.2-arm64-dev.dmg` 為 4,664,611 bytes，SHA-256：`48c4e3a0316b9aee1ce6288bd187d455bc6b76593349007cd30d08184026808e`。映像檢查、唯讀掛載、外層／內嵌簽章、arm64 架構、僅系統 framework／library、安裝說明來源一致及內嵌 App 與已簽署 dist binary 一致均通過。驗證後已卸載。
+- CUA 成功開啟、讀取並截取實際安裝視窗。AX 按鈕、Esc、原生關閉及座標備援都回傳未改變的視窗，故未宣稱完成按鈕安裝、取消／關閉／退出或自動開啟設定的操作驗收。沒有透過其他技術繞過 UI 操作限制，也未將 App 安裝到使用者真正的 Input Methods。
+- 獨立 reviewer 無 Critical／Important 發現，另重跑 13/13 安裝檢查。延後的小項目：並行測試未驗證第一個安裝工作的完成 timeout 與記錄的錯誤，因此第一個工作後續失敗仍可能讓該測試通過；這是測試覆蓋限制，沒有發現對應產品缺陷。
+- 實際原生截圖、JSON 驗證報告及日誌位於 `artifacts/easysmartinput-installer-0.3.2/`。目前仍為 ad hoc 開發簽署，尚無 Developer ID／Apple 公證；圖形操作、Gatekeeper、首次輸入來源啟用及跨 App IMK 行為仍待實機驗收。
+
 ## 2026-11-10 關於頁（0.3.1）
 
 - 設定側欄新增「關於」，內容包含軟體圖示、簡介、版本與組建編號。版本讀取目前 bundle 的 CFBundleShortVersionString／CFBundleVersion，不在 UI 寫死數字；缺少資料時顯示「未提供」。

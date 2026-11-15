@@ -59,7 +59,7 @@ Open DMG → double-click「安裝 EasySmartInput」→ click「安裝」→ aut
 
 **Files:** Update docs/validation.md and this plan; save logs/review artifacts in this plan's .superpowers workspace and user-facing previews in artifacts/.
 
-- [ ] Run the installer checks, existing Swift checks, Rust suite, shell syntax and git diff checks.
-- [ ] Verify DMG checksums, metadata, read-only embedded payload and signatures.
-- [ ] Dispatch one fresh reviewer for the whole feature; resolve material findings with regression checks.
-- [ ] Record actual results and limitations, commit and deliver the DMG without installing into the user's system.
+- [x] Run the installer checks, existing Swift checks, Rust suite, shell syntax and git diff checks.
+- [x] Verify DMG checksums, metadata, read-only embedded payload and signatures.
+- [x] Dispatch one fresh reviewer for the whole feature; resolve material findings with regression checks.
+- [x] Record actual results and limitations, commit and deliver the DMG without installing into the user's system.
