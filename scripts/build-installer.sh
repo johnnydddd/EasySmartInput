@@ -11,6 +11,9 @@ mkdir -p "$INSTALLER/Contents/MacOS" "$INSTALLER/Contents/Resources/Payload"
 cp "$ROOT/macos/.build/release/EasySmartInputInstaller" "$INSTALLER/Contents/MacOS/"
 ditto "$ROOT/dist/EasySmartInput.app" "$PAYLOAD"
 cp "$ROOT/dist/EasySmartInput.app/Contents/Resources/EasySmartInput.icns" "$INSTALLER/Contents/Resources/"
+cp "$ROOT/macos/Resources/DMG-安裝說明.txt" "$INSTALLER/Contents/Resources/安裝說明.txt"
+cp "$ROOT/THIRD_PARTY_NOTICES.md" "$INSTALLER/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+cp "$ROOT/LICENSE" "$ROOT/version.json" "$INSTALLER/Contents/Resources/"
 python3 - "$PAYLOAD/Contents/Info.plist" "$INSTALLER/Contents/Info.plist" <<'PLIST'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as f:

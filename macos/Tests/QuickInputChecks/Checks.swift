@@ -20,7 +20,7 @@ final class RecordingClient: TextClient {
 
 @main
 struct QuickInputChecks {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let resources = root.appendingPathComponent("resources")
@@ -39,6 +39,25 @@ struct QuickInputChecks {
             try body(); passed += 1; print("PASS " + name)
         }
 
+        try run("testMixedFirstToneThroughMacKeyMapper") {
+            let client = RecordingClient()
+            let installedResources = ProcessInfo.processInfo.environment["EASYSMARTINPUT_CHECK_RESOURCES"]
+                .map { URL(fileURLWithPath: $0) } ?? resources
+            let e = try EngineSession(resourceDirectory: installedResources, userDataDirectory: temp)
+            let coordinator = SessionCoordinator(engine: e, client: client)
+            let codes: [Character: UInt16] = ["r":15, "u":32, "0":29, "3":20, "g":5, "l":37,
+                "e":14, "o":31, "z":6, "8":28, " ":49, "/":44]
+            for c in "ru03gl3errorz8 g/ " {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: String(c),
+                    charactersIgnoringModifiers: String(c), isARepeat: false, keyCode: codes[c]!)!
+                try expect(coordinator.handle(event), "Key escaped the engine")
+                try expect(client.inserted.isEmpty, "Premature commit: " + client.inserted.joined())
+            }
+            try expect(client.marked == "減少error發生", "Incorrect preedit: " + client.marked)
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["減少error發生"], "Incorrect confirmed text")
+        }
         try run("testRealRustRoundTrip") {
             let e = try engine()
             for c in "Python" { _ = try e.handle(.key(.character, text: String(c))) }
@@ -63,6 +82,85 @@ struct QuickInputChecks {
                 _ = try decodeResponseBuffer(buffer, release: { released += 1; qi_buffer_free($0) })
             } catch { rejected = true }
             try expect(rejected && released == 1, "Malformed JSON buffer was leaked or accepted")
+        }
+        try run("testMiddleMarkedTextIncludesVisibleHighlight") {
+            let text = "使用API你好"
+            let range = NSRange(location: 5, length: 1)
+            guard let styled = styledMarkedText(text, selection: range) as? NSAttributedString else {
+                throw QuickInputError.engine("Missing attributed marked text")
+            }
+            try expect(styled.string == text, "Highlight changed composition text")
+            try expect(styled.attribute(.backgroundColor, at: 5, effectiveRange: nil) != nil,
+                "Selected character has no background")
+            try expect(styled.attribute(.backgroundColor, at: 4, effectiveRange: nil) == nil,
+                "Unselected character was highlighted")
+        }
+        try run("testMiddleCandidateSelectionPreservesMarkedSentence") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            type("g3m/4APIsu3cl3", into: coordinator)
+            _ = coordinator.handle(.key(.left))
+            try expect(client.marked == "使用API你好" && client.selection == NSRange(location: 5, length: 1),
+                "Middle caret did not move within marked text")
+            _ = coordinator.handle(.key(.down))
+            let index = coordinator.presentation.candidates.firstIndex {
+                $0.menuTitle == "妳" && $0.text == "使用API妳好"
+            }
+            try expect(index != nil, "Middle candidate unavailable")
+            _ = coordinator.handle(.selectCandidate(index!))
+            try expect(client.marked == "使用API妳好" && client.inserted.isEmpty,
+                "Middle selection committed or corrupted the rest of the sentence")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["使用API妳好"], "Edited sentence did not commit")
+        }
+        try run("testNumberKeySelectsLocallyThenEnterCommits") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            type("su3cl3", into: coordinator)
+            _ = coordinator.handle(.key(.down))
+            guard let candidate = coordinator.presentation.candidates.first else {
+                throw QuickInputError.engine("Missing candidate")
+            }
+            let digit = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "1",
+                charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18)!
+            try expect(coordinator.handle(digit), "Candidate number was not handled")
+            try expect(client.marked == candidate.text && client.inserted.isEmpty,
+                "Selecting a candidate committed the sentence")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == [candidate.text], "Enter did not confirm the full sentence")
+        }
+        try run("testInvalidDesktopCornersCannotAnchorAIHint") {
+            let screen = NSRect(x: 0, y: 0, width: 1710, height: 1107)
+            let window = NSRect(x: 0, y: 65, width: 1710, height: 1008)
+            let bottomLeft = NSRect(x: 0, y: 0, width: 1, height: 18)
+            let topLeft = NSRect(x: 0, y: 1089, width: 1, height: 18)
+            let originLike = NSRect(x: 0, y: 1000, width: 1, height: 18)
+            let correct = NSRect(x: 620, y: 201, width: 14, height: 20)
+            try expect(TextAnchorResolver.resolve([bottomLeft, topLeft, originLike], screens: [screen],
+                window: window, primaryScreenTop: screen.maxY) == nil, "Accepted a desktop origin sentinel")
+            try expect(TextAnchorResolver.resolve([bottomLeft, correct], screens: [screen],
+                window: window, primaryScreenTop: screen.maxY) == correct, "Ignored valid text anchor")
+            let topWindow = NSRect(x: 300, y: 700, width: 800, height: 300)
+            let quartzCaret = NSRect(x: 650, y: 200, width: 1, height: 24)
+            let expected = NSRect(x: 650, y: 883, width: 1, height: 24)
+            try expect(TextAnchorResolver.resolve([quartzCaret], screens: [screen],
+                window: topWindow, primaryScreenTop: screen.maxY) == expected, "Quartz global coordinate conversion failed")
+            let secondary = NSRect(x: -1920, y: -120, width: 1920, height: 1080)
+            let secondaryCaret = NSRect(x: -800, y: 300, width: 1, height: 22)
+            try expect(TextAnchorResolver.resolve([secondaryCaret], screens: [screen, secondary],
+                window: nil, primaryScreenTop: screen.maxY) == secondaryCaret, "Rejected a valid secondary-screen caret")
+        }
+        try run("testAISelectionNoticeAnchorsToWordAndUsesUTF16") {
+            let notice = AiSelectionNotice(text: "再", rangeUtf16: .init(location: 3, length: 1))
+            try expect(notice.matches("😀我再試一次"), "Changed word UTF-16 range did not match")
+            try expect(!notice.matches("😀我在試一次"), "Stale AI notice was retained")
+            let screen = NSRect(x: 0, y: 0, width: 500, height: 400)
+            let anchor = NSRect(x: 260, y: 100, width: 16, height: 18)
+            let hint = CandidateLayout.aiHintFrame(anchor: anchor, screen: screen,
+                size: NSSize(width: 58, height: 23))
+            try expect(hint.minY > anchor.maxY && hint.midX == anchor.midX,
+                "AI hint did not sit above target word")
         }
         try run("testMarkedRangeUsesUTF16") {
             let client = RecordingClient()
@@ -360,6 +458,49 @@ struct QuickInputChecks {
         }
         try runSettingsSnippetChecks(resources: resources, temporaryDirectory: temp, run: run)
         try runPersonalizationChecks(resources: resources, temporaryDirectory: temp, run: run)
+        if let url = ProcessInfo.processInfo.environment["EASYSMARTINPUT_MODEL_DOWNLOAD_TEST_URL"].flatMap(URL.init(string:)) {
+            let directory = temp.appendingPathComponent("downloaded-model")
+            let manager = LocalAIModelManager(directory: directory, source: url)
+            func waitForDownload() async throws {
+                let deadline = Date().addingTimeInterval(180)
+                var sawProgress = false
+                while Date() < deadline {
+                    switch manager.status {
+                    case .installed:
+                        try expect(sawProgress, "Download never reported progress")
+                        try expect(LocalAIModelStorage.isInstalled(at: directory), "Verified model is missing")
+                        return
+                    case .downloading(let progress):
+                        if progress > 0 { sawProgress = true }
+                    case .failed(let error):
+                        throw QuickInputError.engine(error)
+                    default: break
+                    }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                throw QuickInputError.engine("Model download timed out")
+            }
+            try expect(manager.status == .notInstalled, "Model installed before enable")
+            manager.setEnabled(true)
+            try expect(manager.status.isBusy, "First enable did not initiate download")
+            try await waitForDownload()
+            manager.setEnabled(false)
+            try expect(manager.status == .installed, "Disabling removed model")
+            manager.removeModel()
+            try expect(manager.status == .notInstalled && !FileManager.default.fileExists(atPath: directory.path),
+                       "Removing model left weights behind")
+            manager.setEnabled(true)
+            try expect(manager.status.isBusy, "Re-enable after removal did not initiate download")
+            try await waitForDownload()
+            manager.removeModel()
+            manager.setEnabled(true)
+            manager.setEnabled(false)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            try expect(manager.status == .notInstalled && !LocalAIModelStorage.isInstalled(at: directory),
+                       "Cancelled download installed a model")
+            passed += 1
+            print("PASS testModelDownloadRemoveAndRedownload")
+        }
         print("Swift checks: \(passed) passed")
     }
 }

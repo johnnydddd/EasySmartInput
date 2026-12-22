@@ -5,6 +5,7 @@ mod model;
 mod recognizer;
 mod settings;
 mod store;
+mod traditional;
 mod zhuyin;
 
 pub use backup::*;

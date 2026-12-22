@@ -11,9 +11,9 @@ from pathlib import Path
 import sys
 root = Path(sys.argv[1])
 backups = list(root.glob('EasySmartInput.app.backup-*'))
-assert len(backups) == 1, 'Existing install was not backed up exactly once'
-assert (backups[0] / 'old-version-marker').is_file(), 'Backup lost existing contents'
+assert not backups, 'Upgrade retained old-version backup'
+assert not list(root.glob('.EasySmartInput-install-*')), 'Upgrade leaked staging files'
 assert not (root / 'EasySmartInput.app/old-version-marker').exists(), 'New install merged with old files'
-print('Install checks: sandbox copy, backup preservation and clean replacement passed.')
+print('Install checks: sandbox copy, clean replacement without retained backups passed.')
 PY
 codesign --verify --deep --strict "$TEST_DIR/EasySmartInput.app"

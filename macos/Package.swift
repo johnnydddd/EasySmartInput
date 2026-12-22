@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CQuickInput"),
         .target(name: "InstallerCore"),
+        .executableTarget(name: "EasySmartInputInstallCLI", dependencies: ["InstallerCore"]),
         .executableTarget(name: "EasySmartInputInstaller", dependencies: ["InstallerCore"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI")]),
         .executableTarget(name: "InstallerChecks", dependencies: ["InstallerCore"],

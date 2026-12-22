@@ -103,20 +103,20 @@ var checks: [(String, () throws -> Void)] = [
         let f = try Fixture()
         let result = try f.installer().install(source: f.source, destinationDirectory: f.directory)
         try expect(result.destination.path == f.destination.path, "Wrong destination: got \(result.destination.absoluteString), expected \(f.destination.absoluteString)")
-        try expect(result.backup == nil, "Fresh install created backup")
+        try expect(result.cleanupWarning == nil, "Fresh install cleanup failed")
         try expect(result.version == "9.8.7", "Wrong payload version")
         let data = try Data(contentsOf: f.destination.appendingPathComponent("Contents/MacOS/EasySmartInputIME"))
         try expect(data == Data("fixture-new-executable".utf8), "Payload copy changed bytes")
         try f.expectNoStaging()
     }),
-    ("upgrade preserves a separate backup and personal data", {
+    ("upgrade replaces old app without retained backup and preserves personal data", {
         let f = try Fixture(); try f.oldInstall()
         let database = f.root.appendingPathComponent("personal.sqlite3")
         try Data("personal data".utf8).write(to: database)
         let result = try f.installer().install(source: f.source, destinationDirectory: f.directory)
-        guard let backup = result.backup else { throw CheckFailure("Missing old-version backup") }
-        let old = try String(contentsOf: backup.appendingPathComponent("old-marker"), encoding: .utf8)
-        try expect(old == "old version", "Backup was not preserved")
+        try expect(result.cleanupWarning == nil, "Upgrade cleanup failed")
+        let entries = try FileManager.default.contentsOfDirectory(atPath: f.directory.path)
+        try expect(entries.sorted() == [".EasySmartInput-install.lock", "EasySmartInput.app"], "Upgrade retained old App files")
         try expect(!FileManager.default.fileExists(atPath: f.destination.appendingPathComponent("old-marker").path), "Old files merged into new App")
         let personal = try String(contentsOf: database, encoding: .utf8)
         try expect(personal == "personal data", "Personal data changed")

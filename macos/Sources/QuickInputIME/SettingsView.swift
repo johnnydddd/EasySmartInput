@@ -2,12 +2,13 @@ import SwiftUI
 import QuickInputBridge
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, candidates, punctuation, snippets, englishTerms, backup, about
+    case general, candidates, intelligence, punctuation, snippets, englishTerms, backup, about
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: return "一般與快捷鍵"
         case .candidates: return "候選字"
+        case .intelligence: return "智慧選字"
         case .punctuation: return "標點符號"
         case .snippets: return "快捷片語"
         case .englishTerms: return "英文詞庫"
@@ -19,6 +20,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "keyboard"
         case .candidates: return "textformat.size"
+        case .intelligence: return "brain"
         case .punctuation: return "character.cursor.ibeam"
         case .snippets: return "text.badge.plus"
         case .englishTerms: return "character.book.closed"
@@ -30,6 +32,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject private var aiModel = LocalAIModelManager.shared
     @State private var selection: SettingsSection?
     init(model: SettingsModel, initialSection: SettingsSection = .general) {
         self.model = model
@@ -66,6 +69,7 @@ struct SettingsView: View {
                         switch selection ?? .general {
                         case .general: generalSettings
                         case .candidates: candidateSettings
+                        case .intelligence: intelligence
                         case .punctuation: punctuation
                         case .snippets: snippets
                         case .englishTerms: englishTerms
@@ -94,6 +98,58 @@ struct SettingsView: View {
     func preferenceBinding<Value>(_ key: WritableKeyPath<InputPreferences, Value>) -> Binding<Value> {
         Binding(get: { model.preferences[keyPath: key] },
                 set: { value in model.editPreferences { $0[keyPath: key] = value } })
+    }
+
+    private var intelligence: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("AI 智慧選字").font(.title2.weight(.semibold))
+            Toggle("啟用 AI 智慧選字", isOn: Binding(
+                get: { model.preferences.aiCandidateRankingEnabled },
+                set: { model.setAIEnabled($0) }))
+                .disabled(!LocalAIWorker.shared.hasRuntime)
+            Text("依輸入句子的前後文判斷同音字詞，例如「在」與「再」。手動選字優先。")
+                .foregroundStyle(.secondary)
+            GroupBox("本機模型") {
+                VStack(alignment: .leading, spacing: 10) {
+                    LabeledContent("模型", value: "Laya Multilingual")
+                    LabeledContent("推論框架", value: "EdgeJev · ONNX INT8")
+                    LabeledContent("推論裝置", value: "CPU")
+                    LabeledContent("下載大小", value: "252 MB")
+                    switch aiModel.status {
+                    case .notInstalled:
+                        LabeledContent("狀態", value: "尚未下載")
+                        if model.preferences.aiCandidateRankingEnabled {
+                            Button("下載模型") { aiModel.download() }
+                        }
+                    case .downloading(let fraction):
+                        LabeledContent("狀態", value: "模型下載中… \(Int(fraction * 100))%")
+                        ProgressView(value: fraction)
+                        Button("取消下載") { model.setAIEnabled(false) }
+                    case .verifying:
+                        LabeledContent("狀態", value: "正在驗證與安裝模型…")
+                        ProgressView().controlSize(.small)
+                        Button("取消安裝") { model.setAIEnabled(false) }
+                    case .installed:
+                        LabeledContent("狀態", value: model.preferences.aiCandidateRankingEnabled ? "已安裝・已啟用" : "已安裝・已停用")
+                        Button("移除模型", role: .destructive) { model.removeAIModel() }
+                    case .failed(let message):
+                        LabeledContent("狀態", value: "模型下載失敗")
+                        Text(message).font(.caption).foregroundStyle(.red)
+                        if model.preferences.aiCandidateRankingEnabled {
+                            Button("重新下載") { aiModel.download() }
+                        }
+                        Button("移除模型", role: .destructive) { model.removeAIModel() }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
+            Text("首次啟用時下載模型，完成後全程在本機 CPU 離線執行。移除模型後再次啟用將重新下載。")
+                .font(.callout).foregroundStyle(.secondary)
+        }.padding(24)
+            .onAppear {
+                aiModel.refreshStatus()
+                if model.preferences.aiCandidateRankingEnabled, aiModel.status == .notInstalled,
+                   LocalAIWorker.shared.hasRuntime { aiModel.download() }
+            }
     }
 
     private var punctuation: some View {

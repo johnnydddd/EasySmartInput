@@ -15,6 +15,7 @@ public enum CandidateOrientation: String, Codable {
 }
 public struct InputPreferences: Codable, Equatable {
     public var punctuationWidth: PunctuationWidth
+    public var aiCandidateRankingEnabled: Bool
     public var snippetsEnabled: Bool
     public var showModeHint: Bool
     public var modeHintDurationMs: Int
@@ -25,20 +26,22 @@ public struct InputPreferences: Codable, Equatable {
     public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true,
                 showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
                 candidateFontSize: Int = 15, candidatePageSize: Int = 8,
-                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init()) {
+                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(), aiCandidateRankingEnabled: Bool = false) {
         self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
+        self.aiCandidateRankingEnabled = aiCandidateRankingEnabled
         self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
         self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
         self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
     }
     private enum CodingKeys: String, CodingKey {
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
-        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts
+        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self()
         punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
+        aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
         snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
         showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
         modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
@@ -78,8 +81,20 @@ public struct InputEvent: Encodable {
     var reading: String?
     var pinned: Bool?
     var path: String?
+    var revision: UInt64?
+    var choice: Int?
+    var probability: Double?
+    var margin: Double?
     public static func key(_ key: InputKey, text: String = "", modifiers: Modifiers = .init()) -> Self {
         var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
+    }
+    public static let getAiRequest = Self(type: "get_ai_request")
+    public static let getAiTailRequest = Self(type: "get_ai_tail_request")
+    public static func applyAiRanking(_ result: AiRankingResult) -> Self {
+        var event = Self(type: "apply_ai_ranking")
+        event.revision = result.revision; event.choice = result.choice
+        event.probability = result.probability; event.margin = result.margin
+        return event
     }
     public static let commit = Self(type: "commit")
     public static let reset = Self(type: "reset")
@@ -109,15 +124,20 @@ struct EventRequest: Encodable { let version = 1; let event: InputEvent }
 
 public struct Candidate: Codable {
     public let text: String
+    public let displayText: String?
     public let kind: String
     public let isPinned: Bool
-    public init(text: String, kind: String, isPinned: Bool = false) {
-        self.text = text; self.kind = kind; self.isPinned = isPinned
+    public init(text: String, kind: String, isPinned: Bool = false, displayText: String? = nil) {
+        self.text = text; self.displayText = displayText; self.kind = kind; self.isPinned = isPinned
     }
-    private enum CodingKeys: String, CodingKey { case text, kind, isPinned }
+    public var menuTitle: String {
+        kind == "raw" ? "原文" : (displayText ?? text)
+    }
+    private enum CodingKeys: String, CodingKey { case text, displayText, kind, isPinned }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         text = try values.decode(String.self, forKey: .text)
+        displayText = try values.decodeIfPresent(String.self, forKey: .displayText)
         kind = try values.decode(String.self, forKey: .kind)
         isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
@@ -126,6 +146,29 @@ public struct SelectionUtf16: Codable {
     public var location: Int, length: Int
     public init(location: Int, length: Int) { self.location = location; self.length = length }
 }
+public enum AiSelectionKind: String, Codable {
+    case selected, confirmed, retained
+}
+public struct AiSelectionNotice: Codable {
+    public let kind: AiSelectionKind
+    public let text: String
+    public let rangeUtf16: SelectionUtf16
+    public init(text: String, rangeUtf16: SelectionUtf16, kind: AiSelectionKind = .selected) {
+        self.kind = kind
+        self.text = text
+        self.rangeUtf16 = rangeUtf16
+    }
+    public var range: NSRange {
+        NSRange(location: rangeUtf16.location, length: rangeUtf16.length)
+    }
+    public func matches(_ preedit: String) -> Bool {
+        let count = preedit.utf16.count
+        guard rangeUtf16.location >= 0, rangeUtf16.location <= count,
+              rangeUtf16.length > 0, rangeUtf16.length <= count - rangeUtf16.location else { return false }
+        return (preedit as NSString).substring(with: range) == text
+    }
+}
+
 public struct EngineResponse: Codable {
     public var version: Int
     public var inputMode: InputMode = .mixed
@@ -144,6 +187,8 @@ public struct EngineResponse: Codable {
     public var pinnedCandidates: [PinnedCandidate]?
     public var backup: BackupDocument?
     public var error: String?
+    public var aiRankingRequest: AiRankingRequest?
+    public var aiSelectionNotice: AiSelectionNotice?
     public static var empty: Self {
         Self(version: 1, handled: false, preedit: "", selectionUtf16: .init(location: 0, length: 0),
              candidates: [], candidatesVisible: false)
@@ -154,6 +199,9 @@ public struct EngineResponse: Codable {
               range.location <= preedit.utf16.count,
               range.length <= preedit.utf16.count - range.location else {
             throw QuickInputError.engine("Invalid response version or UTF-16 range")
+        }
+        if let notice = aiSelectionNotice, !notice.matches(preedit) {
+            throw QuickInputError.engine("Invalid AI selection notice")
         }
         if let index = selectedIndex, !candidates.indices.contains(index) {
             throw QuickInputError.engine("Invalid candidate index")

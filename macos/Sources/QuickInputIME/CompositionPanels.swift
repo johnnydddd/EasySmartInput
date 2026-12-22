@@ -7,6 +7,7 @@ final class CompositionPanels {
     private let candidates = CandidatePanel()
     private let snippet = SnippetPanel()
     private let status = ModeStatusPanel()
+    private let aiHint = AISelectionHintPanel()
     var onSelectCandidate: ((Int) -> Void)? {
         didSet { candidates.onSelect = onSelectCandidate }
     }
@@ -22,7 +23,15 @@ final class CompositionPanels {
     func showStatus(mode: InputMode, preferences: InputPreferences, visibleFrame: NSRect) {
         status.show(mode: mode, preferences: preferences, visibleFrame: visibleFrame)
     }
+    func hideAIStatus() { aiHint.hide() }
+    func showAIStatus(_ text: String, anchor: NSRect, visibleFrame: NSRect) {
+        aiHint.updateStatus(text, anchor: anchor, screen: visibleFrame)
+    }
+    func showAISelection(_ notice: AiSelectionNotice, anchor: NSRect, visibleFrame: NSRect, isTail: Bool) {
+        aiHint.show(notice, anchor: anchor, screen: visibleFrame, isTail: isTail)
+    }
     func update(_ response: EngineResponse, caretRect: NSRect, visibleFrame: NSRect) {
+        aiHint.retainIfValid(response)
         if response.preferences?.showModeHint == false { status.hide() }
         if let suggestion = response.snippetSuggestion {
             candidates.hide()
@@ -34,5 +43,5 @@ final class CompositionPanels {
             } else { candidates.hide() }
         }
     }
-    func hide() { candidates.hide(); snippet.hide(); status.hide() }
+    func hide() { candidates.hide(); snippet.hide(); status.hide(); aiHint.hide() }
 }

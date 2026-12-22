@@ -32,7 +32,7 @@ final class ModeStatusPanel {
         generation &+= 1
         let token = generation
         let half = mode == .english || preferences.punctuationWidth == .half
-        label.stringValue = (mode == .english ? "英文" : "中英混打") + (half ? "・半形" : "・全形")
+        label.stringValue = (mode == .english ? "英文" : "中英混打") + (half ? "・半形" : "・全形") + (mode == .mixed && preferences.aiCandidateRankingEnabled ? "・AI" : "")
         let size = NSSize(width: min(visibleFrame.width - 16, label.intrinsicContentSize.width + 36), height: 44)
         let y = min(visibleFrame.minY + 60, visibleFrame.maxY - size.height - 8)
         panel.setFrame(NSRect(x: visibleFrame.midX - size.width / 2, y: y, width: size.width, height: size.height), display: true)

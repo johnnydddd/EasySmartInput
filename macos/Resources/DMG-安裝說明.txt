@@ -1,6 +1,6 @@
 EasySmartInput 開發測試版 — macOS 輸入法
 
-這個磁碟映像包含「安裝 EasySmartInput.app」、安裝說明與第三方元件說明。
+這個磁碟映像只有「安裝 EasySmartInput.app」。可從安裝視窗查看安裝說明與第三方授權。
 輸入法 App 已內嵌在安裝程式中。
 目前提供本機開發測試用建置；App 使用 ad hoc 簽章，尚未完成 Apple 公證。
 設定最低 macOS 13，但目前僅在 Apple Silicon、macOS 26.2 建置及測試。
@@ -11,7 +11,7 @@ EasySmartInput 開發測試版 — macOS 輸入法
 1. 先從螢幕右上角輸入法選單切換到 ABC。
 2. 雙擊此磁碟映像內的「安裝 EasySmartInput.app」。
 3. 安裝視窗會顯示版本與目的地，按「安裝」即可。
-4. 程式會自動建立輸入法資料夾、驗證 App，並在更新時先備份舊版。
+4. 程式會自動建立輸入法資料夾、驗證 App，並直接更新舊版。
 5. 安裝完成會向 macOS 登錄輸入法，確認系統能列出實際輸入模式，再開啟「鍵盤」設定。若尚未辨識，成功頁會明確提示需要重新登入。
 6. 依下一節加入輸入來源。
 
@@ -21,8 +21,7 @@ EasySmartInput 開發測試版 — macOS 輸入法
    ~/Library/Input Methods/EasySmartInput.app
 
 安裝只影響目前帳號；個人詞庫與設定保留。安裝檔內含完整輸入法 App，
-安裝時不需另外下載。舊版備份保留為 EasySmartInput.app.backup-時間戳-識別碼；
-安裝成功頁可按「在 Finder 顯示備份」。
+安裝時不需另外下載。成功更新後會清除舊版暫存檔，不保留安裝備份。
 安裝先在暫存位置複製並驗證，失敗時保留或嘗試還原舊版。
 安裝期間無法關閉或結束安裝程式，程式不會強制結束輸入法或自動登出。
 
@@ -83,11 +82,11 @@ Page Up／Page Down 或面板按鈕換頁；水平排列也支援左右鍵。
 
 五、更新、還原與移除
 
-更新：先切換到 ABC，再執行新版的圖形化安裝程式；程式會先備份舊版。若仍執行舊版，登出再登入。
+更新：先切換到 ABC，再執行新版的圖形化安裝程式；程式會直接更新舊版。若仍執行舊版，登出再登入。
 由 QuickInput 0.2.0 升級：新版名稱及系統識別碼已改為 EasySmartInput。
-先切換到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊的 QuickInput 輸入來源並備份舊 App。
+先切換到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊的 QuickInput 輸入來源及舊 App。
 個人資料沿用下方原有目錄，詞庫、快捷片語與標點偏好不需搬移。
-還原：先切換到 ABC，移開新版，將備份的 EasySmartInput.app 放回 Input Methods，再登出登入。
+降版：先切換到 ABC，再執行所需版本的安裝包。
 移除：先切換到 ABC，在系統設定移除 EasySmartInput 輸入來源，再將已安裝的 App 移到垃圾桶。
 
 個人詞庫位於：

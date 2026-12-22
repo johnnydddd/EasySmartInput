@@ -6,10 +6,34 @@ import os
 
 @MainActor
 final class NativeTextClient: TextClient {
-    private weak var object: AnyObject?
+    private var object: AnyObject?
+    private var lastTextAnchor: NSRect?
+    private var lastClickAnchor: NSRect?
+    private var anchorWindow: NSRect?
     init(_ client: AnyObject) { object = client }
     private var input: (any IMKTextInput)? { object as? any IMKTextInput }
     var isValid: Bool { input != nil }
+    // IMK supplies transient client proxies through its callbacks.
+    func bind(_ sender: Any?) {
+        if let sender = sender as AnyObject?, sender is any IMKTextInput {
+            object = sender
+        }
+    }
+    func releaseClient() {
+        object = nil
+        resetAnchors()
+    }
+    func resetAnchors() {
+        lastTextAnchor = nil
+        lastClickAnchor = nil
+        anchorWindow = nil
+    }
+    func recordInputClick() {
+        let point = NSEvent.mouseLocation
+        lastTextAnchor = nil
+        lastClickAnchor = NSRect(x: point.x, y: point.y - 9, width: 1, height: 18)
+        anchorWindow = focusedWindow()
+    }
     func useQWERTYKeyboard() {
         input?.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
     }
@@ -17,13 +41,77 @@ final class NativeTextClient: TextClient {
         input?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
     func setMarkedText(_ text: String, selection: NSRange) {
-        input?.setMarkedText(text, selectionRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
+        if text.isEmpty { lastTextAnchor = nil }
+        input?.setMarkedText(styledMarkedText(text, selection: selection), selectionRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
+    private func focusedWindow() -> NSRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let primaryTop = NSScreen.screens.first?.frame.maxY,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
+                  (window[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  rect.width >= 80, rect.height >= 40 else { continue }
+            return NSRect(x: rect.minX, y: primaryTop - rect.maxY, width: rect.width, height: rect.height)
+        }
+        return nil
+    }
+
+    func rectForMarkedRange(_ range: NSRange) -> NSRect? {
+        guard let input else { return nil }
+        let screens = NSScreen.screens.map(\.frame)
+        let window = focusedWindow()
+        if anchorWindow != window {
+            lastTextAnchor = nil
+            lastClickAnchor = nil
+            anchorWindow = window
+        }
+        var candidates: [NSRect] = []
+        // IMK documents this index as relative to the inline composition.
+        // Prefer this candidate-window positioning API to document offsets.
+        var relative = NSRect.zero
+        _ = input.attributes(forCharacterIndex: range.location, lineHeightRectangle: &relative)
+        if TextAnchorResolver.isValid(relative.standardized, screens: screens, window: window) {
+            lastTextAnchor = relative.standardized
+            return relative.standardized
+        }
+        candidates.append(relative)
+        let marked = input.markedRange()
+        if marked.location != NSNotFound, marked.length != NSNotFound,
+           range.location <= marked.length, range.length <= marked.length - range.location,
+           marked.location <= Int.max - range.location {
+            let absolute = NSRange(location: marked.location + range.location, length: range.length)
+            candidates.append(input.firstRect(forCharacterRange: absolute, actualRange: nil))
+        }
+        // A client's selected-range rectangle or inline index zero is often
+        // available when the particular candidate word's range is not.
+        let selection = input.selectedRange()
+        if selection.location != NSNotFound, selection.length != NSNotFound {
+            candidates.append(input.firstRect(forCharacterRange: selection, actualRange: nil))
+        }
+        var origin = NSRect.zero
+        _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &origin)
+        candidates.append(origin)
+        if let valid = TextAnchorResolver.resolve(candidates, screens: screens, window: window,
+                                                   primaryScreenTop: screens.first?.maxY ?? 0) {
+            lastTextAnchor = valid
+            return valid
+        }
+        // Never synthesize a position at a desktop edge. Retain only a
+        // validated caret, or the point where this input session was clicked.
+        for fallback in [lastTextAnchor, lastClickAnchor].compactMap({ $0 }) {
+            if TextAnchorResolver.isValid(fallback, screens: screens, window: window) { return fallback }
+        }
+        return nil
+    }
+
     func caretRect() -> NSRect {
-        var rect = NSRect.zero
-        _ = input?.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
-        return rect
+        rectForMarkedRange(NSRange(location: 0, length: 0)) ?? .zero
     }
+
 }
 
 @objc(EasySmartInputController)
@@ -31,7 +119,6 @@ final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
     var nativeClient: NativeTextClient?
     var panels: CompositionPanels?
-    var settingsController: SettingsController?
     private let logger = Logger(subsystem: "dev.easysmartinput.inputmethod.EasySmartInput", category: "InputMethod")
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
@@ -48,6 +135,7 @@ final class InputController: IMKInputController {
                 let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
                 nativeClient = native
                 let c = SessionCoordinator(engine: session, client: native)
+                c.canUseLocalAI = { [weak native] in native?.isValid == true && !IsSecureEventInputEnabled() }
                 let panel = CompositionPanels()
                 panel.onSelectCandidate = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
                 panel.onConfirmSnippet = { [weak c] trigger in _ = c?.handle(.confirmSnippet(trigger)) }
@@ -61,7 +149,24 @@ final class InputController: IMKInputController {
                     guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
                     panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
                 }
-                c.onPresentationChange = { [weak native] response in
+                c.onPresentationChange = { [weak native, weak c] response in
+                    if let native, native.isValid, let c, response.preferences?.aiCandidateRankingEnabled == true,
+                       response.inputMode == .mixed, !response.preedit.isEmpty,
+                       !response.candidatesVisible, response.snippetSuggestion == nil, response.commitText == nil {
+                        let caretRange = NSRange(location: response.selectionUtf16.location, length: 0)
+                        if let anchor = native.rectForMarkedRange(caretRange),
+                           let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }) {
+                            panel.showAIStatus(c.aiStatusText, anchor: anchor, visibleFrame: screen.visibleFrame)
+                            if let notice = response.aiSelectionNotice {
+                                let word = native.rectForMarkedRange(notice.range) ?? anchor
+                                let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: word.midX, y: word.midY)) }) ?? screen
+                                panel.showAISelection(notice, anchor: word, visibleFrame: targetScreen.visibleFrame,
+                                    isTail: NSMaxRange(notice.range) == response.preedit.utf16.count)
+                            }
+                        } else {
+                            panel.hideAIStatus()
+                        }
+                    }
                     guard response.candidatesVisible || response.snippetSuggestion != nil else {
                         panel.update(response, caretRect: .zero, visibleFrame: .zero); return
                     }
@@ -72,7 +177,6 @@ final class InputController: IMKInputController {
                     panel.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
                 }
                 panels = panel
-                settingsController = SettingsController()
                 coordinator = c
             } catch {
                 logger.error("Input engine initialization failed. Check bundled dictionary resources.")
@@ -82,6 +186,8 @@ final class InputController: IMKInputController {
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         MainActor.assumeIsolated {
             guard let event, let coordinator else { return false }
+            nativeClient?.bind(sender)
+            if event.type == .leftMouseDown { nativeClient?.recordInputClick() }
             if IsSecureEventInputEnabled() {
                 coordinator.cancel()
                 return false
@@ -95,13 +201,25 @@ final class InputController: IMKInputController {
         return Int(mask.rawValue)
     }
     override func activateServer(_ sender: Any!) {
-        MainActor.assumeIsolated { nativeClient?.useQWERTYKeyboard(); coordinator?.activate() }
+        MainActor.assumeIsolated {
+            nativeClient?.bind(sender)
+            nativeClient?.resetAnchors()
+            nativeClient?.useQWERTYKeyboard()
+            coordinator?.activate()
+        }
     }
     override func commitComposition(_ sender: Any!) {
-        MainActor.assumeIsolated { coordinator?.commitComposition() }
+        MainActor.assumeIsolated {
+            nativeClient?.bind(sender)
+            coordinator?.commitComposition()
+        }
     }
     override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated { coordinator?.deactivate() }
+        MainActor.assumeIsolated {
+            nativeClient?.bind(sender)
+            coordinator?.deactivate()
+            nativeClient?.releaseClient()
+        }
     }
     override func menu() -> NSMenu! {
         var result: NSMenu!
@@ -109,25 +227,30 @@ final class InputController: IMKInputController {
             let menu = NSMenu(title: "EasySmartInput")
             let english = coordinator?.presentation.inputMode == .english
             let mode = NSMenuItem(title: english ? "切換為中英混打" : "切換為全英文輸入",
-                action: #selector(toggleInputMode), keyEquivalent: "")
+                action: #selector(toggleInputMode(_:)), keyEquivalent: "")
             mode.target = self
             menu.addItem(mode)
+            let ai = NSMenuItem(title: coordinator?.aiStatusText ?? "AI 已停用", action: nil, keyEquivalent: "")
+            ai.isEnabled = false
+            menu.addItem(ai)
             menu.addItem(.separator())
-            let item = NSMenuItem(title: "EasySmartInput 設定…", action: #selector(showSettings), keyEquivalent: "")
+            let item = NSMenuItem(title: "EasySmartInput 設定…", action: #selector(showPreferences(_:)), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
             result = menu
         }
         return result
     }
-    @objc private func toggleInputMode() {
+    @objc private func toggleInputMode(_ sender: Any?) {
         MainActor.assumeIsolated { _ = coordinator?.handle(.toggleInputMode) }
     }
-    @objc private func showSettings() {
-        MainActor.assumeIsolated {
-            coordinator?.commitComposition()
-            panels?.hide()
-            settingsController?.show()
-        }
+    override func showPreferences(_ sender: Any!) {
+        MainActor.assumeIsolated { showSettings() }
+    }
+    @MainActor
+    private func showSettings() {
+        coordinator?.commitComposition()
+        panels?.hide()
+        SettingsController.shared.show()
     }
 }

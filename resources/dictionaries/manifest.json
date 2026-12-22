@@ -10,6 +10,7 @@
     "sha256": "79a3597d8b53fd86188ccef08763618d63b8e0ebca06f5a15a409ec5aff70688",
     "license": "LGPL-2.1-or-later"
   },
+  "supplement": "developer.csv",
   "compiler": "chewing-cli 0.13.1 init-database --csv -t trie",
   "outputs": ["word.dat", "tsi.dat", "swkb.dat", "symbols.dat"]
 }

@@ -301,8 +301,8 @@ fn another_sessions_pin_changes_wait_until_the_next_token() {
         &mut first,
         json!({"type":"set_pinned_candidate","reading":"su3","text":pinned,"pinned":true}),
     );
-    press(&mut second, Key::Backspace);
-    let continued = second.handle(InputEvent::Key(KeyStroke::character('3')));
+    second.handle(InputEvent::Key(KeyStroke::character('x')));
+    let continued = press(&mut second, Key::Backspace);
     assert_eq!(continued.preedit, original.preedit);
     assert_eq!(type_text(&mut second, "su3").preedit, pinned);
 }
@@ -383,8 +383,8 @@ fn restored_choice_frequencies_wait_until_the_next_token() {
             .error
             .is_none()
     );
-    press(&mut second, Key::Backspace);
-    let continued = second.handle(InputEvent::Key(KeyStroke::character('3')));
+    second.handle(InputEvent::Key(KeyStroke::character('x')));
+    let continued = press(&mut second, Key::Backspace);
     assert_eq!(continued.preedit, original.preedit);
     assert_eq!(
         press(&mut second, Key::Enter).commit_text.as_deref(),

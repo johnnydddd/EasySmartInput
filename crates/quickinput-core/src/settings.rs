@@ -33,6 +33,7 @@ impl PunctuationWidth {
 pub struct InputPreferences {
     pub punctuation_width: PunctuationWidth,
     pub snippets_enabled: bool,
+    pub ai_candidate_ranking_enabled: bool,
     pub show_mode_hint: bool,
     pub mode_hint_duration_ms: u16,
     pub candidate_font_size: u16,
@@ -45,6 +46,7 @@ impl Default for InputPreferences {
         Self {
             punctuation_width: PunctuationWidth::Half,
             snippets_enabled: true,
+            ai_candidate_ranking_enabled: false,
             show_mode_hint: true,
             mode_hint_duration_ms: 1200,
             candidate_font_size: 15,

@@ -89,6 +89,14 @@ pub enum InputEvent {
     SelectCandidate {
         index: usize,
     },
+    GetAiRequest,
+    GetAiTailRequest,
+    ApplyAiRanking {
+        revision: u64,
+        choice: usize,
+        probability: f64,
+        margin: f64,
+    },
     Commit,
     Reset,
     ToggleInputMode,
@@ -146,6 +154,8 @@ pub enum CandidateKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Candidate {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_text: Option<String>,
     pub kind: CandidateKind,
     pub is_pinned: bool,
 }
@@ -154,6 +164,29 @@ pub struct Candidate {
 pub struct SelectionUtf16 {
     pub location: usize,
     pub length: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiRankingRequest {
+    pub revision: u64,
+    pub left: String,
+    pub right: String,
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSelectionKind {
+    Selected,
+    Confirmed,
+    Retained,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiSelectionNotice {
+    pub kind: AiSelectionKind,
+    pub text: String,
+    pub range_utf16: SelectionUtf16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +208,10 @@ pub struct EngineResponse {
     pub pinned_candidates: Option<Vec<PinnedCandidate>>,
     pub backup: Option<BackupDocument>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_ranking_request: Option<AiRankingRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_selection_notice: Option<AiSelectionNotice>,
 }
 
 impl Default for EngineResponse {
@@ -197,6 +234,8 @@ impl Default for EngineResponse {
             pinned_candidates: None,
             backup: None,
             error: None,
+            ai_ranking_request: None,
+            ai_selection_notice: None,
         }
     }
 }

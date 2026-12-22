@@ -2,6 +2,28 @@ import AppKit
 import InputMethodKit
 
 MainActor.assumeIsolated {
+    if CommandLine.arguments.contains("--verify-ai-live") {
+        Task { @MainActor in
+            do {
+                try await PackagedInputCheck.verifyLiveAI()
+                exit(0)
+            } catch {
+                fputs("Live AI check failed: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        }
+        RunLoop.main.run()
+    }
+    if CommandLine.arguments.contains("--verify-mixed-input") {
+        do {
+            try PackagedInputCheck.run()
+            print("Packaged input check passed: 減少error發生")
+            exit(0)
+        } catch {
+            fputs("Packaged input check failed: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
     let app = NSApplication.shared
     if CommandLine.arguments.contains("--preview") || Bundle.main.bundleIdentifier == "dev.easysmartinput.preview" {
         app.setActivationPolicy(.regular)

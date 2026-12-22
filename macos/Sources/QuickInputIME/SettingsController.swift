@@ -4,6 +4,9 @@ import QuickInputBridge
 
 @MainActor
 final class SettingsController {
+    // InputMethodKit can release an individual input controller when focus
+    // changes. Retain the preferences window for the lifetime of the server.
+    static let shared = SettingsController()
     private var window: NSWindow?
     private var model: SettingsModel?
     private let resourceDirectory: URL?
@@ -24,6 +27,7 @@ final class SettingsController {
             window.contentMinSize = NSSize(width: 760, height: 580)
             window.title = "EasySmartInput 設定"
             window.isReleasedWhenClosed = false
+            window.collectionBehavior.insert(.moveToActiveSpace)
             let model = SettingsModel(engine: engine)
             self.model = model
             window.contentView = NSHostingView(rootView: SettingsView(model: model))
@@ -39,6 +43,8 @@ final class SettingsController {
     }
     private func activate(_ window: NSWindow) {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 }

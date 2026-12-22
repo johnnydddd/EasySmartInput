@@ -4,8 +4,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="$ROOT/.cache/chewing"
 OUT="$ROOT/resources/dictionaries/generated"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
+EXTRA="$ROOT/resources/dictionaries/developer.csv"
+EXTRA_HASH="$(shasum -a 256 "$EXTRA" | cut -d ' ' -f 1)"
 mkdir -p "$CACHE" "$OUT"
-if [[ -f "$OUT/checksums.sha256" ]] && (cd "$OUT" && shasum -a 256 -c checksums.sha256 >/dev/null 2>&1); then
+if [[ -f "$OUT/checksums.sha256" && -f "$OUT/developer.sha256" && "$(<"$OUT/developer.sha256")" == "$EXTRA_HASH" ]] && (cd "$OUT" && shasum -a 256 -c checksums.sha256 >/dev/null 2>&1); then
     printf 'Verified bundled dictionaries.\n'
     exit 0
 fi
@@ -21,10 +23,13 @@ tar -xzf "$CACHE/libchewing-data.tar.gz" -C "$CACHE"
 cp "$ROOT/resources/dictionaries/compiler.Cargo.lock" "$CACHE/libchewing/Cargo.lock"
 "$CARGO" build --manifest-path "$CACHE/libchewing/Cargo.toml" -p chewing-cli --release --locked
 CLI="$CACHE/libchewing/target/release/chewing-cli"
-for name in word tsi; do
-    "$CLI" init-database --csv -t trie "$CACHE/libchewing-data/dict/chewing/$name.csv" "$OUT/$name.dat"
-done
+BASE="$CACHE/libchewing-data/dict/chewing"
+"$CLI" init-database --csv -t trie "$BASE/word.csv" "$OUT/word.dat"
+# Keep the pinned upstream data intact, including its license header.
+awk '1' "$BASE/tsi.csv" "$EXTRA" > "$CACHE/combined-tsi.csv"
+"$CLI" init-database --csv -t trie "$CACHE/combined-tsi.csv" "$OUT/tsi.dat"
 cp "$CACHE/libchewing-data/misc/swkb.dat" "$CACHE/libchewing-data/misc/symbols.dat" "$OUT/"
 cp "$CACHE/libchewing/COPYING" "$OUT/COPYING.LGPL-2.1"
-(cd "$OUT" && shasum -a 256 word.dat tsi.dat swkb.dat symbols.dat > checksums.sha256)
-printf 'Prepared official chewing dictionaries.\n'
+echo "$EXTRA_HASH" > "$OUT/developer.sha256"
+(cd "$OUT" && shasum -a 256 developer.sha256 word.dat tsi.dat swkb.dat symbols.dat > checksums.sha256)
+printf 'Prepared chewing dictionaries with developer vocabulary.\n'

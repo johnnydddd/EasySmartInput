@@ -31,7 +31,7 @@ public struct PayloadMetadata: Sendable {
 
 public struct InstallationResult: Sendable {
     public let destination: URL
-    public let backup: URL?
+    public let cleanupWarning: String?
     public let version: String
 }
 
@@ -96,34 +96,40 @@ public struct AppInstaller {
 
         let stage = directory.appendingPathComponent(".EasySmartInput-install-\(UUID().uuidString).app")
         defer { if fm.fileExists(atPath: stage.path) { try? fm.removeItem(at: stage) } }
-        var backup: URL?
+        // Keep the previous app only until the replacement is verified.
+        // A failed upgrade can still be rolled back within this transaction.
+        var rollback: URL?
         var replaced = false
         do {
             try copy(source, stage)
             try verify(stage)
             if fm.fileExists(atPath: destination.path) {
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.dateFormat = "yyyyMMdd-HHmmss"
-                let name = "EasySmartInput.app.backup-\(formatter.string(from: Date()))-\(UUID().uuidString.prefix(8))"
-                let saved = directory.appendingPathComponent(name)
+                let saved = directory.appendingPathComponent(".EasySmartInput-install-\(UUID().uuidString).rollback")
                 try fm.moveItem(at: destination, to: saved)
-                backup = saved
+                rollback = saved
             }
             try fm.moveItem(at: stage, to: destination)
             replaced = true
             try verify(destination)
-            return InstallationResult(destination: destination, backup: backup, version: metadata.version)
         } catch {
             let failure = error.localizedDescription
             do {
                 if replaced { try fm.removeItem(at: destination) }
-                if let backup { try fm.moveItem(at: backup, to: destination) }
+                if let rollback { try fm.moveItem(at: rollback, to: destination) }
             } catch {
-                throw InstallError.recoveryFailed("\(failure)\n\(error.localizedDescription)", backup ?? destination)
+                throw InstallError.recoveryFailed("\(failure)\n\(error.localizedDescription)", rollback ?? destination)
             }
             throw InstallError.operationFailed("安裝未完成；原有輸入法已保留或還原。\n\(failure)")
         }
+
+        var cleanupWarning: String?
+        if let rollback {
+            do { try fm.removeItem(at: rollback) }
+            catch {
+                cleanupWarning = "新版已安裝，但無法清除舊版暫存檔。請檢查：\n\(rollback.path)\n\(error.localizedDescription)"
+            }
+        }
+        return InstallationResult(destination: destination, cleanupWarning: cleanupWarning, version: metadata.version)
     }
 
     public static func verifySignature(_ app: URL) throws {

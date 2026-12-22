@@ -66,3 +66,28 @@ fn rejects_corrupt_dictionary_instead_of_using_builtin_mini_dictionary() {
     }
     assert!(ChewingBackend::open(temp.path(), temp.path()).is_err());
 }
+
+#[test]
+fn incremental_and_cached_replay_matches_fresh_editor() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut reused = ChewingBackend::open(&resources(), temp.path()).unwrap();
+    let mut inputs: Vec<String> = (1..="g3m/4t/6g4d9 z8 ".len())
+        .map(|len| "g3m/4t/6g4d9 z8 "[..len].to_owned())
+        .collect();
+    inputs.extend(inputs.clone().into_iter().rev());
+    inputs.extend(["su3", "su", "sux", "su3", "g3m/4"].map(str::to_owned));
+    for raw in inputs {
+        let mut fresh = ChewingBackend::open(&resources(), temp.path()).unwrap();
+        let a = reused.decode(&keys(&raw));
+        let b = fresh.decode(&keys(&raw));
+        match (a, b) {
+            (Ok(a), Ok(b)) => {
+                assert_eq!(a.preedit, b.preedit, "{raw}");
+                assert_eq!(a.candidates, b.candidates, "{raw}");
+                assert_eq!(a.syllable_pending, b.syllable_pending, "{raw}");
+            }
+            (Err(_), Err(_)) => {}
+            _ => panic!("incremental result differs for {raw}"),
+        }
+    }
+}

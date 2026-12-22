@@ -73,28 +73,30 @@ func drawGlyph(_ character: UniChar, font: CTFont, in rect: CGRect, context: CGC
 }
 
 func drawMenu(in context: CGContext) {
-    // Outlined glyphs avoid PDF font dependencies and use the available 18pt well.
+    // Only ink has opacity. The system can tint the alpha mask for either
+    // menu-bar appearance without turning a filled tile into a square.
     context.setFillColor(CGColor(gray: 0, alpha: 1))
     let chinese = CTFontCreateWithName("PingFangTC-Semibold" as CFString, 1, nil)
+    drawGlyph(0x4E2D, font: chinese, in: CGRect(x: 0.5, y: 1.1, width: 10.5, height: 13.8), context: context)
     let english = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, 1, nil)
-    drawGlyph(0x4E2D, font: chinese, in: CGRect(x: 0.7, y: 8.5, width: 9.2, height: 9), context: context)
-    drawGlyph(0x45, font: english, in: CGRect(x: 10.6, y: 0.8, width: 6.6, height: 8.5), context: context)
+    drawGlyph(0x45, font: english, in: CGRect(x: 14.5, y: 2.5, width: 7, height: 11), context: context)
     context.setStrokeColor(CGColor(gray: 0, alpha: 1))
-    context.setLineWidth(0.9)
+    context.setLineWidth(1)
     context.setLineCap(.round)
-    context.move(to: CGPoint(x: 7, y: 5.2))
-    context.addLine(to: CGPoint(x: 12, y: 13.4))
+    context.move(to: CGPoint(x: 11.5, y: 1.5))
+    context.addLine(to: CGPoint(x: 14.0, y: 14.5))
     context.strokePath()
 }
 
-func png(_ name: String, size: Int, draw: (CGContext) -> Void) throws {
+func png(_ name: String, size: Int, height: Int? = nil, draw: (CGContext) -> Void) throws {
+    let height = height ?? size
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: size, height: size,
+          let context = CGContext(data: nil, width: size, height: height,
                                   bitsPerComponent: 8, bytesPerRow: size * 4, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
         fatalError("Could not create icon bitmap")
     }
-    context.clear(CGRect(x: 0, y: 0, width: size, height: size))
+    context.clear(CGRect(x: 0, y: 0, width: size, height: height))
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
     draw(context)
@@ -106,8 +108,8 @@ func png(_ name: String, size: Int, draw: (CGContext) -> Void) throws {
     try data.write(to: output.appendingPathComponent(name))
 }
 
-func pdf(_ name: String, size: CGFloat, draw: (CGContext) -> Void) {
-    var bounds = CGRect(x: 0, y: 0, width: size, height: size)
+func pdf(_ name: String, size: CGFloat, height: CGFloat? = nil, draw: (CGContext) -> Void) {
+    var bounds = CGRect(x: 0, y: 0, width: size, height: height ?? size)
     guard let consumer = CGDataConsumer(url: output.appendingPathComponent(name) as CFURL),
           let context = CGContext(consumer: consumer, mediaBox: &bounds, nil) else {
         fatalError("Could not create icon PDF")
@@ -132,9 +134,9 @@ for points in [16, 32, 128, 256, 512] {
 }
 try png("EasySmartInput-1024.png", size: 1024) { drawApp(in: $0, size: 1024) }
 pdf("EasySmartInput-app.pdf", size: 1024) { drawApp(in: $0, size: 1024) }
-pdf("EasySmartInput.pdf", size: 18) { drawMenu(in: $0) }
+pdf("EasySmartInput-menu-template-v2.pdf", size: 22, height: 16) { drawMenu(in: $0) }
 for scale in [1, 2] {
-    try png("EasySmartInput-menu-\(18 * scale).png", size: 18 * scale) {
+    try png("EasySmartInput-menu-\(22 * scale)x\(16 * scale).png", size: 22 * scale, height: 16 * scale) {
         $0.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         drawMenu(in: $0)
     }

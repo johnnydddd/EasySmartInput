@@ -9,7 +9,7 @@ private final class PreviewTextView: NSTextView, TextClient {
         super.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
     func setMarkedText(_ text: String, selection: NSRange) {
-        super.setMarkedText(text, selectedRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
+        super.setMarkedText(styledMarkedText(text, selection: selection), selectedRange: selection, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
     override func keyDown(with event: NSEvent) {
         if coordinator?.handle(event) == true { return }
@@ -50,6 +50,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         settings = SettingsController(resourceDirectory: resources, userDataDirectory: data)
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
         let coordinator = SessionCoordinator(engine: engine, client: textView)
+        coordinator.canUseLocalAI = { true }
         self.coordinator = coordinator
         windowLifecycle = WindowSessionLifecycle(window: window, coordinator: coordinator)
         textView.coordinator = coordinator
@@ -68,6 +69,34 @@ final class PreviewController: NSObject, NSWindowDelegate {
         coordinator.onPresentationChange = { [weak self] response in
             guard let self else { return }
             self.modeButton.title = response.inputMode == .english ? "中／英：英文" : "中／英：混打"
+            if response.preferences?.aiCandidateRankingEnabled == true, response.inputMode == .mixed,
+               !response.preedit.isEmpty, !response.candidatesVisible,
+               response.snippetSuggestion == nil, response.commitText == nil,
+               let coordinator = self.coordinator, let screen = self.window.screen ?? NSScreen.main {
+                let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
+                let screens = NSScreen.screens.map(\.frame)
+                if let anchor = TextAnchorResolver.resolve([caret], screens: screens, window: self.window.frame,
+                                                            primaryScreenTop: screens.first?.maxY ?? 0) {
+                    self.panels.showAIStatus(coordinator.aiStatusText, anchor: anchor, visibleFrame: screen.visibleFrame)
+                    if let notice = response.aiSelectionNotice {
+                        let marked = self.textView.markedRange()
+                        var target = anchor
+                        if marked.location != NSNotFound, notice.range.location <= marked.length,
+                           notice.range.length <= marked.length - notice.range.location {
+                            let range = NSRange(location: marked.location + notice.range.location, length: notice.range.length)
+                            let rect = self.textView.firstRect(forCharacterRange: range, actualRange: nil)
+                            if let valid = TextAnchorResolver.resolve([rect], screens: screens, window: self.window.frame,
+                                                                       primaryScreenTop: screens.first?.maxY ?? 0) {
+                                target = valid
+                            }
+                        }
+                        self.panels.showAISelection(notice, anchor: target, visibleFrame: screen.visibleFrame,
+                            isTail: NSMaxRange(notice.range) == response.preedit.utf16.count)
+                    }
+                } else {
+                    self.panels.hideAIStatus()
+                }
+            }
             guard response.candidatesVisible || response.snippetSuggestion != nil else {
                 self.panels.update(response, caretRect: .zero, visibleFrame: .zero); return
             }

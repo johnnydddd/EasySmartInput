@@ -8,3 +8,5 @@
 /macos/Sources/QuickInputBridge/NativeLibraryFingerprint.swift
 /resources/dictionaries/generated/
 .DS_Store
+
+__pycache__/

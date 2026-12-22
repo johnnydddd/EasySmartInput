@@ -18,8 +18,6 @@ STAGING="$(mktemp -d "$ROOT/dist/.easysmartinput-dmg.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
 mkdir -p "$STAGING/contents"
 ditto "$ROOT/dist/安裝 EasySmartInput.app" "$STAGING/contents/安裝 EasySmartInput.app"
-cp "$ROOT/macos/Resources/DMG-安裝說明.txt" "$STAGING/contents/安裝說明.txt"
-cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGING/contents/THIRD_PARTY_NOTICES.md"
 codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app"
 codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app/Contents/Resources/Payload/EasySmartInput.app"
 hdiutil create -volname "EasySmartInput" -srcfolder "$STAGING/contents" \

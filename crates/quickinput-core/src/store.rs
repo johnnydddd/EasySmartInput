@@ -4,7 +4,7 @@ use crate::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex, OnceLock, Weak},
     thread::JoinHandle,
@@ -17,12 +17,19 @@ static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 #[derive(Default)]
 struct Cache {
-    terms: HashMap<String, String>,
+    terms: Arc<HashMap<String, String>>,
     choices: Arc<HashMap<(String, String), u64>>,
     preferences: InputPreferences,
-    snippets: HashMap<String, String>,
+    snippets: Arc<BTreeMap<String, String>>,
     pins: Arc<BTreeSet<PinnedCandidate>>,
 }
+#[derive(Default)]
+pub(crate) struct TokenSettings {
+    pub preferences: InputPreferences,
+    pub terms: Arc<HashMap<String, String>>,
+    pub snippets: Arc<BTreeMap<String, String>>,
+}
+
 enum Write {
     Add(String, String),
     Remove(String),
@@ -181,7 +188,7 @@ impl UserStore {
             {
                 let snippet = row.map_err(db_error)?;
                 snippet.validate()?;
-                cache.snippets.insert(snippet.trigger, snippet.expansion);
+                Arc::make_mut(&mut cache.snippets).insert(snippet.trigger, snippet.expansion);
             }
             let mut statement = db
                 .prepare("SELECT normalized,term FROM english_terms")
@@ -191,7 +198,7 @@ impl UserStore {
                 .map_err(db_error)?
             {
                 let (normalized, term) = row.map_err(db_error)?;
-                cache.terms.insert(normalized, term);
+                Arc::make_mut(&mut cache.terms).insert(normalized, term);
             }
             let mut statement = db
                 .prepare("SELECT reading,text,count FROM choices")
@@ -321,9 +328,17 @@ impl UserStore {
     pub fn preferences(&self) -> InputPreferences {
         self.inner.cache.lock().unwrap().preferences
     }
+    pub(crate) fn token_settings(&self) -> TokenSettings {
+        let cache = self.inner.cache.lock().unwrap();
+        TokenSettings {
+            preferences: cache.preferences,
+            terms: Arc::clone(&cache.terms),
+            snippets: Arc::clone(&cache.snippets),
+        }
+    }
     pub fn settings_snapshot(&self) -> (InputPreferences, Vec<TextSnippet>) {
         let cache = self.inner.cache.lock().unwrap();
-        let mut snippets: Vec<_> = cache
+        let snippets: Vec<_> = cache
             .snippets
             .iter()
             .map(|(trigger, expansion)| TextSnippet {
@@ -331,7 +346,6 @@ impl UserStore {
                 expansion: expansion.clone(),
             })
             .collect();
-        snippets.sort_by(|a, b| a.trigger.cmp(&b.trigger));
         (cache.preferences, snippets)
     }
     pub fn update_preferences(&self, preferences: InputPreferences) -> Result<(), StoreError> {
@@ -343,29 +357,28 @@ impl UserStore {
     pub fn upsert_snippet(&self, snippet: TextSnippet) -> Result<(), StoreError> {
         snippet.validate()?;
         let mut cache = self.inner.cache.lock().unwrap();
-        cache
-            .snippets
+        Arc::make_mut(&mut cache.snippets)
             .insert(snippet.trigger.clone(), snippet.expansion.clone());
         self.enqueue(Write::Snippet(snippet))
     }
     pub fn remove_snippet(&self, trigger: &str) -> Result<(), StoreError> {
         validate_trigger(trigger)?;
         let mut cache = self.inner.cache.lock().unwrap();
-        cache.snippets.remove(trigger);
+        Arc::make_mut(&mut cache.snippets).remove(trigger);
         self.enqueue(Write::RemoveSnippet(trigger.into()))
     }
     pub fn add_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
         let mut cache = self.inner.cache.lock().unwrap();
-        cache.terms.insert(normalized.clone(), term.into());
+        Arc::make_mut(&mut cache.terms).insert(normalized.clone(), term.into());
         self.enqueue(Write::Add(term.into(), normalized))
     }
     pub fn remove_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
         let mut cache = self.inner.cache.lock().unwrap();
-        cache.terms.remove(&normalized);
+        Arc::make_mut(&mut cache.terms).remove(&normalized);
         self.enqueue(Write::Remove(normalized))
     }
     pub fn english_terms(&self) -> Result<Vec<String>, StoreError> {
@@ -459,11 +472,13 @@ impl UserStore {
     pub fn restore(&self, document: BackupDocument) -> Result<(), StoreError> {
         document.validate()?;
         let replacement = Cache {
-            terms: document
-                .english_terms
-                .iter()
-                .map(|term| (term.to_ascii_lowercase(), term.clone()))
-                .collect(),
+            terms: Arc::new(
+                document
+                    .english_terms
+                    .iter()
+                    .map(|term| (term.to_ascii_lowercase(), term.clone()))
+                    .collect(),
+            ),
             choices: Arc::new(
                 document
                     .choices
@@ -472,11 +487,13 @@ impl UserStore {
                     .collect(),
             ),
             preferences: document.preferences,
-            snippets: document
-                .snippets
-                .iter()
-                .map(|snippet| (snippet.trigger.clone(), snippet.expansion.clone()))
-                .collect(),
+            snippets: Arc::new(
+                document
+                    .snippets
+                    .iter()
+                    .map(|snippet| (snippet.trigger.clone(), snippet.expansion.clone()))
+                    .collect(),
+            ),
             pins: Arc::new(document.pinned_candidates.iter().cloned().collect()),
         };
         // Normal mutations enqueue under this same lock. No earlier mutation can

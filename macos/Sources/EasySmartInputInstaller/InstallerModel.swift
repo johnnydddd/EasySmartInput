@@ -52,7 +52,4 @@ final class InstallerModel: ObservableObject {
         settingsOpenFailed = !NSWorkspace.shared.open(url)
     }
 
-    func showBackup() {
-        if let backup = result?.backup { NSWorkspace.shared.activateFileViewerSelecting([backup]) }
-    }
 }

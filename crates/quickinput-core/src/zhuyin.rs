@@ -1,27 +1,119 @@
 use crate::{EngineError, Key, KeyStroke};
 use chewing::{
     conversion::ChewingEngine,
-    dictionary::{Dictionary, DictionaryUsage, Layered, TrieBuf, UserDictionaryManager},
+    dictionary::{
+        Dictionary, DictionaryInfo, DictionaryUsage, Entries, Layered, LookupStrategy, Phrase,
+        TrieBuf, UpdateDictionaryError, UserDictionaryManager,
+    },
     editor::{
         AbbrevTable, BasicEditor, Editor, EditorKeyBehavior, LaxUserFreqEstimate, SymbolSelector,
     },
     input::keymap::{map_ascii, QWERTY_MAP},
+    zhuyin::Syllable,
 };
-use std::path::Path;
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::SystemTime,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct ZhuyinResult {
     pub preedit: String,
     pub candidates: Vec<String>,
+    pub candidate_labels: Vec<String>,
     pub syllable_pending: bool,
+    pub last_syllable_keys: usize,
 }
 
 pub trait ZhuyinBackend {
     fn decode(&mut self, raw: &[KeyStroke]) -> Result<ZhuyinResult, EngineError>;
 }
 
+// The built-in dictionary is immutable. Share the existing TrieBuf lookup
+// implementation, including its candidate ordering and de-duplication.
+#[derive(Debug)]
+struct SharedDictionary {
+    inner: Arc<TrieBuf>,
+    usage: DictionaryUsage,
+}
+
+impl Dictionary for SharedDictionary {
+    fn lookup(&self, syllables: &[Syllable], strategy: LookupStrategy) -> Vec<Phrase> {
+        self.inner.lookup(syllables, strategy)
+    }
+    fn entries(&self) -> Entries<'_> {
+        self.inner.entries()
+    }
+    fn about(&self) -> DictionaryInfo {
+        DictionaryInfo {
+            usage: self.usage,
+            ..self.inner.about()
+        }
+    }
+    fn path(&self) -> Option<&Path> {
+        self.inner.path()
+    }
+    fn set_usage(&mut self, usage: DictionaryUsage) {
+        self.usage = usage;
+    }
+    fn reopen(&mut self) -> Result<(), UpdateDictionaryError> {
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), UpdateDictionaryError> {
+        Ok(())
+    }
+}
+
+struct DictionaryCacheEntry {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+    dictionary: Arc<TrieBuf>,
+}
+
+static DICTIONARIES: OnceLock<Mutex<VecDeque<DictionaryCacheEntry>>> = OnceLock::new();
+
+fn built_in_dictionary(path: &Path) -> Result<SharedDictionary, EngineError> {
+    let path = path.canonicalize()?;
+    let metadata = path.metadata()?;
+    let modified = metadata.modified()?;
+    let mut cache = DICTIONARIES
+        .get_or_init(|| Mutex::new(VecDeque::new()))
+        .lock()
+        .unwrap();
+    let dictionary = if let Some(index) = cache.iter().position(|entry| {
+        entry.path == path && entry.size == metadata.len() && entry.modified == modified
+    }) {
+        let entry = cache.remove(index).unwrap();
+        let dictionary = Arc::clone(&entry.dictionary);
+        cache.push_front(entry);
+        dictionary
+    } else {
+        let mut dictionary = TrieBuf::open(&path)?;
+        dictionary.set_usage(DictionaryUsage::BuiltIn);
+        let dictionary = Arc::new(dictionary);
+        cache.retain(|entry| entry.path != path);
+        cache.push_front(DictionaryCacheEntry {
+            path,
+            size: metadata.len(),
+            modified,
+            dictionary: Arc::clone(&dictionary),
+        });
+        cache.truncate(8);
+        dictionary
+    };
+    Ok(SharedDictionary {
+        inner: dictionary,
+        usage: DictionaryUsage::BuiltIn,
+    })
+}
+
 pub struct ChewingBackend {
     editor: Editor,
+    recent: VecDeque<(String, ZhuyinResult)>,
+    replayed: String,
 }
 
 impl ChewingBackend {
@@ -30,9 +122,7 @@ impl ChewingBackend {
         let mut dictionaries: Vec<Box<dyn Dictionary>> = Vec::new();
         for name in ["word.dat", "tsi.dat"] {
             // Load each required dictionary directly: no environment search or mini fallback.
-            let mut dict = TrieBuf::open(dir.join(name))?;
-            dict.set_usage(DictionaryUsage::BuiltIn);
-            dictionaries.push(Box::new(dict));
+            dictionaries.push(Box::new(built_in_dictionary(&dir.join(name))?));
         }
         dictionaries.push(UserDictionaryManager::in_memory());
         let mut layered = Layered::new(dictionaries);
@@ -54,55 +144,132 @@ impl ChewingBackend {
             o.phrase_choice_rearward = true;
             o.sort_candidates_by_frequency = true;
         });
-        Ok(Self { editor })
+        Ok(Self {
+            editor,
+            recent: VecDeque::new(),
+            replayed: String::new(),
+        })
     }
 
-    fn replay(&mut self, raw: &[KeyStroke]) -> Result<(), EngineError> {
-        self.editor.clear();
-        for key in raw {
-            let ascii = match key.key {
-                Key::Space => b' ',
-                Key::Character if key.text.len() == 1 && key.text.is_ascii() => {
-                    key.text.as_bytes()[0].to_ascii_lowercase()
-                }
-                _ => return Err(EngineError("Not a phonetic key".into())),
-            };
+    fn replay(&mut self, keys: &str) -> Result<(), EngineError> {
+        let start = if keys.starts_with(&self.replayed) && !self.replayed.is_empty() {
+            self.replayed.len()
+        } else {
+            self.editor.clear();
+            0
+        };
+        // A failed replay or candidate selection must never be reused.
+        self.replayed.clear();
+        for ascii in keys.bytes().skip(start) {
             if self.editor.process_keyevent(map_ascii(&QWERTY_MAP, ascii))
                 == EditorKeyBehavior::Bell
             {
                 return Err(EngineError("Invalid phonetic sequence".into()));
             }
         }
+        self.replayed.push_str(keys);
         Ok(())
+    }
+
+    fn start_selecting(&mut self) -> bool {
+        self.replayed.clear();
+        self.editor.start_selecting().is_ok()
     }
 }
 
 impl ZhuyinBackend for ChewingBackend {
     fn decode(&mut self, raw: &[KeyStroke]) -> Result<ZhuyinResult, EngineError> {
-        self.replay(raw)?;
+        let key = raw
+            .iter()
+            .map(|k| match k.key {
+                Key::Space => Ok(' '),
+                Key::Character if k.text.len() == 1 && k.text.is_ascii() => {
+                    Ok(k.text.as_bytes()[0].to_ascii_lowercase() as char)
+                }
+                _ => Err(EngineError("Not a phonetic key".into())),
+            })
+            .collect::<Result<String, _>>()?;
+        if let Some(index) = self
+            .recent
+            .iter()
+            .position(|(previous, _)| previous == &key)
+        {
+            let entry = self.recent.remove(index).unwrap();
+            let result = entry.1.clone();
+            self.recent.push_front(entry);
+            return Ok(result);
+        }
+        self.replay(&key)?;
         let base = self.editor.display();
         let pending = self.editor.entering_syllable();
         let preedit = format!("{}{}", base, self.editor.syllable_buffer_display());
         let mut candidates = Vec::new();
+        let mut candidate_labels = Vec::new();
         if !base.is_empty() && !pending {
-            candidates.push(base);
-            if self.editor.start_selecting().is_ok() {
-                let count = self.editor.all_candidates().map_or(0, |c| c.len()).min(32);
-                for index in 0..count {
-                    self.replay(raw)?;
-                    if self.editor.start_selecting().is_ok() && self.editor.select(index).is_ok() {
-                        let text = self.editor.display();
-                        if !text.is_empty() && !candidates.contains(&text) {
+            candidates.push(base.clone());
+            // Default to the final character if the engine has no candidates.
+            candidate_labels.push(base.chars().last().unwrap().to_string());
+            if self.start_selecting() {
+                let words = self.editor.all_candidates().unwrap_or_default();
+                let base_chars: Vec<char> = base.chars().collect();
+                if let Some(word) = words.first() {
+                    let length = word.chars().count().min(base_chars.len());
+                    candidate_labels[0] = base_chars[base_chars.len() - length..].iter().collect();
+                }
+                // Chewing's rearward selector targets a suffix. Include the
+                // word candidates and the final single-character candidates.
+                // Construct replacements on the displayed prefix so choosing
+                // a suffix cannot unexpectedly resegment preceding text.
+                let mut groups = vec![words];
+                if self.editor.has_next_selection_point()
+                    && self.editor.jump_to_last_selection_point().is_ok()
+                {
+                    groups.push(self.editor.all_candidates().unwrap_or_default());
+                }
+                for group in groups {
+                    for choice in group.into_iter().take(32) {
+                        let length = choice.chars().count();
+                        if length == 0 || length > base_chars.len() {
+                            continue;
+                        }
+                        let head: String = base_chars[..base_chars.len() - length].iter().collect();
+                        let text = format!("{head}{choice}");
+                        if !candidates.contains(&text) {
                             candidates.push(text);
+                            candidate_labels.push(choice);
                         }
                     }
                 }
             }
         }
-        Ok(ZhuyinResult {
+        let last_syllable_keys = if !pending && key.ends_with(['3', '4', '6', '7', ' ']) {
+            let previous_tone = key[..key.len() - 1].rfind(['3', '4', '6', '7', ' ']);
+            key.len() - previous_tone.map_or(0, |index| index + 1)
+        } else {
+            0
+        };
+        let result = ZhuyinResult {
             preedit,
             candidates,
+            candidate_labels,
             syllable_pending: pending,
-        })
+            last_syllable_keys,
+        };
+        self.recent.push_front((key, result.clone()));
+        self.recent.truncate(16);
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn built_in_dictionary_is_shared_across_sessions() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../resources/dictionaries/generated/tsi.dat");
+        let first = built_in_dictionary(&path).unwrap();
+        let second = built_in_dictionary(&path).unwrap();
+        assert!(Arc::ptr_eq(&first.inner, &second.inner));
     }
 }

@@ -46,12 +46,20 @@ struct InstallerView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("安裝程式會自動完成").font(.headline)
                             Label("建立輸入法資料夾並驗證安裝檔", systemImage: "checkmark")
-                            Label("備份舊版，再安裝新版", systemImage: "checkmark")
+                            Label("驗證新版並直接更新", systemImage: "checkmark")
                             Label("開啟鍵盤設定，引導你加入輸入來源", systemImage: "checkmark")
                         }
                         Text("安裝在目前帳號中，個人詞庫與設定會保留。")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    HStack(spacing: 18) {
+                        if let guide = Bundle.main.url(forResource: "安裝說明", withExtension: "txt") {
+                            Link("安裝說明", destination: guide)
+                        }
+                        if let notices = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt") {
+                            Link("第三方授權", destination: notices)
+                        }
+                    }.font(.callout)
                     if let failure = model.failure {
                         Label {
                             Text(failure).textSelection(.enabled)
@@ -111,12 +119,9 @@ struct InstallerView: View {
                 Text("無法自動開啟鍵盤設定，請從「系統設定 → 鍵盤」手動開啟。")
                     .font(.callout).foregroundStyle(.orange)
             }
-            if let backup = model.result?.backup {
-                Divider()
-                Text("舊版已備份").font(.headline)
-                Text(backup.path).font(.system(.caption, design: .monospaced))
+            if let warning = model.result?.cleanupWarning {
+                Text(warning).font(.callout).foregroundStyle(.orange)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Button("在 Finder 顯示備份") { model.showBackup() }
             }
         }
     }
