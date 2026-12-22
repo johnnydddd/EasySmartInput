@@ -1,6 +1,6 @@
 # EasySmartInput 本機 AI 選字輔助設計與開發計畫
 
-狀態：待確認的設計提案。基準版本 0.3.21，macOS 13 以上，現行 Swift / Rust 架構。以下預設為設計者建議，使用者已指定 EdgeJev、Laya multilingual，以及設定內的開關。
+狀態：待確認的設計提案。基準版本 0.3.21，macOS 13 以上，現行 Swift / Rust 架構。以下預設為設計者建議，使用者已指定 EdgeJev、Laya multilingual、設定內的開關，以及純 CPU 推論。
 
 ## 1. 功能目標與體驗
 
@@ -17,7 +17,7 @@
 | 上游模型 | convaiinnovations/laya-multilingual，mmBERT-base，322M 參數 |
 | 轉換與基準 | EdgeJev build，ONNX INT8，Python 開發環境（僅建置與原型需要 Torch） |
 | 原型推論 | EdgeJev Python Agent，先確定模型品質與 macOS 效能 |
-| 正式推論 | 優先採獨立本機 helper，使用 ONNX Runtime + tokenizer；第一版可封裝 EdgeJev Python runtime，避免系統 Python / uv 相依；原生 Rust helper 作為經過協議對拍後的瘦身選項 |
+| 正式推論 | 獨立本機 helper，使用 ONNX Runtime CPUExecutionProvider + tokenizer；第一版可封裝 EdgeJev Python runtime，避免系統 Python / uv 相依；原生 Rust helper 作為經過協議對拍後的瘦身選項 |
 | 傳輸 | 預設子程序 stdin/stdout 長度上限的 JSON 訊息，一次一個推論，不公開網路服務 |
 | 輸入決策 | Rust 引擎產生 candidate snapshot、檢查版本、套用排序，維持單一真實選字來源 |
 | 設定與時序 | SwiftUI、Swift SessionCoordinator、非同步工作和模型生命週期 |
@@ -26,6 +26,14 @@
 Laya 產生的是有限選項決策，適合 choice 問題。EdgeJev 將模型轉至 ONNX 並提供校準與讀出流程；不能直接以任意普通分類器的輸出取代該流程。上游報告 INT8 權重約 324 MB，特定 Xeon 單題基準約 15.6 ms，其數據不代表 Mac 上繁體中文排序延遲與準確率。模型、tokenizer、設定與 helper 的實際磁碟體積及常駐記憶體需實測。EdgeJev 與所選權重採 Apache-2.0，打包前仍須核對 tokenizer、ONNX runtime 及其他相依授權。
 
 參考 [EdgeJev 原始專案](https://github.com/yzfly/edgejev)、[Laya Multilingual 模型卡](https://huggingface.co/convaiinnovations/laya-multilingual)、[Laya 本機推論](https://laya.tools/guides/run-laya-locally)。
+
+### 純 CPU 執行約束
+
+- 開發原型及最終產品都明確指定 CPU。EdgeJev CLI 使用 `--provider cpu`（或 `EDGEJEV_PROVIDER=cpu`），原生 ONNX Runtime session 只註冊 `CPUExecutionProvider`；不得依平台自動選用 Core ML、GPU 或 Apple Neural Engine。
+- 以 INT8 為正式候選精度，比對 FP32 純 CPU 基準。Apple Silicon 採用 ONNX Runtime CPU 的 ARM64 最佳化，Intel 版本使用對應 x86_64 CPU 實作。
+- 初始設定為 ONNX Runtime intra-op 2 threads、inter-op 1 thread、sequential execution，單 worker，停用執行緒空轉等待。比較 intra-op 1/2/4 threads 的 P50/P95/P99、每次推論 CPU time、記憶體、持續輸入 CPU 占用及能耗，再以符合互動延遲的最低資源占用設定出貨。
+- 閒置時停止排程，關閉功能時釋放 worker。純 CPU 在設定頁僅顯示資訊，無其他硬體推論模式。打包版啟動時驗證實際 provider，若無法使用 CPU 即回退原詞庫候選。
+- 上述執行緒數量與效能門檻是待目標 Mac 驗證的初始值，避免模型搶占鍵盤事件處理資源。
 
 ## 3. 方案選擇
 
@@ -44,7 +52,7 @@ Laya 產生的是有限選項決策，適合 choice 問題。EdgeJev 將模型�
 - 開關「啟用 AI 智慧選字」，預設關閉。
 - 說明「依句子上下文調整注音候選字詞。模型在本機執行。」
 - 狀態：未下載、下載中（進度與取消）、驗證中、載入中、就緒、已停用、發生錯誤。
-- 顯示模型名稱、實際版本/精度、實際下載大小與磁碟用量。
+- 顯示模型名稱、實際版本/精度、推論裝置（CPU）、實際下載大小與磁碟用量。
 - 首次開啟取得確認後下載模型。已下載時啟用直接載入，關閉即取消推論並釋放程序及模型記憶體，保留磁碟資源。提供「移除模型」控制，移除時先關閉、取消工作，之後可重新下載。
 - 失敗顯示重試按鈕與原因，既有輸入法持續可用。偏好與模型狀態分開，舊資料缺少開關時用 false。偏好跟隨既有備份格式，還原不自動下載權重。
 
@@ -85,18 +93,18 @@ flowchart TD
 - 目錄使用現行 Application Support 基底下的 Models/laya-multilingual-int8/<revision>/。大型權重、下載暫存、Python 虛擬環境、打包產物及使用者資料不提交 GitHub。僅原始碼、建置腳本、manifest、授權與合成測試資料入版控。
 - 短上下文局限於輸入法所管理的組字與同 session 已確認文字。不讀取剪貼簿或其他 App 全文，不將輸入文本與候選寫入日誌或持久化。安全輸入欄位、Secure Event Input、無法可靠確認目前 client 為非安全輸入或無法確認 session 有效的場景直接跳過推論。
 - 在模型就緒後計算全程離線。Helper 採受控制的子程序通訊，不啟動公共 Web server。禁止 helper 下載模型或回傳遙測，設定中可在任何時間停用或移除。
-- 使用固定 arm64 產物與可重現 build。若需要 Intel，另外產出並驗證該架構，現有最低 macOS 版本不因模型提高。先測 CPU 與 CoreML 實際效能，選穩定者，CPU 作相容 fallback。Helper 啟動失敗或崩潰時退回原候選，節流重啟；停用關閉 helper，不影響 IME 主程序。
+- 使用固定 arm64 產物與可重現 build。若需要 Intel，另外產出並驗證該架構，現有最低 macOS 版本不因模型提高。僅測量與啟用 CPUExecutionProvider，驗證原型及封裝 helper 的 provider 均為 CPU。Helper 啟動失敗或崩潰時退回原候選，節流重啟；停用關閉 helper，不影響 IME 主程序。
 - 更新時保留模型及個人詞庫。無模型或不相容版本時正常安裝與輸入。
 
 ## 7. 開發路線與驗收
 
 | 階段 | 工作與交付 | 驗收條件 |
 |---|---|---|
-| 1. 可行性實驗 | 固定 EdgeJev/模型 revision；將 Laya 輸出 FP32/INT8 ONNX；蒐集既有候選和人工標註 | 比較現有排序、FP32 與 INT8；量測目標 Mac 載入、P50/P95/P99、RSS、磁碟大小和 CPU/CoreML provider，保存實驗報告，未達品質線時先調整或停止釋出 |
+| 1. 可行性實驗 | 固定 EdgeJev/模型 revision；將 Laya 輸出 FP32/INT8 ONNX；蒐集既有候選和人工標註 | 比較現有排序、FP32 與 INT8；量測目標 Mac 載入、P50/P95/P99、RSS、磁碟大小、純 CPU provider、各執行緒配置的 CPU time 與能耗，保存實驗報告，未達品質線時先調整或停止釋出 |
 | 2. 引擎資料契約 | Rust 增加偏好、候選 snapshot、revision 與 apply_ai_ranking 事件；Swift Codable 對應；備份相容 | Rust 候選 ID/版本驗證、排序、commit、手動選擇、刪除與反白一致；舊設定載入關閉 |
-| 3. 本機推論 | 封裝 helper，實作 JSON 請求、單 worker、超時、取消、崩潰恢復，與 EdgeJev 原始 Agent 對拍 | 無網路執行，錯誤/未知 ID/NaN 不變更文字，快速輸入與焦點切換無 stale result |
+| 3. 本機推論 | 封裝 helper，實作 JSON 請求、單 worker、超時、取消、崩潰恢復，與 EdgeJev 原始 Agent 對拍 | 純 CPU 離線執行，實際 provider 驗證，錯誤/未知 ID/NaN 不變更文字，快速輸入與焦點切換無 stale result |
 | 4. 設定與模型管理 | SwiftUI 欄與開關，下載、校驗、進度、停用、移除；整合 SessionCoordinator | 開關即時生效、重啟記住偏好；關閉後釋放 helper；模型失敗仍能用現有功能；舊備份相容 |
-| 5. 端到端測試與效能 | 新增 Rust/Swift regression，執行真實注音與中英混合回放，在 TextEdit、瀏覽器、終端及開發工具手動測試 | 達下列品質/效能目標，驗證 Enter、Space、候選數字鍵、Tab 片語、Caps Lock、游標反白與英文完全保留 |
+| 5. 端到端測試與效能 | 新增 Rust/Swift regression，執行真實注音與中英混合回放，在 TextEdit、瀏覽器、終端及開發工具手動測試 | 達下列品質/效能目標，CPU 閒置時無持續推論負載，驗證 Enter、Space、候選數字鍵、Tab 片語、Caps Lock、游標反白與英文完全保留 |
 | 6. 打包 | 更新 build-app、build-dmg、第三方告知及 README；簽章 helper；模型公開資源 artifact；封裝版 smoke | 新 Mac 無 Python / uv 依賴，安裝器照常可用；下載/離線/停用/升級/錯誤回退均驗證，安裝 DMG |
 
 ### 現有程式碼整合位置
@@ -114,7 +122,7 @@ flowchart TD
 
 至少 500 筆去識別/合成測試案例，另有不重疊的至少 300 筆驗收資料。需包含台灣繁體用語（後端、資料庫、最佳化、程式、網路）、日常同音詞、程式語境（Python, API, Rust, Swift, React, Docker, GitHub、變數、URL、數字和標點）、人名與未知詞、短句、混合片語、低信心及候選缺正解。分別測量完整候選召回率、Top-1、平均排名及順位、誤改率、回退率、推論超時/未完成率、預期校準誤差。驗收由真實逐鍵回放計算，不能僅用模型獨立 benchmark。
 
-擬定釋出門檻（須實測而非已達成）：同音歧義組首選率比 baseline 提升至少 5 個百分點；原本正確的首選被 AI 變錯比例 ≤1%；英文/數字/標點/手動選字/固定詞受破壞 0 件；模型推論 P95 ≤100 ms；鍵盤事件處理 P95 與關閉時相差 ≤2 ms，開關關閉的原測試行為一致；warm RSS ≤800 MB、權重及執行環境實測後公布。若 ARM Mac 無法達到延遲目標，縮小選項及 context、調整 provider 或限制更少判斷時機，再測；不阻塞輸入。冷啟動另記錄，未 ready 直接原引擎。
+擬定釋出門檻（須實測而非已達成）：同音歧義組首選率比 baseline 提升至少 5 個百分點；原本正確的首選被 AI 變錯比例 ≤1%；英文/數字/標點/手動選字/固定詞受破壞 0 件；模型推論 P95 ≤100 ms；鍵盤事件處理 P95 與關閉時相差 ≤2 ms，開關關閉的原測試行為一致；warm RSS ≤800 MB、權重及執行環境實測後公布。若 ARM Mac 無法達到延遲目標，縮小選項及 context、調整 CPU 執行緒數、減少判斷時機，再測；不阻塞輸入。冷啟動另記錄，未 ready 直接原引擎。
 
 ## 8. 交付與剩餘選擇
 
