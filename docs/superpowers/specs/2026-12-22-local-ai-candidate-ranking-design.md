@@ -1,0 +1,123 @@
+# EasySmartInput 本機 AI 選字輔助設計與開發計畫
+
+狀態：待確認的設計提案。基準版本 0.3.21，macOS 13 以上，現行 Swift / Rust 架構。以下預設為設計者建議，使用者已指定 EdgeJev、Laya multilingual，以及設定內的開關。
+
+## 1. 功能目標與體驗
+
+繁體注音混合英文時，利用短句上下文提高同音字及詞語的首選命中率。例如輸入「使用 Python 開發後端 API」，將符合語意的「後端」排前。先處理現有詞庫的候選排序，模型不生成文字。英文大小寫、半形英文、數字、標點依原設定保留，快捷片語仍以 Tab 確認。原始按鍵、聲調、候選中的手動選擇、固定候選、句中選字、反白、刪除行為仍由 Rust 控制。
+
+建議第一版採候選重排模式。只在尚未確認的組字內，模型可高信心調整自動首選；候選視窗開啟或使用者已選字後凍結該次候選順序，避免按數字選到錯字。選錯仍可按左右、上下鍵局部修改，再按 Enter 確認。輸入「減少error發生」、「共3項」時，英文、數字與已確認中文字完整保留。模型未找到合適詞時，保留現有候選。任意注音拼錯、漏字、生成文字、英文拼字修正、已送到其他 App 的文字重寫不在第一版範圍。
+
+未選定既定候選的語意錯誤與一般拼寫錯誤不同：Laya 能從提供的答案中判斷語境，但候選缺失時需要擴充詞庫或其他獨立的錯字候選產生器。先對照現有引擎量測候選涵蓋率，再決定是否進下一階段。
+
+## 2. 技術評估
+
+| 層級 | 選擇與責任 |
+|---|---|
+| 上游模型 | convaiinnovations/laya-multilingual，mmBERT-base，322M 參數 |
+| 轉換與基準 | EdgeJev build，ONNX INT8，Python 開發環境（僅建置與原型需要 Torch） |
+| 原型推論 | EdgeJev Python Agent，先確定模型品質與 macOS 效能 |
+| 正式推論 | 優先採獨立本機 helper，使用 ONNX Runtime + tokenizer；第一版可封裝 EdgeJev Python runtime，避免系統 Python / uv 相依；原生 Rust helper 作為經過協議對拍後的瘦身選項 |
+| 傳輸 | 預設子程序 stdin/stdout 長度上限的 JSON 訊息，一次一個推論，不公開網路服務 |
+| 輸入決策 | Rust 引擎產生 candidate snapshot、檢查版本、套用排序，維持單一真實選字來源 |
+| 設定與時序 | SwiftUI、Swift SessionCoordinator、非同步工作和模型生命週期 |
+| 安裝 | 現有圖形化 DMG 安裝器；模型為可選本機資源 |
+
+Laya 產生的是有限選項決策，適合 choice 問題。EdgeJev 將模型轉至 ONNX 並提供校準與讀出流程；不能直接以任意普通分類器的輸出取代該流程。上游報告 INT8 權重約 324 MB，特定 Xeon 單題基準約 15.6 ms，其數據不代表 Mac 上繁體中文排序延遲與準確率。模型、tokenizer、設定與 helper 的實際磁碟體積及常駐記憶體需實測。EdgeJev 與所選權重採 Apache-2.0，打包前仍須核對 tokenizer、ONNX runtime 及其他相依授權。
+
+參考 [EdgeJev 原始專案](https://github.com/yzfly/edgejev)、[Laya Multilingual 模型卡](https://huggingface.co/convaiinnovations/laya-multilingual)、[Laya 本機推論](https://laya.tools/guides/run-laya-locally)。
+
+## 3. 方案選擇
+
+| 方案 | 優點 | 代價 |
+|---|---|---|
+| 完成的注音候選進行 choice 重排（推薦） | 原字音限制、低誤改、既有選字介面 | 候選中需要包含正確文字 |
+| 額外顯示疑似錯字提示，使用者確認替換 | 可明確發現錯誤 | 需要候選生成機制、提示 UI 與避免打斷輸入的時機 |
+| 自動修改已提交文字 | 較廣泛的語法修正 | 跨 App 選取控制、權限、可能誤改程式碼及人名 |
+
+第一階段採第一項。上游 INT8 可能降低部份任務準確率，因此在固定語料比較 FP32 與 INT8，INT8 無明顯退化才作為正式版本。若未達品質線，先評估針對繁體中文語料的溫度校準或微調，延後釋出該功能。
+
+## 4. SwiftUI 設定
+
+設定側欄新增「智慧選字」頁面，包含：
+
+- 開關「啟用 AI 智慧選字」，預設關閉。
+- 說明「依句子上下文調整注音候選字詞。模型在本機執行。」
+- 狀態：未下載、下載中（進度與取消）、驗證中、載入中、就緒、已停用、發生錯誤。
+- 顯示模型名稱、實際版本/精度、實際下載大小與磁碟用量。
+- 首次開啟取得確認後下載模型。已下載時啟用直接載入，關閉即取消推論並釋放程序及模型記憶體，保留磁碟資源。提供「移除模型」控制，移除時先關閉、取消工作，之後可重新下載。
+- 失敗顯示重試按鈕與原因，既有輸入法持續可用。偏好與模型狀態分開，舊資料缺少開關時用 false。偏好跟隨既有備份格式，還原不自動下載權重。
+
+預設採選擇性下載，安裝器維持目前單 App。離線預先配置模型可透過匯入同一份經簽章/雜湊驗證的資源包處理。若規格決定隨 DMG 提供，則由同一 ModelManager 探測內建資源。
+
+## 5. 資料流與輸入時序
+
+```mermaid
+flowchart TD
+  A[鍵盤事件] --> B[Rust 注音、英文辨識]
+  B --> C[立即回傳現有 preedit 與候選]
+  C --> D[Swift 顯示組字]
+  C --> E{AI 開啟、模型就緒、完整注音且有歧義}
+  E -- 否 --> F[維持現有排序]
+  E -- 是 --> G[非同步短上下文及候選 snapshot]
+  G --> H[本機 EdgeJev / ONNX helper]
+  H --> I{結果有效且未發生新輸入}
+  I -- 否 --> F
+  I -- 是 --> J[Rust 驗證、重新排序候選]
+  J --> D
+```
+
+模型選擇題使用完整候選文字與穩定 ID，禁止只使用末尾顯示標籤（標籤可能重複）。上文限定同一有效組字 session 內最近由引擎確認的最多 48 個 Unicode 字元，及目前未確認組字最多 64 個字元；後續版本可另行評估現有 Engine context 的限制。若文字超過長度限制或候選可替換範圍無法可靠辨識，直接跳過。既有已確認前綴、英文、數字、標點與其他手動選擇的字詞須通過 Rust 字串/區段一致性檢查。模型選項最多 6 個（先篩出符合替換範圍且未固定的候選）及保留原結果選項。候選原始選字索引、全文與顯示標籤留在 Rust。
+
+示例（以實際詞庫輸出為準）：
+- 上文「部署時要減少」
+- 目前候選 A「錯誤發生」、B「錯誤髮生」、C「保留原結果」
+- 問題「以台灣繁體中文及程式開發語境，哪一個候選最符合上文與目前組字？如資訊不足選保留原結果。」
+- 模型回傳 ID 及機率。模型僅排序經引擎確認的既有候選。
+
+初始效能設定：完整音節後 debounce 120 ms；一次最多一個推論，保留最新待處理 request；請求後期限 100 ms（不含 debounce），過期即捨棄。UI 不等待推論，Enter / Space / 滑鼠點選立即依當前 Rust 順序執行。開候選視窗或手動選字即凍結，後送結果不得重新排序。任何按鍵、commit、reset、反白位置變更、切換輸入模式、候選開啟、設定關閉、焦點失效均使舊 snapshot 作廢。快速輸入時可一直走現有引擎。模型載入與推論禁止在 AppKit 主執行緒操作，亦不得從工作執行緒直接使用 EngineSession。
+
+首選候選為固定詞或明確手動選擇時跳過；learned candidates 保留現有優先層級，AI 僅在同權重非固定候選中排序。模型最高選項機率至少 0.75、對原首選機率差至少 0.20 才准許變更；以上為待本機資料校準的初值。保留原結果、無效 ID、低信心、空候選、超時、例外、NaN 或機率分布不合法時維持原序。實際更新需同步 Rust state.candidates、default_commit、preedit、selected_index、selection_utf16、completed_prefixes；不能僅在 Swift UI 重新排列。句中選字第一版仍使用既有 Rust 排序與反白，手動選擇優先。
+
+## 6. 資源、隱私與分發
+
+- 權重下載在使用者明確開啟/確認後才開始。以 App 內固定的可信發布公鑰驗證 manifest 簽章（或使用簽章 App 內預置的檔案雜湊），核對固定上游版本、格式版本及 SHA-256，下載暫存在 staging，驗證全部檔案後原子安裝；失敗可重試。
+- 目錄使用現行 Application Support 基底下的 Models/laya-multilingual-int8/<revision>/。大型權重、下載暫存、Python 虛擬環境、打包產物及使用者資料不提交 GitHub。僅原始碼、建置腳本、manifest、授權與合成測試資料入版控。
+- 短上下文局限於輸入法所管理的組字與同 session 已確認文字。不讀取剪貼簿或其他 App 全文，不將輸入文本與候選寫入日誌或持久化。安全輸入欄位、Secure Event Input、無法可靠確認目前 client 為非安全輸入或無法確認 session 有效的場景直接跳過推論。
+- 在模型就緒後計算全程離線。Helper 採受控制的子程序通訊，不啟動公共 Web server。禁止 helper 下載模型或回傳遙測，設定中可在任何時間停用或移除。
+- 使用固定 arm64 產物與可重現 build。若需要 Intel，另外產出並驗證該架構，現有最低 macOS 版本不因模型提高。先測 CPU 與 CoreML 實際效能，選穩定者，CPU 作相容 fallback。Helper 啟動失敗或崩潰時退回原候選，節流重啟；停用關閉 helper，不影響 IME 主程序。
+- 更新時保留模型及個人詞庫。無模型或不相容版本時正常安裝與輸入。
+
+## 7. 開發路線與驗收
+
+| 階段 | 工作與交付 | 驗收條件 |
+|---|---|---|
+| 1. 可行性實驗 | 固定 EdgeJev/模型 revision；將 Laya 輸出 FP32/INT8 ONNX；蒐集既有候選和人工標註 | 比較現有排序、FP32 與 INT8；量測目標 Mac 載入、P50/P95/P99、RSS、磁碟大小和 CPU/CoreML provider，保存實驗報告，未達品質線時先調整或停止釋出 |
+| 2. 引擎資料契約 | Rust 增加偏好、候選 snapshot、revision 與 apply_ai_ranking 事件；Swift Codable 對應；備份相容 | Rust 候選 ID/版本驗證、排序、commit、手動選擇、刪除與反白一致；舊設定載入關閉 |
+| 3. 本機推論 | 封裝 helper，實作 JSON 請求、單 worker、超時、取消、崩潰恢復，與 EdgeJev 原始 Agent 對拍 | 無網路執行，錯誤/未知 ID/NaN 不變更文字，快速輸入與焦點切換無 stale result |
+| 4. 設定與模型管理 | SwiftUI 欄與開關，下載、校驗、進度、停用、移除；整合 SessionCoordinator | 開關即時生效、重啟記住偏好；關閉後釋放 helper；模型失敗仍能用現有功能；舊備份相容 |
+| 5. 端到端測試與效能 | 新增 Rust/Swift regression，執行真實注音與中英混合回放，在 TextEdit、瀏覽器、終端及開發工具手動測試 | 達下列品質/效能目標，驗證 Enter、Space、候選數字鍵、Tab 片語、Caps Lock、游標反白與英文完全保留 |
+| 6. 打包 | 更新 build-app、build-dmg、第三方告知及 README；簽章 helper；模型公開資源 artifact；封裝版 smoke | 新 Mac 無 Python / uv 依賴，安裝器照常可用；下載/離線/停用/升級/錯誤回退均驗證，安裝 DMG |
+
+### 現有程式碼整合位置
+
+- crates/quickinput-core/src/settings.rs、store.rs：偏好欄位 ai_candidate_ranking_enabled 與舊資料遷移；保留 SQLite JSON 及備份的相容性。
+- crates/quickinput-core/src/model.rs、engine.rs：新增 optional ai_ranking_request 與 apply_ai_ranking 事件；由 Engine authority 產生不透明 revision，套用前核對完整狀態及候選 ID。重用 refresh 的候選和 context_score、completed_prefixes。
+- crates/quickinput-core/tests/editing.rs、mixed_input.rs：擴充中英混合、固定詞、句中反白及非同步過期結果測試。另建 ai_ranking.rs 測試純排名驗證。
+- macos/Sources/QuickInputBridge/EngineModels.swift、SettingsModel.swift、SessionCoordinator.swift：新增 Codable、設定更新通知、非同步排程與 Engine 回執；仍透過 engine.handle() 序列提交。
+- 新增 macos/Sources/QuickInputBridge/LocalAI/：ModelManager、InferenceWorker、AIRankingCoordinator（建議名稱），描述資源狀態、執行 helper 通訊和 request lifecycle。
+- macos/Sources/QuickInputIME/SettingsView.swift：新增智慧選字設定頁；沿用現有 sidebar shell。輸入視窗沿用既有標籤，不增加常駐視窗。
+- macos/Tests/QuickInputChecks：用可控 fake worker 驗證延遲、取消、排序與設定；真实模型測試獨立執行以免一般測試需下載。
+- scripts：新增 model-build、benchmark-ai、model packaging，現有 scripts/build-app.sh、scripts/build-dmg.sh 驗證相容。
+
+### 測試語料、品質門檻
+
+至少 500 筆去識別/合成測試案例，另有不重疊的至少 300 筆驗收資料。需包含台灣繁體用語（後端、資料庫、最佳化、程式、網路）、日常同音詞、程式語境（Python, API, Rust, Swift, React, Docker, GitHub、變數、URL、數字和標點）、人名與未知詞、短句、混合片語、低信心及候選缺正解。分別測量完整候選召回率、Top-1、平均排名及順位、誤改率、回退率、推論超時/未完成率、預期校準誤差。驗收由真實逐鍵回放計算，不能僅用模型獨立 benchmark。
+
+擬定釋出門檻（須實測而非已達成）：同音歧義組首選率比 baseline 提升至少 5 個百分點；原本正確的首選被 AI 變錯比例 ≤1%；英文/數字/標點/手動選字/固定詞受破壞 0 件；模型推論 P95 ≤100 ms；鍵盤事件處理 P95 與關閉時相差 ≤2 ms，開關關閉的原測試行為一致；warm RSS ≤800 MB、權重及執行環境實測後公布。若 ARM Mac 無法達到延遲目標，縮小選項及 context、調整 provider 或限制更少判斷時機，再測；不阻塞輸入。冷啟動另記錄，未 ready 直接原引擎。
+
+## 8. 交付與剩餘選擇
+
+建議開發順序為模型品質驗證 → Engine 事件與假模型 → helper 封裝 → SwiftUI 與實機 → DMG。初步預估 6–10 個工程日（未含模型微調、下載發佈基礎設施與跨架構額外測試）。第一階段先以 1–2 日實測決定是否進入完整開發。整體預計 0.4.0 版本，版本由正式進度決定。
+
+使用者的決定項：AI 如何影響候選，以及模型隨 DMG 或使用時下載。設計建議為候選重排與按需下載。待確認後可執行具體任務、測試和建置，不需更換既有 Rust / Swift 主架構。
