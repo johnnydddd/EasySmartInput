@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct AboutView: View {
+    @ObservedObject private var updates = UpdateManager.shared
     private let bundle: Bundle
     init(bundle: Bundle = .main) { self.bundle = bundle }
 
@@ -42,6 +43,21 @@ struct AboutView: View {
                         Text(build).monospacedDigit().textSelection(.enabled)
                     }
                 }.padding(12)
+            }
+            GroupBox("軟體更新") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("自動檢查更新", isOn: $updates.automaticChecks)
+                    Text(updates.status).font(.callout).foregroundStyle(.secondary)
+                    if updates.busy { ProgressView().controlSize(.small) }
+                    HStack {
+                        Button("檢查更新") { updates.check(manual: true) }
+                            .disabled(updates.busy)
+                        if let update = updates.available {
+                            Link("前往 Release 下載", destination: update.releaseURL)
+                        }
+                    }
+                }.padding(12)
+                  .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("讓注音與英文自然接續，搭配標點模式、快捷片語、候選詞置頂與個人化設定，協助日常輸入與開發工作。")
                 .foregroundStyle(.secondary)

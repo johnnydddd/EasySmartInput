@@ -39,6 +39,28 @@ struct EasySmartInputChecks {
             try body(); passed += 1; print("PASS " + name)
         }
 
+        try run("testUpdateVersionAndReleaseValidation") {
+            let old = try AppReleaseVersion(version: "0.4.9", build: 36)
+            let newer = try AppReleaseVersion(version: "0.4.12", build: 39)
+            let nextBuild = try AppReleaseVersion(version: "0.4.12", build: 40)
+            try expect(old < newer && newer < nextBuild, "Version comparison is not numeric")
+            try expect((try? AppReleaseVersion(version: "0.4.bad", build: 1)) == nil, "Invalid version accepted")
+            let name = "EasySmartInput-0.4.12-arm64-dev.dmg"
+            let asset: [String: Any] = [
+                "name": name, "size": 1024, "digest": "sha256:" + String(repeating: "a", count: 64),
+                "browser_download_url": "https://github.com/johnnydddd/EasySmartInput/releases/download/v0.4.12/" + name
+            ]
+            let payload = try JSONSerialization.data(withJSONObject: ["tag_name": "v0.4.12", "draft": false, "prerelease": false, "assets": [asset]])
+            guard case .available(let update) = try GitHubUpdateService.validateRelease(payload, version: newer) else {
+                throw CheckFailure.failed("Valid release was rejected")
+            }
+            try expect(update.sha256 == String(repeating: "a", count: 64), "Incorrect update digest")
+            var invalid = asset
+            invalid["browser_download_url"] = "https://example.com/" + name
+            let unsafe = try JSONSerialization.data(withJSONObject: ["tag_name": "v0.4.12", "draft": false, "prerelease": false, "assets": [invalid]])
+            let rejected = try GitHubUpdateService.validateRelease(unsafe, version: newer)
+            try expect(rejected == .pendingRelease(newer), "Unexpected release origin accepted")
+        }
         try run("testProfileRenamePreservesExistingData") {
             let previous = temp.appendingPathComponent("legacy-profile")
             let destination = temp.appendingPathComponent("new-profile")
@@ -528,6 +550,17 @@ struct EasySmartInputChecks {
                        "Cancelled download installed a model")
             passed += 1
             print("PASS testModelDownloadRemoveAndRedownload")
+        }
+        if ProcessInfo.processInfo.environment["EASYSMARTINPUT_UPDATE_LIVE_CHECK"] == "1" {
+            let old = try AppReleaseVersion(version: "0.4.11", build: 38)
+            let service = GitHubUpdateService()
+            guard case .available(let update) = try await service.check(current: old) else {
+                throw CheckFailure.failed("No published update found")
+            }
+            try expect(update.downloadURL.host == "github.com", "Unexpected download host")
+            try expect(update.releaseURL.host == "github.com", "Unexpected release host")
+            passed += 1
+            print("PASS live update detection and release link (v" + update.release.version + ")")
         }
         print("Swift checks: \(passed) passed")
     }

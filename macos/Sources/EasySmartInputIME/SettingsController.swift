@@ -15,8 +15,15 @@ final class SettingsController {
         self.resourceDirectory = resourceDirectory
         self.userDataDirectory = userDataDirectory ?? EasySmartInputDataLocation.profileDirectory
     }
-    func show() {
-        if let window { model?.reload(); activate(window); return }
+    func show(initialSection: SettingsSection? = nil) {
+        if let window {
+            model?.reload()
+            if let initialSection, let model {
+                window.contentView = NSHostingView(rootView: SettingsView(model: model, initialSection: initialSection))
+            }
+            activate(window)
+            return
+        }
         guard let resources = resourceDirectory else { return }
         do {
             let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: userDataDirectory)
@@ -28,7 +35,7 @@ final class SettingsController {
             window.collectionBehavior.insert(.moveToActiveSpace)
             let model = SettingsModel(engine: engine)
             self.model = model
-            window.contentView = NSHostingView(rootView: SettingsView(model: model))
+            window.contentView = NSHostingView(rootView: SettingsView(model: model, initialSection: initialSection ?? .general))
             window.center()
             self.window = window
             activate(window)

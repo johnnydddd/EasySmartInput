@@ -235,9 +235,21 @@ final class InputController: IMKInputController {
             let item = NSMenuItem(title: "EasySmartInput 設定…", action: #selector(showPreferences(_:)), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
+            let update = NSMenuItem(title: UpdateManager.shared.menuTitle,
+                action: #selector(showUpdates(_:)), keyEquivalent: "")
+            update.target = self
+            menu.addItem(update)
             result = menu
         }
         return result
+    }
+    @objc private func showUpdates(_ sender: Any?) {
+        MainActor.assumeIsolated {
+            coordinator?.commitComposition()
+            panels?.hide()
+            SettingsController.shared.show(initialSection: .about)
+            UpdateManager.shared.check(manual: true)
+        }
     }
     @objc private func toggleInputMode(_ sender: Any?) {
         MainActor.assumeIsolated { _ = coordinator?.handle(.toggleInputMode) }

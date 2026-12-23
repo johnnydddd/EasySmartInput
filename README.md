@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.12-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.4.13-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -111,7 +111,7 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 
 如果首次安裝仍未出現輸入來源，請在儲存工作後登出 macOS 並重新登入。目前 DMG 為 ad hoc 簽署的開發版本，尚未完成 Developer ID 簽署與 Apple 公證。
 
-更新時使用相同安裝器。個人詞庫及設定沿用原資料。移除時先從系統鍵盤設定移除輸入來源，再移除 `~/Library/Input Methods/EasySmartInput.app`。
+更新時使用相同安裝器。在設定的「關於」可啟用自動檢查更新、手動檢查與前往 GitHub Release 下載。發現已發布的新版本時可顯示 macOS 更新通知（須允許通知）。個人詞庫及設定沿用原資料。移除時先從系統鍵盤設定移除輸入來源，再移除 `~/Library/Input Methods/EasySmartInput.app`。
 
 ## 使用方式
 
@@ -213,12 +213,12 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ### 版本管理
 
-[version.json](version.json) 是 App 及組建號的建置來源。建置流程自動同步至 App、安裝器和 DMG 檔名，也可供未來的更新檢查使用。
+[version.json](version.json) 是 App 及組建號的建置來源。建置流程自動同步至 App、安裝器和 DMG 檔名，輸入法會讀取 GitHub 上的版本檔及實際已發布的 Release 以判斷是否有更新。
 
 ```json
 {
-  "version": "0.4.12",
-  "build": 39
+  "version": "0.4.13",
+  "build": 40
 }
 ```
 

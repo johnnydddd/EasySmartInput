@@ -51,6 +51,7 @@ MainActor.assumeIsolated {
             fputs("EasySmartInput could not initialize its input method server.\n", stderr)
             exit(1)
         }
+        UpdateManager.shared.startAutomaticChecks()
         withExtendedLifetime(server) { app.run() }
     }
 }
