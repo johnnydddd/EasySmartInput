@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.13-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.4.17-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -35,14 +35,14 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 
 ### 智慧選字
 
-透過 Rust 原生推論程序（依 EdgeJev 的 choice 輸入格式）與 Laya Multilingual INT8，從既有注音候選中使用 `choice` 進行語意判斷，提示詞要求依台灣繁體中文上下文選擇常用字詞，避免生僻字。
+透過 Rust Candle＋Metal 與中研院 CKIP BERT 語境遮罩模型（MLM），依據前後文直接評分既有注音候選字詞。
 
 - 完成注音字後立即檢查句尾，再於短暫停頓後評估前面的歧義字詞。
 - 使用最多 6 個候選選項，支援單字及最多三字的詞語。
 - 單字自動改選需 90% 的模型機率，詞語需 85%，以及相對於原首選至少 25 個百分點的差距。只有前文時採更保守的門檻。
 - 保留使用者手動確認、置頂及個人化選字優先順序，AI 自動改選僅使用出現在多字詞庫中的字，並保護已辨識的開發用詞。
 - 顯示 AI 就緒、判斷中、選字、確認或保留原字的提示，判斷結果約顯示 0.5 秒。
-- 模型在 CPU 上離線運行，首次啟用時下載約 252 MB 的權重，之後可隨時停用或移除。
+- 智慧選字採 Candle＋Metal F32，於 Apple GPU 本機離線執行。首次啟用時下載約 409 MB 的原始模型與 tokenizer，之後可隨時停用或移除。
 
 智慧選字目前為可選的實驗功能，預設停用。模型的語意正確率仍需要更廣泛的繁體中文驗收語料。
 
@@ -70,33 +70,31 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 
 ### AI 語意判斷
 
-在同一部 Apple M4 Mac 上，使用相同的 100 筆暖機後 Laya INT8 `choice` 請求比較舊 Python 程序與 v0.4.12 原生 Rust 程序。兩者皆採 CPUExecutionProvider。
+v0.4.17 採用 `ckiplab/bert-base-chinese` 原始 F32 權重，透過 Candle Metal 執行一次遮罩推論。單字取遮罩位置的候選 logits，多字詞加總各位置的 log-softmax，最後在候選清單內正規化機率。
 
-| 指標 | 舊 Python 程序（2 執行緒） | Rust / ort（4 執行緒） |
-|---|---:|---:|
-| 平均 | 22.00 ms | 61.74 ms |
-| P50（中位數） | 22.34 ms | 62.55 ms |
-| P95 | 26.90 ms | 75.85 ms |
-| 最大 | 27.39 ms | 78.47 ms |
+| 指標 | CKIP BERT MLM / Metal |
+|---|---:|
+| P50 | 10.83 ms |
+| P95 | 12.30 ms |
+| 30 組語境測試（套用信心門檻後） | 26 / 30 |
+| 將原本正確的候選改錯 | 0 / 30 |
 
-原生版本使用同一個 Laya 模型，無需封裝 Python、NumPy 與 PyInstaller。CPU 原生函式庫的計算結果可能與 Python 套件有所差異，現行採單字 90%、詞語 85% 的自動改選門檻。在 28 筆候選測試中，最終有 25 筆正確、無原本正確首選遭誤改的案例。這是小型測試，尚需擴大語料驗證。
-
-數據包含本機推論程序的請求往返，未包含組字事件排程及視窗繪製。單次後台判斷期限為 100 ms，逾時或信心不足時保留原首選，程式啟動時先以固定測試句暖機。
+智慧選字仍為非同步，單次判斷期限為 100 ms。模型的語意表現需持續以繁體中文語料驗證。
 
 ### 安裝體積
 
 | 項目 | 大小 |
 |---|---:|
-| 開發版 arm64 DMG（Rust） | 約 20 MiB |
+| 開發版 arm64 DMG（Candle） | 約 9 MiB |
 | 先前 Python 版本 DMG | 約 56 MiB |
-| 選用 AI 模型下載 | 約 252 MB |
+| 選用 AI 模型下載 | 約 409 MB |
 
 安裝包包含本機推論程序及字典。AI 權重於使用者首次啟用智慧選字時下載，下載檔及解壓檔皆進行 SHA-256 驗證。
 
 ## 系統需求
 
 - Apple Silicon Mac（arm64）。
-- App 設定最低 macOS 13，AI 原生 ONNX Runtime 需 macOS 14 以上。
+- App 設定最低 macOS 13，AI Candle Metal 目前需 Apple Silicon 與 macOS 14 以上。
 - 目前於 macOS 26.2 完成實測，其他 macOS 版本及 Intel Mac 仍待驗證。
 
 ## 安裝
@@ -138,7 +136,7 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 |---|---|
 | 一般與快捷鍵 | 模式切換、提示時間、自訂快捷鍵 |
 | 候選字 | 字體大小、每頁候選數、垂直或水平排列、管理置頂候選 |
-| 智慧選字 | AI 開關、下載狀態、模型移除 |
+| 智慧選字 | AI 開關、Metal 狀態、模型下載及移除 |
 | 標點符號 | 半形及中文全形 |
 | 快捷片語 | 新增、編輯與移除代號 |
 | 英文詞庫 | 新增與管理個人英文識別詞 |
@@ -178,7 +176,7 @@ flowchart LR
     B --> C[Rust 輸入引擎]
     C --> D[酷音詞庫與 SQLite]
     C --> E[候選與短上下文]
-    E --> F[EdgeJev / Laya INT8]
+    E --> F[Candle / CKIP BERT MLM]
     F --> C
     C --> G[AppKit 候選與 AI 提示]
     B --> H[SwiftUI 設定]
@@ -189,13 +187,13 @@ flowchart LR
 | Rust / libchewing | 注音解析、中英混合辨識、候選排序 |
 | Swift / InputMethodKit | 原生 macOS 輸入法整合 |
 | SwiftUI / AppKit | 設定與候選、AI 提示視窗 |
-| Rust ort / Laya Multilingual | 依 EdgeJev choice 格式進行本機語意決策 |
-| ONNX Runtime | CPU INT8 推論 |
+| Rust Candle / CKIP BERT | 本機語意決策 |
+| Apple Metal | GPU F32 推論 |
 | SQLite | 個人詞庫及設定 |
 
 ### 從原始碼建置
 
-需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。uv 僅供開發者選擇性匯出模型使用。
+需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。
 
 ```sh
 git clone https://github.com/johnnydddd/EasySmartInput.git
@@ -217,8 +215,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.4.13",
-  "build": 40
+  "version": "0.4.17",
+  "build": 44
 }
 ```
 
@@ -233,7 +231,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test -p easysmartinput-core --release --test latency -- --ignored --nocapture
 ```
 
-v0.4.12 已通過 97 項 Rust 測試、49 項 Swift contract checks 和 19 項安裝器測試；v0.4.6 的 3 項 Release 效能基準測試亦已通過。
+v0.4.6 的 3 項 Release 效能基準測試亦已通過。
 
 ## 參與開發
 
@@ -245,4 +243,4 @@ v0.4.12 已通過 97 項 Rust 測試、49 項 Swift contract checks 和 19 項�
 
 EasySmartInput 自行開發的程式碼採用 [MIT License](LICENSE)。
 
-第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，EdgeJev、Laya Multilingual 與 OpenCC 為 Apache-2.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，OpenCC 為 Apache-2.0，CKIP BERT 模型為 GPL-3.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,12 +1,10 @@
-//! Offline Laya choice inference using the ONNX Runtime C API via ort.
-//! The input layout and choice rendering follow EdgeJev 0.3.2 (Apache-2.0).
-//! https://github.com/yzfly/edgejev
+//! CKIP BERT masked-language-model candidate ranking on Apple Metal.
+//! The input is the actual surrounding text and an explicit mask slot.
+//! No prompt, candidate descriptions, generated text, or decision head.
 
-use ort::{
-    ep,
-    session::{builder::GraphOptimizationLevel, Session},
-    value::Tensor,
-};
+use candle_core::{DType, Device, Tensor, D};
+use candle_nn::VarBuilder;
+use candle_transformers::models::bert::{BertForMaskedLM, Config};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -14,26 +12,12 @@ use std::{
     io::{self, BufRead, Write},
     path::Path,
 };
-use tokenizers::Tokenizer;
+use tokenizers::{
+    models::wordpiece::WordPiece, normalizers::bert::BertNormalizer,
+    pre_tokenizers::bert::BertPreTokenizer, Tokenizer,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PROMPT: &str = "依台灣繁體中文上下文，選擇最符合語意且常用的同音字詞填入空格，避免生僻字。";
-
-#[derive(Deserialize)]
-struct ModelConfig {
-    backend: String,
-    runtime: String,
-    onnx_file: String,
-    max_len: usize,
-    head_max_len: usize,
-    cls_id: i64,
-    sep_id: i64,
-    mask_id: i64,
-    mask_token: String,
-    temperature: Vec<f64>,
-    #[serde(default)]
-    temperature_by_options: std::collections::HashMap<String, f64>,
-}
 
 #[derive(Deserialize)]
 struct Request {
@@ -49,190 +33,197 @@ struct Decision {
     choice: usize,
     probability: f64,
     margin: f64,
+    /// Probabilities are in the same order as the input candidate list.
+    probabilities: Vec<f64>,
 }
 
-fn meaning(option: &str) -> &str {
-    match option {
-        "在" => "表示目前的動作、處所或時間",
-        "再" => "表示下一次、重複、接著",
-        "已" => "事情已經完成或發生",
-        "以" => "使用某種手段、依據或目的",
-        "做" => "執行、從事或製作某件事",
-        "作" => "創作、作為或形成",
-        "的" => "修飾名詞或表明所屬",
-        "得" => "描述動作完成的程度或結果",
-        "地" => "修飾後面動作的方式",
-        "部署" => "安排軟體、系統或資源到執行環境",
-        "部屬" => "受上級管轄的人員",
-        _ => option,
+fn candidate_distribution(scores: &[f32], valid: &[bool]) -> Result<Vec<f64>> {
+    if scores.len() != valid.len() || !valid.first().copied().unwrap_or(false) {
+        return Err("Original candidate cannot be scored".into());
     }
+    let max = scores
+        .iter()
+        .zip(valid)
+        .filter(|(_, valid)| **valid)
+        .map(|(&score, _)| score)
+        .fold(f32::NEG_INFINITY, f32::max);
+    if !max.is_finite()
+        || scores
+            .iter()
+            .zip(valid)
+            .any(|(score, valid)| *valid && !score.is_finite())
+    {
+        return Err("Invalid masked scores".into());
+    }
+    let mut probabilities: Vec<f64> = scores
+        .iter()
+        .zip(valid)
+        .map(|(&score, &valid)| {
+            if valid {
+                f64::from(score - max).exp()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = probabilities.iter().sum();
+    for probability in &mut probabilities {
+        *probability /= total;
+    }
+    Ok(probabilities)
 }
 
 struct Ranker {
-    config: ModelConfig,
+    model: BertForMaskedLM,
     tokenizer: Tokenizer,
-    session: Session,
+    device: Device,
+    cls: u32,
+    sep: u32,
+    mask: u32,
+    unk: u32,
+    max_len: usize,
 }
 
 impl Ranker {
-    fn load(model: &Path, env: &ort::environment::Environment) -> Result<Self> {
-        let config: ModelConfig =
-            serde_json::from_slice(&std::fs::read(model.join("edgejev.json"))?)?;
-        if config.backend != "laya"
-            || config.runtime != "onnx"
-            || config.onnx_file != "model.onnx"
-            || config.max_len != 1024
-            || config.head_max_len != 256
-            || config.temperature.is_empty()
-        {
-            return Err("Unsupported Laya model configuration".into());
-        }
-        let tokenizer = Tokenizer::from_file(model.join("tokenizer.json"))
-            .map_err(|error| error.to_string())?;
-        let session = Session::builder(env)?
-            .with_execution_providers([ep::CPU::default()
-                .with_arena_allocator(true)
-                .build()
-                .error_on_failure()])?
-            .with_intra_threads(4)?
-            .with_inter_threads(1)?
-            .with_parallel_execution(false)?
-            .with_optimization_level(GraphOptimizationLevel::All)?
-            .with_intra_op_spinning(false)?
-            .with_inter_op_spinning(false)?
-            .commit_from_file(model.join(&config.onnx_file))?;
+    fn load(directory: &Path) -> Result<Self> {
+        let config: Config =
+            serde_json::from_slice(&std::fs::read(directory.join("config.json"))?)?;
+        let vocab = directory.join("vocab.txt");
+        let wordpiece = WordPiece::from_file(vocab.to_str().ok_or("Invalid vocabulary path")?)
+            .unk_token("[UNK]".to_owned())
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut tokenizer = Tokenizer::new(wordpiece);
+        // Standard uncased BertTokenizerFast normalization and Chinese
+        // character splitting, using the CKIP checkpoint's own vocabulary.
+        tokenizer
+            .with_normalizer(Some(BertNormalizer::new(true, true, None, true)))
+            .map_err(|e| e.to_string())?;
+        tokenizer.with_pre_tokenizer(Some(BertPreTokenizer));
+        let token = |name| {
+            tokenizer
+                .token_to_id(name)
+                .ok_or("Missing BERT special token")
+        };
+        let (cls, sep, mask, unk) = (
+            token("[CLS]")?,
+            token("[SEP]")?,
+            token("[MASK]")?,
+            token("[UNK]")?,
+        );
+        let device = Device::new_metal(0)?;
+        // Candle's BERT attention mask uses f32::MIN; keep f32 arithmetic to
+        // avoid converting that sentinel to negative infinity in fp16.
+        let weights =
+            VarBuilder::from_pth(directory.join("pytorch_model.bin"), DType::F32, &device)?;
+        let model = BertForMaskedLM::load(weights, &config)?;
         Ok(Self {
-            config,
+            model,
             tokenizer,
-            session,
+            device,
+            cls,
+            sep,
+            mask,
+            unk,
+            max_len: config.max_position_embeddings,
         })
     }
 
-    fn encode(&self, text: &str) -> Result<Vec<i64>> {
-        let sanitized = text.replace(&self.config.mask_token, " ");
-        let encoded = self
+    fn context_ids(&self, text: &str) -> Result<Vec<u32>> {
+        let encoding = self
             .tokenizer
-            .encode(sanitized, false)
-            .map_err(|error| error.to_string())?;
-        Ok(encoded.get_ids().iter().map(|&id| i64::from(id)).collect())
+            .encode(text, false)
+            .map_err(|e| e.to_string())?;
+        Ok(encoding.get_ids().to_vec())
     }
 
-    // Layout: [CLS] choice instruction [SEP] [MASK] option ... [SEP]
-    // context [SEP]. Keep EdgeJev's head and per-option token budgets.
-    fn inputs(&self, request: &Request) -> Result<(Vec<i64>, Vec<i64>)> {
-        let cfg = &self.config;
-        let mut head = self.encode(&format!("choice question: {PROMPT}"))?;
-        let mut options = Vec::with_capacity(request.options.len());
-        for option in &request.options {
-            let mut ids = vec![cfg.mask_id];
-            ids.extend(
-                self.encode(&format!(" {option}: {}", meaning(option)))?
-                    .into_iter()
-                    .take(48),
-            );
-            options.push(ids);
-        }
-        let mut budget = cfg
-            .head_max_len
-            .saturating_sub(options.iter().map(Vec::len).sum());
-        if budget < 16 {
-            let per = ((cfg.head_max_len - 16) / options.len()).max(4);
-            for option in &mut options {
-                option.truncate(per);
-            }
-            budget = cfg
-                .head_max_len
-                .saturating_sub(options.iter().map(Vec::len).sum());
-        }
-        head.truncate(budget.max(8));
-        let mut ids = vec![cfg.cls_id];
-        ids.extend(head);
-        ids.push(cfg.sep_id);
-        let mut markers = Vec::with_capacity(options.len());
-        for option in options {
-            markers.push(ids.len() as i64);
-            ids.extend(option);
-        }
-        ids.push(cfg.sep_id);
-        let state = format!("{}＿{}", request.left, request.right);
-        let room = cfg.max_len.saturating_sub(ids.len() + 1);
-        ids.extend(self.encode(&state)?.into_iter().take(room));
-        ids.push(cfg.sep_id);
-        if ids.len() > cfg.max_len {
-            ids.truncate(cfg.max_len);
-        }
-        if markers.iter().any(|&index| index as usize >= ids.len()) {
-            return Err("Option markers out of bounds".into());
-        }
-        Ok((ids, markers))
+    fn candidate_ids(&self, text: &str) -> Option<Vec<u32>> {
+        text.chars()
+            .map(|character| {
+                self.tokenizer
+                    .token_to_id(&character.to_string())
+                    .filter(|id| *id != self.unk)
+            })
+            .collect()
     }
 
-    fn choose(&mut self, request: Request) -> Result<Decision> {
+    fn choose(&self, request: Request) -> Result<Decision> {
+        let count = request.options.len();
+        let length = request
+            .options
+            .first()
+            .map_or(0, |text| text.chars().count());
         if request.left.chars().count() > 48
             || request.right.chars().count() > 48
-            || !(2..=6).contains(&request.options.len())
+            || !(2..=6).contains(&count)
+            || !(1..=4).contains(&length)
             || request
                 .options
                 .iter()
-                .any(|opt| !(1..=4).contains(&opt.chars().count()))
-            || request.options.iter().collect::<HashSet<_>>().len() != request.options.len()
+                .any(|option| option.chars().count() != length)
+            || request.options.iter().collect::<HashSet<_>>().len() != count
         {
-            return Err("Invalid request".into());
+            return Err("Invalid candidate request".into());
         }
-        let count = request.options.len();
-        let (ids, markers) = self.inputs(&request)?;
-        let len = ids.len();
-        let outputs = self.session.run(ort::inputs! {
-            "input_ids" => Tensor::from_array(([1, len], ids))?,
-            "attention_mask" => Tensor::from_array(([1, len], vec![1_i64; len]))?,
-            "marker_pos" => Tensor::from_array(([1, count], markers))?,
-            "marker_mask" => Tensor::from_array(([1, count], vec![true; count]))?,
-            "qtype" => Tensor::from_array(([1], vec![0_i64]))?
-        })?;
-        let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
-        let logits = values.get(..count).ok_or("Invalid model output")?;
-        if logits.iter().any(|v| !v.is_finite()) {
-            return Err("Non-finite logits".into());
-        }
-        let bucket = if count <= 2 {
-            "choice:2"
-        } else if count <= 5 {
-            "choice:3-5"
-        } else {
-            "choice:6-10"
-        };
-        let temperature = self
-            .config
-            .temperature_by_options
-            .get(bucket)
-            .copied()
-            .unwrap_or(self.config.temperature[0])
-            .max(0.001) as f32;
-        let max = logits
+        let candidates: Vec<_> = request
+            .options
             .iter()
-            .map(|&v| v / temperature)
-            .fold(f32::NEG_INFINITY, f32::max);
-        let weights: Vec<f32> = logits
-            .iter()
-            .map(|&v| (v / temperature - max).exp())
+            .map(|option| self.candidate_ids(option))
             .collect();
-        let total: f32 = weights.iter().sum();
-        let probabilities: Vec<f64> = weights.iter().map(|&w| f64::from(w / total)).collect();
-        // Match NumPy argmax: the first option wins a tie.
+        let valid: Vec<bool> = candidates.iter().map(Option::is_some).collect();
+        if !valid[0] {
+            return Err("Original candidate is outside the CKIP vocabulary".into());
+        }
+
+        let left = self.context_ids(&request.left)?;
+        let right = self.context_ids(&request.right)?;
+        let mut ids = Vec::with_capacity(left.len() + length + right.len() + 2);
+        ids.push(self.cls);
+        ids.extend(left);
+        let start = ids.len();
+        ids.extend(std::iter::repeat_n(self.mask, length));
+        ids.extend(right);
+        ids.push(self.sep);
+        if ids.len() > self.max_len {
+            return Err("Context exceeds BERT position limit".into());
+        }
+        let token_types = Tensor::zeros((1, ids.len()), DType::U32, &self.device)?;
+        let input = Tensor::new(ids.as_slice(), &self.device)?.unsqueeze(0)?;
+        // One forward pass supplies all target-mask vocabulary logits.
+        let logits = self.model.forward(&input, &token_types, None)?;
+        let masked = logits
+            .narrow(1, start, length)?
+            .squeeze(0)?
+            .to_dtype(DType::F32)?;
+        let token_scores = if length == 1 {
+            masked
+        } else {
+            candle_nn::ops::log_softmax(&masked, D::Minus1)?
+        };
+        // Gather the candidate token at each mask position, then add the
+        // positional log-probabilities for multi-character words.
+        let mut gather_ids = Vec::with_capacity(length * count);
+        for position in 0..length {
+            for candidate in &candidates {
+                gather_ids.push(candidate.as_ref().map_or(self.unk, |ids| ids[position]));
+            }
+        }
+        let indices = Tensor::from_vec(gather_ids, (length, count), &self.device)?;
+        let scores = token_scores.gather(&indices, 1)?.sum(0)?.to_vec1::<f32>()?;
+        let probabilities = candidate_distribution(&scores, &valid)?;
         let mut choice = 0;
         for i in 1..count {
             if probabilities[i] > probabilities[choice] {
                 choice = i;
             }
         }
-        let round = |value: f64| (value * 10000.0).round() / 10000.0;
-        let probability = round(probabilities[choice]);
-        let original = round(probabilities[0]);
+        let probability = probabilities[choice];
         Ok(Decision {
             revision: request.revision,
             choice,
             probability,
-            margin: (probability - original).max(0.0),
+            margin: (probability - probabilities[0]).max(0.0),
+            probabilities,
         })
     }
 }
@@ -245,34 +236,29 @@ fn send(output: &mut impl Write, value: &impl Serialize) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let model = std::env::args_os()
+    let directory = std::env::args_os()
         .nth(1)
         .ok_or("Missing model directory")?;
-    let executable = std::env::current_exe()?;
-    let library = executable
-        .parent()
-        .ok_or("Missing executable directory")?
-        .join("libonnxruntime.dylib");
-    let env = ort::init_from(library)?.with_telemetry(false).build()?;
-    let mut ranker = Ranker::load(Path::new(&model), &env)?;
-    // Initialize CPU kernels before reporting readiness. These fixed
-    // synthetic requests never contain data from the user's input.
-    for options in [vec!["在", "再"], vec!["次", "賜", "廁", "刺", "伺", "莿"]] {
-        ranker.choose(Request {
-            revision: 0,
-            left: "本機模型".to_owned(),
-            right: "測試".to_owned(),
-            options: options.into_iter().map(str::to_owned).collect(),
-        })?;
-    }
-
-    let input = io::stdin();
+    let ranker = Ranker::load(Path::new(&directory))?;
+    // Fixed synthetic inputs initialize the GPU kernels before the ready handshake.
+    ranker.choose(Request {
+        revision: 0,
+        left: "我".to_owned(),
+        right: "寫程式".to_owned(),
+        options: vec!["在".to_owned(), "再".to_owned()],
+    })?;
+    ranker.choose(Request {
+        revision: 0,
+        left: "今天".to_owned(),
+        right: "完成工作".to_owned(),
+        options: vec!["必須".to_owned(), "必需".to_owned()],
+    })?;
     let mut output = io::stdout().lock();
     send(
         &mut output,
-        &serde_json::json!({"ready": true, "provider": "CPUExecutionProvider"}),
+        &serde_json::json!({"ready":true,"provider":"CandleMetal","model":"ckiplab/bert-base-chinese"}),
     )?;
-    for line in input.lock().lines() {
+    for line in io::stdin().lock().lines() {
         let line = line?;
         let result = if line.len() <= 8192 {
             serde_json::from_str::<Request>(&line)
@@ -285,7 +271,7 @@ fn run() -> Result<()> {
             Ok(decision) => send(&mut output, &decision)?,
             Err(_) => send(
                 &mut output,
-                &serde_json::json!({"error": "Inference failed"}),
+                &serde_json::json!({"error":"Inference failed"}),
             )?,
         }
     }
@@ -293,8 +279,47 @@ fn run() -> Result<()> {
 }
 
 fn main() {
-    if run().is_err() {
-        eprintln!("EasySmartInput AI CPU worker failed to initialize or communicate.");
+    if let Err(error) = run() {
+        eprintln!("EasySmartInput CKIP MLM worker failed: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn softmax_is_restricted_to_candidates() {
+        let probabilities =
+            candidate_distribution(&[2.0, 1.0, 100.0], &[true, true, false]).unwrap();
+        assert!((probabilities[0] - 0.7310586).abs() < 1e-6);
+        assert_eq!(probabilities[2], 0.0);
+        assert!((probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-10);
+    }
+
+    #[test]
+    #[ignore = "Run with ESI_CKIP_MODEL pointing to the verified official checkpoint"]
+    fn ckiplab_metal_single_and_multi_character_choices() {
+        let directory = std::env::var("ESI_CKIP_MODEL").expect("Missing model directory");
+        let ranker = Ranker::load(Path::new(&directory)).unwrap();
+        for (left, right, options, expected) in [
+            ("我", "寫程式", ["在", "再"], 0),
+            ("請", "試一次", ["在", "再"], 1),
+            ("今天", "完成這項工作", ["必須", "必需"], 0),
+            ("食物是生活的", "品", ["必須", "必需"], 1),
+        ] {
+            let decision = ranker
+                .choose(Request {
+                    revision: 1,
+                    left: left.into(),
+                    right: right.into(),
+                    options: options.into_iter().map(str::to_owned).collect(),
+                })
+                .unwrap();
+            println!("{left}＿{right}: {:?}", decision.probabilities);
+            assert_eq!(decision.choice, expected, "{left}＿{right}");
+            assert!((decision.probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-10);
+        }
     }
 }

@@ -45,7 +45,7 @@ for localization in "$ROOT/macos/Resources/"*.lproj; do
 done
 if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 ]]; then
     mkdir -p "$APP/Contents/Resources/LocalAI"
-    ditto "$ROOT/.cache/ai/helper-rust/EasySmartInputAI" "$APP/Contents/Resources/LocalAI/EasySmartInputAI"
+    ditto "$ROOT/.cache/ai/helper-mlm/EasySmartInputAI" "$APP/Contents/Resources/LocalAI/EasySmartInputAI"
 fi
 cp "$ROOT/resources/english-terms.txt" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 cp "$ROOT/resources/dictionaries/manifest.json" "$ROOT/resources/dictionaries/compiler.Cargo.lock" "$ROOT/resources/dictionaries/developer.csv" "$APP/Contents/Resources/dictionaries/"

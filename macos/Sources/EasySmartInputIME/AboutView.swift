@@ -20,44 +20,56 @@ struct AboutView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("關於 EasySmartInput").font(.title2.weight(.semibold))
             VStack(spacing: 10) {
                 if let icon {
                     Image(nsImage: icon).resizable().interpolation(.high)
-                        .frame(width: 108, height: 108).accessibilityHidden(true)
+                        .frame(width: 80, height: 80).accessibilityHidden(true)
                 }
                 Text("EasySmartInput").font(.system(size: 26, weight: .semibold))
                 Text("macOS 注音與英文混合輸入法").foregroundStyle(.secondary)
-            }.frame(maxWidth: .infinity).padding(.vertical, 12)
-            GroupBox("版本資訊") {
-                VStack(spacing: 12) {
-                    HStack {
-                        Text("版本").foregroundStyle(.secondary)
-                        Spacer()
-                        Text(version).monospacedDigit().textSelection(.enabled)
-                    }
-                    HStack {
-                        Text("組建編號").foregroundStyle(.secondary)
-                        Spacer()
-                        Text(build).monospacedDigit().textSelection(.enabled)
-                    }
-                }.padding(12)
-            }
-            GroupBox("軟體更新") {
+            }.frame(maxWidth: .infinity).padding(.vertical, 4)
+            GroupBox("版本資訊與更新") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Toggle("自動檢查更新", isOn: $updates.automaticChecks)
-                    Text(updates.status).font(.callout).foregroundStyle(.secondary)
-                    if updates.busy { ProgressView().controlSize(.small) }
-                    HStack {
-                        Button("檢查更新") { updates.check(manual: true) }
-                            .disabled(updates.busy)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("目前版本").font(.caption).foregroundStyle(.secondary)
+                            Text("v" + version)
+                                .font(.title3.weight(.semibold)).monospacedDigit().textSelection(.enabled)
+                            Text("組建編號 " + build)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        Spacer()
+                        Button {
+                            updates.check(manual: true)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if updates.busy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                Text(updates.busy ? "檢查中…" : "檢查更新")
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(updates.busy)
+                        .accessibilityLabel("手動檢查更新")
+                    }
+                    Divider()
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(updates.status)
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
                         if let update = updates.available {
                             Link("前往 Release 下載", destination: update.releaseURL)
                         }
                     }
-                }.padding(12)
-                  .frame(maxWidth: .infinity, alignment: .leading)
+                    Toggle("自動檢查更新", isOn: $updates.automaticChecks)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("讓注音與英文自然接續，搭配標點模式、快捷片語、候選詞置頂與個人化設定，協助日常輸入與開發工作。")
                 .foregroundStyle(.secondary)

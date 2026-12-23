@@ -1587,13 +1587,14 @@ impl Engine {
                 && request.left.chars().count() >= 3
                 && probability >= 0.90
                 && margin >= 0.35);
+        // Conservative thresholds for the native Metal model.
+        let threshold = if label.chars().count() == 1 {
+            0.90
+        } else {
+            0.85
+        };
         let kind = if choice != 0
-            && probability
-                >= if label.chars().count() == 1 {
-                    0.90
-                } else {
-                    0.85
-                }
+            && probability >= threshold
             && margin >= 0.25
             && previous != *label
             && has_context

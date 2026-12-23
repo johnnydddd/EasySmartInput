@@ -32,6 +32,7 @@ public final class SessionCoordinator {
     public var aiStatusText: String {
         guard preferences.aiCandidateRankingEnabled else { return "AI 已停用" }
         guard LocalAIWorker.shared.isAvailable else { return "AI 模型未下載" }
+        if LocalAIWorker.shared.startupFailed { return "AI 運算模式啟動失敗" }
         if aiIsEvaluating { return "AI 判斷中" }
         return LocalAIWorker.shared.isReady ? "AI 就緒" : "AI 載入中"
     }

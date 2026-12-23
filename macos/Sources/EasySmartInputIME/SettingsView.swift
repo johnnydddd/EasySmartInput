@@ -111,10 +111,12 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             GroupBox("本機模型") {
                 VStack(alignment: .leading, spacing: 10) {
-                    LabeledContent("模型", value: "Laya Multilingual")
-                    LabeledContent("推論框架", value: "Rust / ort · ONNX INT8")
-                    LabeledContent("推論裝置", value: "CPU")
-                    LabeledContent("下載大小", value: "252 MB")
+                    LabeledContent("模型", value: "CKIP BERT（繁體中文）")
+                    LabeledContent("推論框架", value: "Rust / Candle · MLM")
+                    LabeledContent("推論裝置", value: "Metal GPU")
+                    Text("使用語境遮罩模型（MLM）直接評分候選字詞。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("下載大小", value: "約 409 MB")
                     switch aiModel.status {
                     case .notInstalled:
                         LabeledContent("狀態", value: "尚未下載")
@@ -130,7 +132,13 @@ struct SettingsView: View {
                         ProgressView().controlSize(.small)
                         Button("取消安裝") { model.setAIEnabled(false) }
                     case .installed:
-                        LabeledContent("狀態", value: model.preferences.aiCandidateRankingEnabled ? "已安裝・已啟用" : "已安裝・已停用")
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let state = !model.preferences.aiCandidateRankingEnabled ? "已安裝・已停用"
+                                : LocalAIWorker.shared.startupFailed ? "運算模式啟動失敗"
+                                : LocalAIWorker.shared.isReady ? "已就緒・Metal"
+                                : "正在載入・Metal"
+                            LabeledContent("狀態", value: state)
+                        }
                         Button("移除模型", role: .destructive) { model.removeAIModel() }
                     case .failed(let message):
                         LabeledContent("狀態", value: "模型下載失敗")
@@ -142,7 +150,7 @@ struct SettingsView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
-            Text("首次啟用時下載模型，完成後全程在本機 CPU 離線執行。移除模型後再次啟用將重新下載。")
+            Text("首次啟用時下載模型，完成後使用 Metal GPU 於本機離線執行。移除模型後再次啟用將重新下載。")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(24)
             .onAppear {

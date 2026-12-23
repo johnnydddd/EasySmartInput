@@ -29,12 +29,12 @@ enum PackagedInputCheck {
         let client = AILiveCheckClient()
         let coordinator = SessionCoordinator(engine: engine, client: client)
         coordinator.canUseLocalAI = { true }
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(30)
         while !LocalAIWorker.shared.isReady, Date() < deadline {
             try await Task.sleep(nanoseconds: 30_000_000)
         }
         guard coordinator.aiStatusText == "AI 就緒" else {
-            throw EasySmartInputError.engine("CPU worker did not become ready")
+            throw EasySmartInputError.engine("Metal worker did not become ready")
         }
         var sawEvaluation = false
         var notice: AiSelectionNotice?
@@ -57,7 +57,7 @@ enum PackagedInputCheck {
         guard sawEvaluation, sawTailDecision, let notice, notice.matches(client.marked) else {
             throw EasySmartInputError.engine("No visible AI decision event from live session")
         }
-        print("Live CPU AI status: ready → evaluating → " + notice.kind.rawValue + " (tail checked)")
+        print("Live Metal AI status: ready → evaluating → " + notice.kind.rawValue + " (tail checked)")
     }
 
     static func run() throws {
@@ -138,7 +138,7 @@ enum PackagedInputCheck {
             throw EasySmartInputError.engine("Middle candidate did not survive confirmation")
         }
         // A developer can explicitly supply a verified downloaded model for
-        // the CPU smoke test without adding weights to the app bundle.
+        // the Metal smoke test without adding weights to the app bundle.
         let localAI = resources.appendingPathComponent("LocalAI")
         let helper = localAI.appendingPathComponent("EasySmartInputAI/EasySmartInputAI")
         guard !FileManager.default.fileExists(atPath: localAI.appendingPathComponent("Model").path) else {
@@ -175,15 +175,16 @@ enum PackagedInputCheck {
             let lines = responseData.split(separator: 10)
             guard process.terminationStatus == 0, lines.count == 2,
                   let ready = try JSONSerialization.jsonObject(with: Data(lines[0])) as? [String: Any],
-                  ready["provider"] as? String == "CPUExecutionProvider" else {
-                throw EasySmartInputError.engine("Packaged model did not provide CPU inference")
+                  ready["provider"] as? String == "CandleMetal",
+                  ready["model"] as? String == "ckiplab/bert-base-chinese" else {
+                throw EasySmartInputError.engine("Packaged model did not provide Metal inference")
             }
             let result = try JSONDecoder().decode(AiRankingResult.self, from: Data(lines[1]))
             let corrected = try engine.handle(.applyAiRanking(result))
             guard corrected.commitText == nil,
                   let notice = corrected.aiSelectionNotice, notice.matches(corrected.preedit),
                   try engine.handle(.key(.enter)).commitText == corrected.preedit else {
-                throw EasySmartInputError.engine("CPU contextual correction failed")
+                throw EasySmartInputError.engine("Metal contextual correction failed")
             }
         }
     }

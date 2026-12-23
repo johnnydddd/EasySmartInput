@@ -15,7 +15,7 @@ public struct AiRankingResult: Codable, Sendable {
     public let margin: Double
 }
 
-/// A single private CPU process, shared by text sessions. All pipe I/O is
+/// A single private Metal process, shared by text sessions. All pipe I/O is
 /// serialized off the main thread, and a process can be terminated at any time.
 public final class LocalAIWorker: @unchecked Sendable {
     public static let shared = LocalAIWorker()
@@ -27,6 +27,7 @@ public final class LocalAIWorker: @unchecked Sendable {
     private var generation: UInt64 = 0
     private var busy = false
     private var ready = false
+    private var lastFailure: Date?
     private let resources: URL? = Bundle.main.resourceURL?.appendingPathComponent("LocalAI")
 
     public var hasRuntime: Bool {
@@ -44,8 +45,13 @@ public final class LocalAIWorker: @unchecked Sendable {
     }
 
 
-    public func stop() {
+    public var startupFailed: Bool {
         lock.lock()
+        defer { lock.unlock() }
+        return lastFailure != nil && !ready
+    }
+
+    private func resetWorker() {
         generation &+= 1
         if let process, process.isRunning { process.terminate() }
         process = nil
@@ -53,13 +59,19 @@ public final class LocalAIWorker: @unchecked Sendable {
         output = nil
         ready = false
         busy = false
-        lock.unlock()
+        lastFailure = nil
+    }
+
+    public func stop() {
+        lock.lock()
+        defer { lock.unlock() }
+        resetWorker()
     }
 
     public func warm() {
         guard isAvailable else { return }
         lock.lock()
-        guard !busy, !ready else { lock.unlock(); return }
+        guard !busy, !ready, lastFailure.map({ Date().timeIntervalSince($0) >= 10 }) ?? true else { lock.unlock(); return }
         busy = true
         let ticket = generation
         lock.unlock()
@@ -115,6 +127,7 @@ public final class LocalAIWorker: @unchecked Sendable {
             input = nil
             output = nil
             ready = false
+            lastFailure = Date()
         }
         lock.unlock()
     }
@@ -162,13 +175,14 @@ public final class LocalAIWorker: @unchecked Sendable {
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         output = stdout.fileHandleForReading
         lock.unlock()
-        let ready = try JSONSerialization.jsonObject(with: readLine(stdout.fileHandleForReading, timeout: 15000)) as? [String: Any]
-        guard ready?["ready"] as? Bool == true, ready?["provider"] as? String == "CPUExecutionProvider" else {
-            throw EasySmartInputError.engine("CPU model unavailable")
+        let ready = try JSONSerialization.jsonObject(with: readLine(stdout.fileHandleForReading, timeout: 30000)) as? [String: Any]
+        guard ready?["ready"] as? Bool == true, ready?["provider"] as? String == "CandleMetal",
+              ready?["model"] as? String == "ckiplab/bert-base-chinese" else {
+            throw EasySmartInputError.engine("Metal AI 無法啟動")
         }
         lock.lock()
         let valid = ticket == generation
-        if valid { self.ready = true }
+        if valid { self.ready = true; lastFailure = nil }
         lock.unlock()
         guard valid else { throw EasySmartInputError.engine("AI disabled") }
         return (stdin.fileHandleForWriting, stdout.fileHandleForReading)

@@ -22,10 +22,8 @@ Cargo.lock and the notices packaged by the release process.
 
 ## Local AI (optional)
 
-EdgeJev 0.3.2, Apache-2.0: https://github.com/yzfly/edgejev
+CKIP BERT (ckiplab/bert-base-chinese, revision efe27bb4a9373384e0120ffe1cf327714ceb61bf), GPL-3.0: https://huggingface.co/ckiplab/bert-base-chinese
 
-Laya Multilingual (convaiinnovations/laya-multilingual, revision d271d5625fc09acfb6e28398584275fdbec9134f), Apache-2.0: https://huggingface.co/convaiinnovations/laya-multilingual
-
-The development package includes the official ONNX Runtime 1.32.0 native library (MIT), the Rust ort binding (MIT OR Apache-2.0), Rust tokenizers (Apache-2.0), and a native Rust helper implementing the EdgeJev choice input layout (Apache-2.0 attribution included). The Python reference implementation is used for development comparisons and is not packaged. Enabling AI downloads a versioned CPU ONNX INT8 conversion and tokenizer from https://github.com/cyqlelabs/factor/releases/tag/model-laya-multilingual-int8-v1. Its archive and extracted files are SHA-256 pinned. ONNX Runtime LICENSE and ThirdPartyNotices and the EdgeJev license notice are included in the native helper directory.
+The original model checkpoint is downloaded separately from its upstream repository on demand. All five checkpoint and tokenizer files are SHA-256 verified. The Rust inference helper uses Candle with Metal and the Tokenizers library; applicable licenses are included in the helper directory.
 
 Traditional Chinese orthography filtering uses OpenCC ver.1.1.9 STCharacters and STPhrases data (Apache-2.0), https://github.com/BYVoid/OpenCC/tree/ver.1.1.9/data/dictionary. License included in dictionaries/opencc/LICENSE.

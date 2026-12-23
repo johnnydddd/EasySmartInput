@@ -1,4 +1,4 @@
-"""Repeatable CPU smoke benchmark for semantically ambiguous Traditional Chinese."""
+"""Repeatable CKIP masked-language-model benchmark for semantically ambiguous Traditional Chinese."""
 import json
 import statistics
 import subprocess
@@ -34,6 +34,8 @@ CASES = [
     ("請先", "程式碼再提交", ["撰寫", "轉寫"], "撰寫"),
     ("使用者", "頁面後點選確認", ["開啟", "開起"], "開啟"),
     ("我在測試智慧輸入自動選字功", "", ["能", "薴", "儜", "膿", "嬣", "癑"], "能"),
+    ("今天", "完成這項工作", ["必須", "必需"], "必須"),
+    ("食物是生活的", "品", ["必須", "必需"], "必需"),
 
 ]
 
@@ -41,7 +43,7 @@ def run(helper, model):
     process = subprocess.Popen([helper, model], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     try:
         ready = json.loads(process.stdout.readline())
-        assert ready["provider"] == "CPUExecutionProvider"
+        assert ready["provider"] == "CandleMetal"
         timings, correct, changed, incorrect, baseline = [], 0, 0, 0, 0
         for index, (left, right, options, expected) in enumerate(CASES):
             # Alternate candidate order for the original cases; the final eight
