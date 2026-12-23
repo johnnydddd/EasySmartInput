@@ -1,0 +1,216 @@
+import Foundation
+
+public enum InputKey: String, Encodable {
+    case character, literal, space, enter, backspace, escape, tab, left, right, up, down
+    case pageUp = "page_up", pageDown = "page_down"
+}
+public enum InputMode: String, Codable {
+    case mixed, english
+}
+public enum PunctuationWidth: String, Codable {
+    case half, full
+}
+public enum CandidateOrientation: String, Codable {
+    case vertical, horizontal
+}
+public struct InputPreferences: Codable, Equatable {
+    public var punctuationWidth: PunctuationWidth
+    public var aiCandidateRankingEnabled: Bool
+    public var snippetsEnabled: Bool
+    public var showModeHint: Bool
+    public var modeHintDurationMs: Int
+    public var candidateFontSize: Int
+    public var candidatePageSize: Int
+    public var candidateOrientation: CandidateOrientation
+    public var shortcuts: ShortcutPreferences
+    public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true,
+                showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
+                candidateFontSize: Int = 15, candidatePageSize: Int = 8,
+                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(), aiCandidateRankingEnabled: Bool = false) {
+        self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
+        self.aiCandidateRankingEnabled = aiCandidateRankingEnabled
+        self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
+        self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
+        self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
+    }
+    private enum CodingKeys: String, CodingKey {
+        case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
+        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = Self()
+        punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
+        aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
+        snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
+        showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
+        modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
+        candidateFontSize = try values.decodeIfPresent(Int.self, forKey: .candidateFontSize) ?? defaults.candidateFontSize
+        candidatePageSize = try values.decodeIfPresent(Int.self, forKey: .candidatePageSize) ?? defaults.candidatePageSize
+        candidateOrientation = try values.decodeIfPresent(CandidateOrientation.self, forKey: .candidateOrientation) ?? defaults.candidateOrientation
+        shortcuts = try values.decodeIfPresent(ShortcutPreferences.self, forKey: .shortcuts) ?? defaults.shortcuts
+    }
+    public var validationError: String? {
+        guard (500...3000).contains(modeHintDurationMs), (12...32).contains(candidateFontSize),
+              (3...12).contains(candidatePageSize) else { return "提示時間、候選字大小或每頁數量超出範圍" }
+        return shortcuts.validationError
+    }
+}
+public struct TextSnippet: Codable, Equatable, Identifiable {
+    public var trigger: String
+    public var expansion: String
+    public var id: String { trigger }
+    public init(trigger: String, expansion: String) { self.trigger = trigger; self.expansion = expansion }
+}
+public struct Modifiers: Encodable {
+    public var shift: Bool, command: Bool, control: Bool, option: Bool
+    public init(shift: Bool = false, command: Bool = false, control: Bool = false, option: Bool = false) {
+        self.shift = shift; self.command = command; self.control = control; self.option = option
+    }
+}
+public struct InputEvent: Encodable {
+    let type: String
+    var key: InputKey?
+    var text: String?
+    var modifiers: Modifiers?
+    var index: Int?
+    var term: String?
+    var preferences: InputPreferences?
+    var trigger: String?
+    var expansion: String?
+    var reading: String?
+    var pinned: Bool?
+    var path: String?
+    var revision: UInt64?
+    var choice: Int?
+    var probability: Double?
+    var margin: Double?
+    public static func key(_ key: InputKey, text: String = "", modifiers: Modifiers = .init()) -> Self {
+        var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
+    }
+    public static let getAiRequest = Self(type: "get_ai_request")
+    public static let getAiTailRequest = Self(type: "get_ai_tail_request")
+    public static func applyAiRanking(_ result: AiRankingResult) -> Self {
+        var event = Self(type: "apply_ai_ranking")
+        event.revision = result.revision; event.choice = result.choice
+        event.probability = result.probability; event.margin = result.margin
+        return event
+    }
+    public static let commit = Self(type: "commit")
+    public static let reset = Self(type: "reset")
+    public static let toggleInputMode = Self(type: "toggle_input_mode")
+    public static let listEnglishTerms = Self(type: "list_english_terms")
+    public static let getSettings = Self(type: "get_settings")
+    public static let getPreferences = Self(type: "get_preferences")
+    public static let getBackup = Self(type: "get_backup")
+    public static func importBackup(_ path: String) -> Self { var e = Self(type: "import_backup"); e.path = path; return e }
+    public static func setPinnedCandidate(_ candidate: PinnedCandidate, pinned: Bool) -> Self {
+        var e = Self(type: "set_pinned_candidate"); e.reading = candidate.reading; e.text = candidate.text; e.pinned = pinned; return e
+    }
+    public static func highlightCandidate(_ index: Int) -> Self { var e = Self(type: "highlight_candidate"); e.index = index; return e }
+    public static func updatePreferences(_ preferences: InputPreferences) -> Self {
+        var e = Self(type: "update_preferences"); e.preferences = preferences; return e
+    }
+    public static func upsertSnippet(_ snippet: TextSnippet) -> Self {
+        var e = Self(type: "upsert_snippet"); e.trigger = snippet.trigger; e.expansion = snippet.expansion; return e
+    }
+    public static func removeSnippet(_ trigger: String) -> Self { var e = Self(type: "remove_snippet"); e.trigger = trigger; return e }
+    public static func confirmSnippet(_ trigger: String) -> Self { var e = Self(type: "confirm_snippet"); e.trigger = trigger; return e }
+    public static func selectCandidate(_ index: Int) -> Self { var e = Self(type: "select_candidate"); e.index = index; return e }
+    public static func addEnglishTerm(_ term: String) -> Self { var e = Self(type: "add_english_term"); e.term = term; return e }
+    public static func removeEnglishTerm(_ term: String) -> Self { var e = Self(type: "remove_english_term"); e.term = term; return e }
+}
+struct EventRequest: Encodable { let version = 1; let event: InputEvent }
+
+public struct Candidate: Codable {
+    public let text: String
+    public let displayText: String?
+    public let kind: String
+    public let isPinned: Bool
+    public init(text: String, kind: String, isPinned: Bool = false, displayText: String? = nil) {
+        self.text = text; self.displayText = displayText; self.kind = kind; self.isPinned = isPinned
+    }
+    public var menuTitle: String {
+        kind == "raw" ? "原文" : (displayText ?? text)
+    }
+    private enum CodingKeys: String, CodingKey { case text, displayText, kind, isPinned }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+        displayText = try values.decodeIfPresent(String.self, forKey: .displayText)
+        kind = try values.decode(String.self, forKey: .kind)
+        isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
+}
+public struct SelectionUtf16: Codable {
+    public var location: Int, length: Int
+    public init(location: Int, length: Int) { self.location = location; self.length = length }
+}
+public enum AiSelectionKind: String, Codable {
+    case selected, confirmed, retained
+}
+public struct AiSelectionNotice: Codable {
+    public let kind: AiSelectionKind
+    public let text: String
+    public let rangeUtf16: SelectionUtf16
+    public init(text: String, rangeUtf16: SelectionUtf16, kind: AiSelectionKind = .selected) {
+        self.kind = kind
+        self.text = text
+        self.rangeUtf16 = rangeUtf16
+    }
+    public var range: NSRange {
+        NSRange(location: rangeUtf16.location, length: rangeUtf16.length)
+    }
+    public func matches(_ preedit: String) -> Bool {
+        let count = preedit.utf16.count
+        guard rangeUtf16.location >= 0, rangeUtf16.location <= count,
+              rangeUtf16.length > 0, rangeUtf16.length <= count - rangeUtf16.location else { return false }
+        return (preedit as NSString).substring(with: range) == text
+    }
+}
+
+public struct EngineResponse: Codable {
+    public var version: Int
+    public var inputMode: InputMode = .mixed
+    public var handled: Bool
+    public var commitText: String?
+    public var preedit: String
+    public var selectionUtf16: SelectionUtf16
+    public var candidates: [Candidate]
+    public var candidatesVisible: Bool
+    public var selectedIndex: Int?
+    public var englishTerms: [String]?
+    public var preferences: InputPreferences?
+    public var snippets: [TextSnippet]?
+    public var snippetSuggestion: TextSnippet?
+    public var candidateReading: String?
+    public var pinnedCandidates: [PinnedCandidate]?
+    public var backup: BackupDocument?
+    public var error: String?
+    public var aiRankingRequest: AiRankingRequest?
+    public var aiSelectionNotice: AiSelectionNotice?
+    public static var empty: Self {
+        Self(version: 1, handled: false, preedit: "", selectionUtf16: .init(location: 0, length: 0),
+             candidates: [], candidatesVisible: false)
+    }
+    public func validate() throws {
+        let range = selectionUtf16
+        guard version == 1, range.location >= 0, range.length >= 0,
+              range.location <= preedit.utf16.count,
+              range.length <= preedit.utf16.count - range.location else {
+            throw EasySmartInputError.engine("Invalid response version or UTF-16 range")
+        }
+        if let notice = aiSelectionNotice, !notice.matches(preedit) {
+            throw EasySmartInputError.engine("Invalid AI selection notice")
+        }
+        if let index = selectedIndex, !candidates.indices.contains(index) {
+            throw EasySmartInputError.engine("Invalid candidate index")
+        }
+    }
+}
+public enum EasySmartInputError: LocalizedError {
+    case engine(String)
+    public var errorDescription: String? {
+        switch self { case .engine(let message): return message }
+    }
+}

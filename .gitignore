@@ -5,8 +5,9 @@
 /.cache/
 /macos/.build/
 /macos/.swiftpm/
-/macos/Sources/QuickInputBridge/NativeLibraryFingerprint.swift
+/macos/Sources/EasySmartInputBridge/NativeLibraryFingerprint.swift
 /resources/dictionaries/generated/
 .DS_Store
 
 __pycache__/
+/docs/

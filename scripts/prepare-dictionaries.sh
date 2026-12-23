@@ -7,7 +7,7 @@ CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 EXTRA="$ROOT/resources/dictionaries/developer.csv"
 EXTRA_HASH="$(shasum -a 256 "$EXTRA" | cut -d ' ' -f 1)"
 mkdir -p "$CACHE" "$OUT"
-if [[ -f "$OUT/checksums.sha256" && -f "$OUT/developer.sha256" && "$(<"$OUT/developer.sha256")" == "$EXTRA_HASH" ]] && (cd "$OUT" && shasum -a 256 -c checksums.sha256 >/dev/null 2>&1); then
+if [[ -s "$OUT/ai-phrase-characters.txt" && -f "$OUT/checksums.sha256" && -f "$OUT/developer.sha256" && "$(<"$OUT/developer.sha256")" == "$EXTRA_HASH" ]] && (cd "$OUT" && shasum -a 256 -c checksums.sha256 >/dev/null 2>&1); then
     printf 'Verified bundled dictionaries.\n'
     exit 0
 fi
@@ -30,6 +30,22 @@ awk '1' "$BASE/tsi.csv" "$EXTRA" > "$CACHE/combined-tsi.csv"
 "$CLI" init-database --csv -t trie "$CACHE/combined-tsi.csv" "$OUT/tsi.dat"
 cp "$CACHE/libchewing-data/misc/swkb.dat" "$CACHE/libchewing-data/misc/symbols.dat" "$OUT/"
 cp "$CACHE/libchewing/COPYING" "$OUT/COPYING.LGPL-2.1"
+# AI may propose characters that actually occur in a multi-character word
+# in the pinned Taiwanese phrase corpus. Singleton-only dictionary entries
+# remain available for manual selection.
+python3 - "$CACHE/combined-tsi.csv" "$OUT/ai-phrase-characters.txt" <<'PYDATA'
+import csv
+import sys
+characters = set()
+with open(sys.argv[1], encoding="utf-8", newline="") as source:
+    for row in csv.reader(source):
+        if len(row) >= 3 and not row[0].startswith("#") and len(row[0]) >= 2:
+            characters.update(c for c in row[0] if
+                0x3400 <= ord(c) <= 0x4DBF or 0x4E00 <= ord(c) <= 0x9FFF
+                or 0xF900 <= ord(c) <= 0xFAFF or 0x20000 <= ord(c) <= 0x323AF)
+with open(sys.argv[2], "w", encoding="utf-8") as output:
+    output.write("".join(sorted(characters)) + "\n")
+PYDATA
 echo "$EXTRA_HASH" > "$OUT/developer.sha256"
-(cd "$OUT" && shasum -a 256 developer.sha256 word.dat tsi.dat swkb.dat symbols.dat > checksums.sha256)
+(cd "$OUT" && shasum -a 256 developer.sha256 word.dat tsi.dat swkb.dat symbols.dat ai-phrase-characters.txt > checksums.sha256)
 printf 'Prepared chewing dictionaries with developer vocabulary.\n'

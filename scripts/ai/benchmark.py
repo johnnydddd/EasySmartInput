@@ -26,6 +26,15 @@ CASES = [
     ("我們", "一個測試", ["做", "作"], "做"),
     ("這個畫面很", "之前的版本", ["像", "向"], "像"),
     ("請", "伺服器提出請求", ["像", "向"], "向"),
+    ("我在", "智慧", ["測試", "策試", "策士", "側視", "側室"], "測試"),
+    ("我在測試智慧輸入自動選", "功能", ["字", "自", "恣", "眥", "漬", "倳"], "字"),
+    ("我在測試智慧", "入", ["輸", "書", "梳", "紓", "舒", "疏"], "輸"),
+    ("使用 Python", "發後端 API", ["開", "揩", "楷"], "開"),
+    ("將資料儲存至", "庫", ["資料", "資寮", "姿料"], "資料"),
+    ("請先", "程式碼再提交", ["撰寫", "轉寫"], "撰寫"),
+    ("使用者", "頁面後點選確認", ["開啟", "開起"], "開啟"),
+    ("我在測試智慧輸入自動選字功", "", ["能", "薴", "儜", "膿", "嬣", "癑"], "能"),
+
 ]
 
 def run(helper, model):
@@ -35,8 +44,9 @@ def run(helper, model):
         assert ready["provider"] == "CPUExecutionProvider"
         timings, correct, changed, incorrect, baseline = [], 0, 0, 0, 0
         for index, (left, right, options, expected) in enumerate(CASES):
-            # Alternate candidate order to exercise both comparison directions.
-            if index % 2:
+            # Alternate candidate order for the original cases; the final eight
+            # cases start from a correct Taiwanese term to catch miscorrections.
+            if index < 20 and index % 2:
                 options = list(reversed(options))
             started = time.perf_counter()
             process.stdin.write(json.dumps({"revision": index, "left": left, "right": right, "options": options}, ensure_ascii=False) + "\n")
@@ -44,7 +54,7 @@ def run(helper, model):
             response = json.loads(process.stdout.readline())
             timings.append((time.perf_counter() - started) * 1000)
             candidate = options[response["choice"]]
-            applied = candidate if response["probability"] >= .85 and response["margin"] >= .25 else options[0]
+            applied = candidate if response["probability"] >= (.90 if len(candidate) == 1 else .85) and response["margin"] >= .25 else options[0]
             baseline += options[0] == expected
             correct += applied == expected
             changed += applied != options[0]

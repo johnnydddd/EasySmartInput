@@ -1,0 +1,5 @@
+module CEasySmartInput [system] {
+    header "include/easysmartinput.h"
+    link "easysmartinput_ffi"
+    export *
+}

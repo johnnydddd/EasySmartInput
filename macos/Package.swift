@@ -6,23 +6,23 @@ let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingL
 let package = Package(
     name: "EasySmartInput",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "EasySmartInputIME", targets: ["QuickInputIME"]),
+    products: [.executable(name: "EasySmartInputIME", targets: ["EasySmartInputIME"]),
                .executable(name: "EasySmartInputInstaller", targets: ["EasySmartInputInstaller"])],
     targets: [
-        .systemLibrary(name: "CQuickInput"),
+        .systemLibrary(name: "CEasySmartInput"),
         .target(name: "InstallerCore"),
         .executableTarget(name: "EasySmartInputInstallCLI", dependencies: ["InstallerCore"]),
         .executableTarget(name: "EasySmartInputInstaller", dependencies: ["InstallerCore"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI")]),
         .executableTarget(name: "InstallerChecks", dependencies: ["InstallerCore"],
             path: "Tests/InstallerChecks"),
-        .target(name: "QuickInputBridge", dependencies: ["CQuickInput"],
+        .target(name: "EasySmartInputBridge", dependencies: ["CEasySmartInput"],
             linkerSettings: [.unsafeFlags(["-L", root + "/target/release"]),
                              .linkedLibrary("System"), .linkedLibrary("c"), .linkedLibrary("m")]),
-        .executableTarget(name: "QuickInputIME", dependencies: ["QuickInputBridge"],
+        .executableTarget(name: "EasySmartInputIME", dependencies: ["EasySmartInputBridge"],
             linkerSettings: [.linkedFramework("InputMethodKit"), .linkedFramework("AppKit"), .linkedFramework("Carbon")]),
-        .executableTarget(name: "QuickInputChecks", dependencies: ["QuickInputBridge", "CQuickInput"],
-            path: "Tests/QuickInputChecks")
+        .executableTarget(name: "EasySmartInputChecks", dependencies: ["EasySmartInputBridge", "CEasySmartInput"],
+            path: "Tests/EasySmartInputChecks")
     ],
     swiftLanguageModes: [.v5]
 )

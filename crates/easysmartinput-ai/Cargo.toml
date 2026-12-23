@@ -1,0 +1,16 @@
+[package]
+name = "easysmartinput-ai"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.92"
+license.workspace = true
+
+[[bin]]
+name = "EasySmartInputAI"
+path = "src/main.rs"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

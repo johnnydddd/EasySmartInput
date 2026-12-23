@@ -1,0 +1,16 @@
+[package]
+name = "easysmartinput-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+easysmartinput-core = { path = "../easysmartinput-core" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

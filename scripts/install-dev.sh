@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SOURCE="$ROOT/dist/EasySmartInput.app"
-DEST_ROOT="${EASYSMARTINPUT_INSTALL_DIR:-${QUICKINPUT_INSTALL_DIR:-$HOME/Library/Input Methods}}"
+DEST_ROOT="${EASYSMARTINPUT_INSTALL_DIR:-$HOME/Library/Input Methods}"
 if [[ ! -d "$SOURCE" ]]; then
     printf 'Run ./scripts/build-app.sh first.\n' >&2
     exit 1

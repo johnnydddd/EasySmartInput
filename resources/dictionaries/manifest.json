@@ -12,5 +12,5 @@
   },
   "supplement": "developer.csv",
   "compiler": "chewing-cli 0.13.1 init-database --csv -t trie",
-  "outputs": ["word.dat", "tsi.dat", "swkb.dat", "symbols.dat"]
+  "outputs": ["word.dat", "tsi.dat", "swkb.dat", "symbols.dat", "ai-phrase-characters.txt"]
 }

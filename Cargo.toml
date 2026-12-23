@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/quickinput-core", "crates/quickinput-ffi"]
+members = ["crates/easysmartinput-core", "crates/easysmartinput-ffi", "crates/easysmartinput-ai"]
 resolver = "2"
 
 [workspace.package]

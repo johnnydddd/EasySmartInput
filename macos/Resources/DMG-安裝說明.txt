@@ -83,15 +83,15 @@ Page Up／Page Down 或面板按鈕換頁；水平排列也支援左右鍵。
 五、更新、還原與移除
 
 更新：先切換到 ABC，再執行新版的圖形化安裝程式；程式會直接更新舊版。若仍執行舊版，登出再登入。
-由 QuickInput 0.2.0 升級：新版名稱及系統識別碼已改為 EasySmartInput。
-先切換到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊的 QuickInput 輸入來源及舊 App。
+由 0.2.0 舊版升級：新版名稱及系統識別碼已改為 EasySmartInput。
+先切換到 ABC，再安裝並加入 EasySmartInput；確認可用後，移除舊版輸入來源及舊 App。
 個人資料沿用下方原有目錄，詞庫、快捷片語與標點偏好不需搬移。
 降版：先切換到 ABC，再執行所需版本的安裝包。
 移除：先切換到 ABC，在系統設定移除 EasySmartInput 輸入來源，再將已安裝的 App 移到垃圾桶。
 
 個人詞庫位於：
-   ~/Library/Application Support/QuickInput/user.sqlite3
+   ~/Library/Application Support/EasySmartInput/user.sqlite3
 更新或移除 App 不會自動刪除個人詞庫。
-資料目錄中的 QuickInput 名稱為相容性保留，請勿手動改名。
+舊版個人資料會於新版首次啟動時自動遷移。
 
 第三方來源與授權資訊請參閱 THIRD_PARTY_NOTICES.md 與 App 內的 Resources。

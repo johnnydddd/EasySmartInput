@@ -4,29 +4,52 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="$ROOT/.cache/ai"
 MODEL="$CACHE/laya-int8"
 REVISION="d271d5625fc09acfb6e28398584275fdbec9134f"
+# The application uses a native Rust helper and the pinned ORT dynamic
+# library. Python/uv is only needed for the optional developer model export.
+CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
+ORT_VERSION="1.32.0"
+ORT_SHA256="8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043"
+ORT_NAME="onnxruntime-osx-arm64-$ORT_VERSION"
+ORT_CACHE="$CACHE/ort"
+HELPER="$CACHE/helper-rust/EasySmartInputAI"
+mkdir -p "$ORT_CACHE" "$HELPER"
+if [[ "$(uname -m)" != arm64 ]]; then
+    echo "The bundled native AI runtime currently supports Apple Silicon." >&2
+    exit 1
+fi
+ARCHIVE="$ORT_CACHE/$ORT_NAME.tgz"
+if [[ ! -f "$ARCHIVE" ]]; then
+    curl --proto '=https' --tlsv1.2 --fail --location --retry 2 \
+        "https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_NAME.tgz" \
+        -o "$ARCHIVE.part"
+    mv "$ARCHIVE.part" "$ARCHIVE"
+fi
+printf '%s  %s\n' "$ORT_SHA256" "$ARCHIVE" | shasum -a 256 -c -
+if [[ ! -f "$ORT_CACHE/$ORT_NAME/lib/libonnxruntime.$ORT_VERSION.dylib" ]]; then
+    tar -xzf "$ARCHIVE" -C "$ORT_CACHE"
+fi
+MACOSX_DEPLOYMENT_TARGET=13.0 "$CARGO" build --manifest-path "$ROOT/Cargo.toml" --release --locked -p easysmartinput-ai
+cp "$ROOT/target/release/EasySmartInputAI" "$HELPER/"
+cp "$ORT_CACHE/$ORT_NAME/lib/libonnxruntime.$ORT_VERSION.dylib" "$HELPER/libonnxruntime.dylib"
+# Strip non-exported symbols from the distributable library and ad hoc sign.
+strip -x "$HELPER/libonnxruntime.dylib"
+codesign --force --sign - "$HELPER/libonnxruntime.dylib"
+codesign --force --sign - "$HELPER/EasySmartInputAI"
+cp "$ORT_CACHE/$ORT_NAME/LICENSE" "$HELPER/ONNXRuntime-LICENSE.txt"
+cp "$ORT_CACHE/$ORT_NAME/ThirdPartyNotices.txt" "$HELPER/ONNXRuntime-ThirdPartyNotices.txt"
+cp "$ROOT/resources/ai/"*.txt "$HELPER/"
+if [[ "${1:-}" == "--helper-only" ]]; then
+    echo "Native Rust CPU inference helper built (model downloaded on demand)."
+    exit 0
+fi
 UV="$(command -v uv || true)"
 if [[ -z "$UV" && -x "$HOME/.local/bin/uv" ]]; then UV="$HOME/.local/bin/uv"; fi
 if [[ -z "$UV" ]]; then
-    echo "Install uv to build the optional local AI model (or set EASYSMARTINPUT_BUILD_AI=0)." >&2
+    echo "Install uv to run the optional developer model export." >&2
     exit 1
 fi
-mkdir -p "$CACHE"
 export EDGEJEV_PROVIDER=cpu
 export HF_HUB_DISABLE_XET=1
-# The frozen helper avoids any dependency on Python or uv at runtime.
-STAMP="$CACHE/helper-worker.sha256"
-EXPECTED="$(shasum -a 256 "$ROOT/scripts/ai/worker.py" | cut -d' ' -f1)"
-if [[ ! -x "$CACHE/helper-dist/EasySmartInputAI/EasySmartInputAI" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$EXPECTED" ]]; then
-    "$UV" tool run --from pyinstaller --with 'edgejev==0.3.2' --with 'tokenizers==0.22.2' pyinstaller \
-        --noconfirm --onedir --name EasySmartInputAI --collect-all edgejev --collect-all onnxruntime \
-        --collect-all tokenizers --distpath "$CACHE/helper-dist" --workpath "$CACHE/helper-build" \
-        --specpath "$CACHE" "$ROOT/scripts/ai/worker.py"
-    printf '%s\n' "$EXPECTED" > "$STAMP"
-fi
-if [[ "${1:-}" == "--helper-only" ]]; then
-    echo "CPU inference helper built (model downloaded on demand by the app)."
-    exit 0
-fi
 if ! python3 - "$MODEL" "$REVISION" <<'VERIFY'
 import hashlib,json,pathlib,sys
 try:
@@ -51,7 +74,7 @@ then
     rm -rf "$MODEL"
     mv "$STAGING" "$MODEL"
 fi
-python3 - "$MODEL" "$CACHE/helper-dist/EasySmartInputAI/EasySmartInputAI" "$REVISION" <<'PY'
+python3 - "$MODEL" "$HELPER/EasySmartInputAI" "$REVISION" <<'PY'
 import hashlib,json,pathlib,subprocess,sys
 model=pathlib.Path(sys.argv[1])
 config_path=model/"edgejev.json"

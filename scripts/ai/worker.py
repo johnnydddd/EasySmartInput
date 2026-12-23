@@ -50,7 +50,7 @@ def choose(agent, request):
     criteria = {option: meanings.get(option, option) for option in options}
     result = agent.system_one(
         left + "＿" + right,
-        {"word": {"type": "choice", "instructions": "依句子語意選擇適合填入空格的同音字詞。", "criteria": criteria}},
+        {"word": {"type": "choice", "instructions": "依台灣繁體中文上下文，選擇最符合語意且常用的同音字詞填入空格，避免生僻字。", "criteria": criteria}},
     )["answers"]["word"]
     probabilities = result["probabilities"]
     selected = result["choice"]

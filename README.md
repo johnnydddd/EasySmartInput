@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.6-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.4.12-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -25,7 +25,7 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 | **繁體中文注音** | 大千式鍵盤配置，使用酷音詞庫與繁體字詞過濾。 |
 | **中英混合輸入** | 連續輸入中文、英文識別字、數字和小數，英文維持原始大小寫及半形。 |
 | **本機 AI 智慧選字** | 使用前後文分析同音字詞，優先判斷最新輸入，再補查前文。 |
-| **局部選字** | 句中移動游標、反白選字範圍，可反覆選擇單字或詞語，最後確認整句。 |
+| **局部選字** | 句中移動游標、以粗底線標記選字範圍，可反覆選擇單字或詞語，最後確認整句。 |
 | **個人化選字** | 學習選字頻率、依讀音置頂候選詞、加入個人英文詞彙。 |
 | **快捷片語** | 自訂代號與內容，可插入常用網址、多行程式碼及其他文字。 |
 | **中文／英文模式** | 使用中／英（Caps Lock）鍵切換全英文與混打模式。 |
@@ -35,12 +35,12 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 
 ### 智慧選字
 
-透過 EdgeJev 與 Laya Multilingual INT8，從既有注音候選中使用 `choice` 進行繁體中文語意判斷。
+透過 Rust 原生推論程序（依 EdgeJev 的 choice 輸入格式）與 Laya Multilingual INT8，從既有注音候選中使用 `choice` 進行語意判斷，提示詞要求依台灣繁體中文上下文選擇常用字詞，避免生僻字。
 
 - 完成注音字後立即檢查句尾，再於短暫停頓後評估前面的歧義字詞。
 - 使用最多 6 個候選選項，支援單字及最多三字的詞語。
-- 自動改選需要至少 85% 的模型機率，以及相對於原首選至少 25 個百分點的差距。只有前文時採更保守的門檻。
-- 保留使用者手動確認、置頂及個人化選字優先順序。
+- 單字自動改選需 90% 的模型機率，詞語需 85%，以及相對於原首選至少 25 個百分點的差距。只有前文時採更保守的門檻。
+- 保留使用者手動確認、置頂及個人化選字優先順序，AI 自動改選僅使用出現在多字詞庫中的字，並保護已辨識的開發用詞。
 - 顯示 AI 就緒、判斷中、選字、確認或保留原字的提示，判斷結果約顯示 0.5 秒。
 - 模型在 CPU 上離線運行，首次啟用時下載約 252 MB 的權重，之後可隨時停用或移除。
 
@@ -48,7 +48,7 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 
 ### 開發專用詞庫
 
-內建 [295 個開發用詞](resources/dictionaries/developer.csv)及 [393 個英文辨識詞彙](resources/english-terms.txt)，涵蓋前端開發、後端服務、資料庫、程式語言、框架及常用工具。使用者也可擴充個人英文詞庫。
+內建 [295 個開發用詞](resources/dictionaries/developer.csv)及 [393 個英文辨識詞彙](resources/english-terms.txt)，涵蓋前端開發、後端服務、資料庫、程式語言、框架及常用工具。使用者也可擴充個人英文詞庫。中英交界另使用 macOS 本機英文詞典辨識一般英文單字，以支援第一聲及其他聲調的注音接續。
 
 ## 效能
 
@@ -70,23 +70,25 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 
 ### AI 語意判斷
 
-在同一部 Mac 上，以 Laya Multilingual INT8、ONNX Runtime CPUExecutionProvider、2 個 intra-op 執行緒及 1 個 inter-op 執行緒，完成 100 次暖機後的 `choice` 請求。
+在同一部 Apple M4 Mac 上，使用相同的 100 筆暖機後 Laya INT8 `choice` 請求比較舊 Python 程序與 v0.4.12 原生 Rust 程序。兩者皆採 CPUExecutionProvider。
 
-| 指標 | 耗時 |
-|---|---:|
-| 平均 | **18.81 ms** |
-| P50（中位數） | 18.52 ms |
-| P95 | 24.47 ms |
-| 最快／最慢 | 12.89／24.89 ms |
-| 首次程序與模型載入 | 642.74 ms |
+| 指標 | 舊 Python 程序（2 執行緒） | Rust / ort（4 執行緒） |
+|---|---:|---:|
+| 平均 | 22.00 ms | 61.74 ms |
+| P50（中位數） | 22.34 ms | 62.55 ms |
+| P95 | 26.90 ms | 75.85 ms |
+| 最大 | 27.39 ms | 78.47 ms |
 
-數據包含本機推論程序的請求往返，未包含組字事件排程及視窗繪製。單次後台判斷期限為 100 ms，逾時或信心不足時保留原首選。實際效能會隨裝置、候選數量及上下文而變化。
+原生版本使用同一個 Laya 模型，無需封裝 Python、NumPy 與 PyInstaller。CPU 原生函式庫的計算結果可能與 Python 套件有所差異，現行採單字 90%、詞語 85% 的自動改選門檻。在 28 筆候選測試中，最終有 25 筆正確、無原本正確首選遭誤改的案例。這是小型測試，尚需擴大語料驗證。
+
+數據包含本機推論程序的請求往返，未包含組字事件排程及視窗繪製。單次後台判斷期限為 100 ms，逾時或信心不足時保留原首選，程式啟動時先以固定測試句暖機。
 
 ### 安裝體積
 
 | 項目 | 大小 |
 |---|---:|
-| 開發版 arm64 DMG | 約 56 MiB |
+| 開發版 arm64 DMG（Rust） | 約 20 MiB |
+| 先前 Python 版本 DMG | 約 56 MiB |
 | 選用 AI 模型下載 | 約 252 MB |
 
 安裝包包含本機推論程序及字典。AI 權重於使用者首次啟用智慧選字時下載，下載檔及解壓檔皆進行 SHA-256 驗證。
@@ -94,7 +96,7 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 ## 系統需求
 
 - Apple Silicon Mac（arm64）。
-- App 設定最低 macOS 13。
+- App 設定最低 macOS 13，AI 原生 ONNX Runtime 需 macOS 14 以上。
 - 目前於 macOS 26.2 完成實測，其他 macOS 版本及 Intel Mac 仍待驗證。
 
 ## 安裝
@@ -160,10 +162,10 @@ EasySmartInput 使用 Rust 處理主要按鍵事件、詞庫搜尋與候選排�
 
 一般輸入、詞庫搜尋、選字學習與 AI 推論都在本機執行。使用者手動選定的字詞及已送出的文字可提供上下文，但 AI 只修改尚未確認的組字。模型不需雲端 API 或 API 金鑰。
 
-- 個人資料：`~/Library/Application Support/QuickInput/user.sqlite3`
-- AI 模型：`~/Library/Application Support/QuickInput/Models/`
+- 個人資料：`~/Library/Application Support/EasySmartInput/user.sqlite3`
+- AI 模型：`~/Library/Application Support/EasySmartInput/Models/`
 - 備份：JSON，包含個人詞庫、選字頻率、置頂詞、片語及設定。
-- 備份匯入需確認取代，匯入上限 16 MiB。舊資料目錄名稱保留升級相容性。
+- 備份匯入需確認取代，匯入上限 16 MiB。舊版個人資料於新版首次啟動時自動遷移至 EasySmartInput 資料目錄。
 - 不持久化逐鍵紀錄或完整輸入歷史。安全輸入模式會跳過 AI 判斷。
 
 ## 開發與建置
@@ -187,13 +189,13 @@ flowchart LR
 | Rust / libchewing | 注音解析、中英混合辨識、候選排序 |
 | Swift / InputMethodKit | 原生 macOS 輸入法整合 |
 | SwiftUI / AppKit | 設定與候選、AI 提示視窗 |
-| EdgeJev / Laya Multilingual | 本機語意決策 |
+| Rust ort / Laya Multilingual | 依 EdgeJev choice 格式進行本機語意決策 |
 | ONNX Runtime | CPU INT8 推論 |
 | SQLite | 個人詞庫及設定 |
 
 ### 從原始碼建置
 
-需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 及 uv（AI 推論程序建置）。
+需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。uv 僅供開發者選擇性匯出模型使用。
 
 ```sh
 git clone https://github.com/johnnydddd/EasySmartInput.git
@@ -215,8 +217,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.4.6",
-  "build": 33
+  "version": "0.4.12",
+  "build": 39
 }
 ```
 
@@ -228,16 +230,16 @@ cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 ./scripts/test-swift.sh
 ./scripts/test-installer.sh
-cargo test -p quickinput-core --release --test latency -- --ignored --nocapture
+cargo test -p easysmartinput-core --release --test latency -- --ignored --nocapture
 ```
 
-v0.4.6 已通過 94 項 Rust 測試、48 項 Swift contract checks，以及 3 項 Release 效能基準測試。更多驗證內容見 [docs/validation.md](docs/validation.md)。
+v0.4.12 已通過 97 項 Rust 測試、49 項 Swift contract checks 和 19 項安裝器測試；v0.4.6 的 3 項 Release 效能基準測試亦已通過。
 
 ## 參與開發
 
 歡迎在 [GitHub Issues](https://github.com/johnnydddd/EasySmartInput/issues) 提供使用情境、問題重現步驟、建議詞彙及效能回報。
 
-程式碼主要分布於 `crates/quickinput-core/`、`crates/quickinput-ffi/`、`macos/Sources/` 和 `scripts/`。設計與開發計畫收錄於 [docs/superpowers/](docs/superpowers/)。
+程式碼主要分布於 `crates/easysmartinput-core/`、`crates/easysmartinput-ffi/`、`macos/Sources/` 和 `scripts/`。
 
 ## 授權
 
