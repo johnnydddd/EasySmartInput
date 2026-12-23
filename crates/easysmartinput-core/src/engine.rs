@@ -11,6 +11,15 @@ pub struct EngineConfig {
     pub user_data_dir: PathBuf,
 }
 
+const AI_REVIEW_CONFIDENCE: f64 = 0.90;
+
+struct AiReview {
+    raw_len: usize,
+    right_count: usize,
+    character: char,
+    confidence: f64,
+}
+
 pub struct Engine {
     backend: ChewingBackend,
     base_terms: HashSet<String>,
@@ -26,11 +35,11 @@ pub struct Engine {
     ai_choices: HashMap<usize, char>,
     ai_request: Option<AiRankingRequest>,
     ai_target: Option<(usize, usize)>,
-    ai_reviewed: HashMap<usize, (usize, usize)>,
+    ai_reviewed: HashMap<usize, AiReview>,
     revision: u64,
     default_commit: String,
     completed_prefixes: Vec<(usize, String)>,
-    english_boundaries: BTreeSet<usize>,
+    phonetic_boundaries: BTreeSet<usize>,
     learnable_candidates: bool,
     context: String,
     input_mode: InputMode,
@@ -91,7 +100,7 @@ impl Engine {
             revision: 0,
             default_commit: String::new(),
             completed_prefixes: Vec::new(),
-            english_boundaries: BTreeSet::new(),
+            phonetic_boundaries: BTreeSet::new(),
             learnable_candidates: false,
             context: String::new(),
             input_mode: InputMode::Mixed,
@@ -319,18 +328,16 @@ impl Engine {
                     self.state.candidates_visible = false;
                     self.state.selected_index = None;
                 }
-                let previous = if self.raw.len() >= 128 {
-                    self.commit(false, true).commit_text
-                } else {
-                    None
-                };
+                // Keep the user's entire composition editable. An arbitrary
+                // raw-key limit can split both a syllable and a multi-syllable
+                // word before the following keys supply its meaning.
                 if self.raw.is_empty() {
                     self.begin_token();
                 }
                 self.raw.push(key);
                 self.snippet_dismissed = false;
                 self.refresh();
-                self.response(true, previous)
+                self.response(true, None)
             }
             Key::Backspace if !self.raw.is_empty() => {
                 if self.editing_cursor.is_some() {
@@ -733,7 +740,7 @@ impl Engine {
         self.state.preedit = characters.into_iter().collect();
         self.default_commit = self.state.preedit.clone();
         self.completed_prefixes.clear();
-        self.english_boundaries.clear();
+        self.phonetic_boundaries.clear();
         self.editing_cursor = Some(cursor - 1);
         self.state.candidates.clear();
         self.state.candidates_visible = false;
@@ -775,7 +782,7 @@ impl Engine {
         self.ai_choices.retain(|offset, _| *offset < self.raw.len());
         self.completed_prefixes
             .retain(|(length, _)| *length <= self.raw.len());
-        self.english_boundaries
+        self.phonetic_boundaries
             .retain(|boundary| *boundary < self.raw.len());
         self.snippet_dismissed = false;
         self.refresh();
@@ -956,8 +963,51 @@ impl Engine {
         {
             return None;
         }
-        // Snapshot only completed prefixes ending in Han. Longer checkpoints
-        // take priority, allowing an arbitrary number of language switches.
+        // Continue an already established literal-to-Chinese span before
+        // attempting a new numeric boundary. Zhuyin consonants on 1–5
+        // are ordinary phonetic keys inside that span (e.g. 1u/4 = 並).
+        for &boundary in self.phonetic_boundaries.iter().rev() {
+            if boundary >= raw.len() || !phonetic_sequence(&raw[boundary..]) {
+                continue;
+            }
+            let (offset, head) = self
+                .completed_prefixes
+                .iter()
+                .rev()
+                .find(|(offset, text)| {
+                    *offset < boundary && text.chars().last().is_some_and(is_han)
+                })
+                .map_or((0, ""), |(offset, text)| (*offset, text.as_str()));
+            let mut literal = format!("{head}{}", &raw[offset..boundary]);
+            let mut start = boundary;
+            // Once the dictionary has selected a classifier after a number,
+            // retain that selection when later syllables are entered. The
+            // backend's suffix candidates otherwise cannot restore it.
+            if raw.as_bytes()[offset].is_ascii_digit() {
+                if let Some(tone) = raw[boundary..].find(['3', '4', '6', '7', ' ']) {
+                    let classifier_end = boundary + tone + 1;
+                    if let Some((_, text)) =
+                        self.completed_prefixes.iter().rev().find(|(len, text)| {
+                            *len == classifier_end
+                                && *len < raw.len()
+                                && ends_with_numeric_classifier(text)
+                        })
+                    {
+                        literal = text.clone();
+                        start = classifier_end;
+                    }
+                }
+            }
+            if let Ok(mut tail) = self.backend.decode(&self.raw[start..]) {
+                self.learnable_candidates = contains_han(&tail.preedit);
+                tail.preedit.insert_str(0, &literal);
+                for candidate in &mut tail.candidates {
+                    candidate.insert_str(0, &literal);
+                }
+                return Some(tail);
+            }
+        }
+        // Only copy checkpoints when an existing phonetic run cannot continue.
         let prefixes: Vec<_> = self
             .completed_prefixes
             .iter()
@@ -1038,6 +1088,7 @@ impl Engine {
         if result.preedit.is_empty() {
             return None;
         }
+        self.phonetic_boundaries.insert(offset + end);
         result.preedit.insert_str(0, number);
         for candidate in &mut result.candidates {
             candidate.insert_str(0, number);
@@ -1050,12 +1101,41 @@ impl Engine {
         self.base_terms.contains(&word) || self.token.terms.contains_key(&word)
     }
 
+    fn is_versioned_term(&self, text: &str) -> bool {
+        let Some((name, version)) = text.rsplit_once(['v', 'V']) else {
+            return false;
+        };
+        self.is_known_english(name)
+            && version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    }
+
     fn is_english_boundary_word(&self, text: &str) -> bool {
         self.is_known_english(text)
+            || self.is_versioned_term(text)
             || (!phonetic_sequence(text)
                 && text.len() >= 3
                 && text.bytes().all(|byte| byte.is_ascii_alphabetic())
                 && system_english_words().contains(&text.to_ascii_lowercase()))
+    }
+
+    /// Every valid literal prefix is alphabetic or a known term followed by
+    /// a v-number. No split after these bytes can pass the boundary check.
+    fn english_prefix_limit(&self, raw: &str) -> usize {
+        let letters = raw.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if letters > 1
+            && matches!(raw.as_bytes()[letters - 1], b'v' | b'V')
+            && self.is_known_english(&raw[..letters - 1])
+        {
+            letters
+                + raw.as_bytes()[letters..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')
+                    .count()
+        } else {
+            letters
+        }
     }
 
     // A single-key Zhuyin syllable (e.g. ㄗ followed by Space) has no
@@ -1082,16 +1162,19 @@ impl Engine {
             if self.is_english_boundary_word(tail) {
                 continue;
             }
+            let limit = self.english_prefix_limit(tail).min(tail.len() - 1);
             for explicit in [true, false] {
-                for split in (1..tail.len()).rev() {
+                for split in (1..=limit).rev() {
                     let (prefix, syllable) = tail.split_at(split);
-                    if !prefix.bytes().all(|byte| byte.is_ascii_alphabetic())
-                        || (explicit && !self.is_known_english(prefix))
-                        || (!explicit
-                            && (self.is_known_english(prefix)
-                                || !self.is_english_boundary_word(prefix)))
+                    if !phonetic_sequence(syllable)
                         || syllable.bytes().any(|byte| b"3467 ".contains(&byte))
-                        || !phonetic_sequence(syllable)
+                    {
+                        continue;
+                    }
+                    let known = self.is_known_english(prefix) || self.is_versioned_term(prefix);
+                    if (!prefix.bytes().all(|byte| byte.is_ascii_alphabetic()) && !known)
+                        || (explicit && !known)
+                        || (!explicit && (known || !self.is_english_boundary_word(prefix)))
                     {
                         continue;
                     }
@@ -1103,7 +1186,7 @@ impl Engine {
                             && !decoded.preedit.is_empty()
                             && decoded.preedit.chars().all(is_han)
                         {
-                            self.english_boundaries.insert(boundary);
+                            self.phonetic_boundaries.insert(boundary);
                             return true;
                         }
                     }
@@ -1118,21 +1201,37 @@ impl Engine {
         // For unknown words require longer, non-phonetic English and strong
         // evidence, so ordinary identifiers are retained as raw candidates.
         let leading_letters = raw.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
+        let limit = self
+            .english_prefix_limit(raw)
+            .min(raw.len().saturating_sub(1));
+        if limit == 0 || !raw.bytes().any(|b| b"1234567890/.,;- ".contains(&b)) {
+            return None;
+        }
         // Never cut a recognized word short to manufacture a phonetic suffix.
         let known_literal_prefix = self.is_english_boundary_word(&raw[..leading_letters]);
         // Stable boundaries and explicitly configured terms outrank the
         // broader system dictionary, followed by unknown identifiers.
         for priority in 0..4 {
-            for index in (1..raw.len()).rev() {
+            // For an unknown identifier, prefer the longest valid phonetic
+            // suffix when two completed syllables give enough evidence.
+            for position in 1..=limit {
+                let index = if priority == 3 {
+                    position
+                } else {
+                    limit + 1 - position
+                };
                 let (prefix, suffix) = raw.split_at(index);
+                if !phonetic_sequence(suffix) {
+                    continue;
+                }
                 let boundary = offset + index;
-                let established = self.english_boundaries.contains(&boundary);
-                let explicit = self.is_known_english(prefix);
+                let established = self.phonetic_boundaries.contains(&boundary);
+                let explicit = self.is_known_english(prefix) || self.is_versioned_term(prefix);
                 let known = explicit || self.is_english_boundary_word(prefix);
                 let strong_key = suffix.as_bytes()[0].is_ascii_lowercase()
                     && suffix.bytes().any(|b| b"125890/.,;-".contains(&b));
                 let tones = suffix.bytes().filter(|b| b"3467 ".contains(b)).count();
-                if !prefix.bytes().all(|b| b.is_ascii_alphabetic()) || !phonetic_sequence(suffix) {
+                if !prefix.bytes().all(|b| b.is_ascii_alphabetic()) && !explicit {
                     continue;
                 }
                 let matches_priority = match priority {
@@ -1145,7 +1244,7 @@ impl Engine {
                             && !known_literal_prefix
                             && prefix.len() >= 4
                             && !phonetic_sequence(prefix)
-                            && strong_key
+                            && (strong_key || tones >= 2)
                     }
                 };
                 if !matches_priority {
@@ -1163,7 +1262,7 @@ impl Engine {
                 {
                     continue;
                 }
-                self.english_boundaries.insert(boundary);
+                self.phonetic_boundaries.insert(boundary);
                 result.preedit.insert_str(0, prefix);
                 for candidate in &mut result.candidates {
                     candidate.insert_str(0, prefix);
@@ -1373,7 +1472,6 @@ impl Engine {
             || self.input_mode != InputMode::Mixed
             || self.state.candidates_visible
             || self.pending_syllable
-            || self.state.preedit.chars().count() > 64
             || self.state.snippet_suggestion.is_some()
         {
             return self.response(true, None);
@@ -1382,31 +1480,42 @@ impl Engine {
             return self.response(true, None);
         };
         let chars: Vec<_> = self.state.preedit.chars().collect();
-        // Schedule every completed Chinese position fairly. A previously
-        // unreviewed position with newly available right context wins over
-        // repeatedly evaluating one earlier homophone. Reviewed positions can
-        // be reconsidered when new raw input arrives.
+        // Review the latest syllable first. For contextual follow-up, reuse
+        // confident decisions while their displayed character remains the same.
+        let review_at = |end: usize| {
+            self.ai_reviewed
+                .get(&spans[end - 1].end)
+                .filter(|review| review.character == chars[end - 1])
+        };
         let mut ends: Vec<usize> = (1..=chars.len())
             .filter(|&end| {
-                (!tail_only || end == chars.len())
-                    && is_han(chars[end - 1])
-                    && !self.manual_choices.contains_key(&spans[end - 1].start)
-                    && self
-                        .ai_reviewed
-                        .get(&spans[end - 1].end)
-                        .is_none_or(|review| review.0 != self.raw.len())
+                if (tail_only && end != chars.len())
+                    || !is_han(chars[end - 1])
+                    || self.manual_choices.contains_key(&spans[end - 1].start)
+                {
+                    return false;
+                }
+                let Some(review) = review_at(end) else {
+                    return true;
+                };
+                if review.raw_len == self.raw.len() {
+                    return false;
+                }
+                if tail_only {
+                    return true;
+                }
+                let right_count = chars.len() - end;
+                review.confidence < AI_REVIEW_CONFIDENCE
+                    && (right_count >= 2 || (right_count == 1 && end >= 4))
+                    && right_count > review.right_count
+                    && review.right_count < 2
             })
             .collect();
         ends.sort_by_key(|&end| {
-            let reviewed = self.ai_reviewed.get(&spans[end - 1].end);
-            let right_count = chars.len() - end;
-            let needs_context_review =
-                right_count >= 2 && reviewed.is_none_or(|review| review.1 < 2);
             (
-                !needs_context_review,
-                reviewed.is_some(),
                 end == chars.len(),
-                reviewed.map_or(0, |review| review.0),
+                review_at(end).is_none(),
+                chars.len() - end < 2,
                 std::cmp::Reverse(end),
             )
         });
@@ -1552,17 +1661,6 @@ impl Engine {
         {
             return self.response(true, None);
         }
-        // A word decision covers every syllable in the selected span.
-        // The contextual follow-up should not immediately review part of it.
-        for (index, span) in spans[start..end].iter().enumerate() {
-            self.ai_reviewed.insert(
-                span.end,
-                (
-                    self.raw.len(),
-                    request.right.chars().count() + end - start - index - 1,
-                ),
-            );
-        }
         let previous: String = self
             .state
             .preedit
@@ -1579,25 +1677,15 @@ impl Engine {
                 start < word_end && end > word_start && (start > word_start || end < word_end)
             })
         });
-        // A single trailing character often belongs to an unfinished word.
-        // Evaluate it, but wait for useful right context before replacing
-        // an already displayed choice.
-        let has_context = request.right.chars().count() >= 2
-            || (request.right.is_empty()
-                && request.left.chars().count() >= 3
-                && probability >= 0.90
-                && margin >= 0.35);
-        // Conservative thresholds for the native Metal model.
-        let threshold = if label.chars().count() == 1 {
-            0.90
-        } else {
-            0.85
-        };
         let kind = if choice != 0
-            && probability >= threshold
-            && margin >= 0.25
+            && sufficient_ai_confidence(
+                label.chars().count(),
+                request.left.chars().count(),
+                request.right.chars().count(),
+                probability,
+                margin,
+            )
             && previous != *label
-            && has_context
             && !splits_technical_word
         {
             for (span, character) in spans[start..end].iter().zip(label.chars()) {
@@ -1622,6 +1710,25 @@ impl Engine {
             || (kind == AiSelectionKind::Selected && selected != *label)
         {
             return self.response(true, None);
+        }
+        // Store confidence in the *displayed* candidate, not the model's
+        // rejected favorite. The worker's margin is relative to option zero.
+        let confidence = if choice == 0 || kind == AiSelectionKind::Selected {
+            probability
+        } else {
+            (probability - margin).clamp(0.0, 1.0)
+        };
+        for (index, (span, character)) in spans[start..end].iter().zip(selected.chars()).enumerate()
+        {
+            self.ai_reviewed.insert(
+                span.end,
+                AiReview {
+                    raw_len: self.raw.len(),
+                    right_count: request.right.chars().count() + end - start - index - 1,
+                    character,
+                    confidence,
+                },
+            );
         }
         let location = self
             .state
@@ -1744,7 +1851,7 @@ impl Engine {
     fn clear(&mut self) {
         self.raw.clear();
         self.completed_prefixes.clear();
-        self.english_boundaries.clear();
+        self.phonetic_boundaries.clear();
         self.learnable_candidates = false;
         self.token_pins = Arc::default();
         self.token_choices = Arc::default();
@@ -1761,6 +1868,26 @@ impl Engine {
         self.snippet_dismissed = false;
         self.snippet_start_allowed = true;
     }
+}
+
+fn sufficient_ai_confidence(
+    length: usize,
+    left_count: usize,
+    right_count: usize,
+    probability: f64,
+    margin: f64,
+) -> bool {
+    // A sentence tail has no right context and is frequently an unfinished
+    // word. Keep the stricter tail gate even for a strong single-character result.
+    if right_count == 0 {
+        return left_count >= 3 && probability >= 0.90 && margin >= 0.35;
+    }
+    if right_count == 1 {
+        return left_count >= 3 && probability >= 0.95 && margin >= 0.70;
+    }
+    let threshold = if length == 1 { 0.90 } else { 0.85 };
+    (probability >= threshold && margin >= 0.25)
+        || (length == 1 && left_count > 0 && probability >= 0.85 && margin >= 0.55)
 }
 
 fn contains_han(text: &str) -> bool {
@@ -1786,13 +1913,20 @@ pub(crate) fn is_han(c: char) -> bool {
 
 // Digit + measure-word combinations are common in technical writing.
 // Personal choices and manual pins remain higher-priority.
+fn is_measure_word(c: char) -> bool {
+    "項個次筆份年月日秒分時件位頁張臺台條組種元塊點度倍公尺公里字行章節層例".contains(c)
+}
+
+fn ends_with_numeric_classifier(text: &str) -> bool {
+    let mut chars = text.chars().rev();
+    chars.next().is_some_and(is_measure_word) && chars.next().is_some_and(|c| c.is_ascii_digit())
+}
+
 fn numeric_classifier_score(text: &str) -> u8 {
     let mut follows_digit = false;
     let mut score = 0u8;
     for c in text.chars() {
-        if follows_digit
-            && "項個次筆份年月日秒分時件位頁張臺台條組種元塊點度倍公尺公里字行章節層例".contains(c)
-        {
+        if follows_digit && is_measure_word(c) {
             score = score.saturating_add(1);
         }
         follows_digit = c.is_ascii_digit();
@@ -1816,4 +1950,23 @@ fn context_score(context: &str, candidate: &str) -> u8 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod ai_confidence_tests {
+    use super::sufficient_ai_confidence;
+
+    #[test]
+    fn bidirectional_context_allows_high_margin_single_character_correction() {
+        assert!(sufficient_ai_confidence(1, 2, 2, 0.884, 0.80));
+        assert!(!sufficient_ai_confidence(1, 2, 2, 0.884, 0.54));
+        assert!(!sufficient_ai_confidence(1, 0, 2, 0.884, 0.80));
+        assert!(!sufficient_ai_confidence(1, 2, 1, 0.99, 0.95));
+        assert!(sufficient_ai_confidence(1, 5, 1, 0.99, 0.95));
+        assert!(sufficient_ai_confidence(2, 5, 1, 0.958, 0.916));
+        assert!(!sufficient_ai_confidence(2, 5, 1, 0.94, 0.90));
+        assert!(!sufficient_ai_confidence(1, 4, 0, 0.884, 0.80));
+        assert!(sufficient_ai_confidence(1, 4, 0, 0.95, 0.80));
+        assert!(!sufficient_ai_confidence(2, 2, 2, 0.84, 0.80));
+    }
 }

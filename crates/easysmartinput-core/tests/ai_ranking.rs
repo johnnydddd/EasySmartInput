@@ -274,6 +274,70 @@ fn final_character_is_reviewed_before_other_ambiguous_positions() {
 }
 
 #[test]
+fn contextual_review_prioritizes_low_confidence_and_skips_confident_text() {
+    for (choice, probability, margin, expect_review) in [
+        (0, 0.65, 0.0, true),
+        (1, 0.97, 0.95, true),
+        (0, 0.99, 0.0, false),
+    ] {
+        let (mut engine, _temp) = engine();
+        enable(&mut engine);
+        type_text(&mut engine, "ji3y94");
+        let tail = engine
+            .handle(InputEvent::GetAiTailRequest)
+            .ai_ranking_request
+            .unwrap();
+        assert_eq!(tail.options[0], "在");
+        let before = engine.handle(InputEvent::ApplyAiRanking {
+            revision: tail.revision,
+            choice,
+            probability,
+            margin,
+        });
+        assert_eq!(before.preedit, "我在");
+        assert!(engine
+            .handle(InputEvent::GetAiTailRequest)
+            .ai_ranking_request
+            .is_none());
+
+        for key in "hk4g4".chars() {
+            engine.handle(InputEvent::Key(KeyStroke::character(key)));
+        }
+        let latest = engine
+            .handle(InputEvent::GetAiTailRequest)
+            .ai_ranking_request
+            .unwrap();
+        assert_eq!(latest.options[0], "測試");
+        assert!(latest.right.is_empty());
+        engine.handle(InputEvent::ApplyAiRanking {
+            revision: latest.revision,
+            choice: 0,
+            probability: 0.99,
+            margin: 0.0,
+        });
+        let context = engine.handle(InputEvent::GetAiRequest).ai_ranking_request;
+        if expect_review {
+            let request = context.unwrap();
+            assert!(request.options[0].ends_with('在'));
+            assert_eq!(request.right, "測試");
+            engine.handle(InputEvent::ApplyAiRanking {
+                revision: request.revision,
+                choice: 0,
+                probability: 0.65,
+                margin: 0.0,
+            });
+            for key in "54cjo4".chars() {
+                engine.handle(InputEvent::Key(KeyStroke::character(key)));
+            }
+            let next = engine.handle(InputEvent::GetAiRequest).ai_ranking_request;
+            assert!(next.is_none_or(|request| !request.options[0].ends_with('在')));
+        } else {
+            assert!(context.is_none_or(|request| !request.options[0].ends_with('在')));
+        }
+    }
+}
+
+#[test]
 fn ai_excludes_singleton_rare_characters_and_preserves_technical_terms() {
     let (mut engine, _temp) = engine();
     enable(&mut engine);

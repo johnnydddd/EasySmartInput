@@ -15,6 +15,52 @@ fn long_composition_latency() {
     measure(&["g3m/4t/6g4d9 z8 c.42j0 g4"]);
 }
 
+#[test]
+#[ignore = "release-mode benchmark; run explicitly on the target Mac"]
+fn paragraph_latency() {
+    for (name, raw, expected) in [
+        (
+            "Chinese",
+            "ji3y94hk4g454cjo4gj bj4y42j/4vm03y4ej/ s/6".repeat(15),
+            "我在測試智慧輸入自動選字功能".repeat(15),
+        ),
+        (
+            "Mixed",
+            "g3m/4Pythonru03gl3APIz8 g/ ".repeat(15),
+            "使用Python減少API發生".repeat(15),
+        ),
+    ] {
+        let (mut engine, _temp) = engine();
+        let mut timings = Vec::new();
+        for _ in 0..3 {
+            engine.handle(InputEvent::Reset);
+            for character in raw.chars() {
+                let key = if character == ' ' {
+                    KeyStroke::space()
+                } else {
+                    KeyStroke::character(character)
+                };
+                let start = Instant::now();
+                let result = engine.handle(InputEvent::Key(key));
+                timings.push(start.elapsed());
+                assert!(result.commit_text.is_none());
+            }
+            assert_eq!(
+                press(&mut engine, Key::Enter).commit_text.as_deref(),
+                Some(expected.as_str())
+            );
+        }
+        timings.sort_unstable();
+        println!(
+            "{name}: {} samples, P50 {:.3} ms, P95 {:.3} ms, max {:.3} ms",
+            timings.len(),
+            timings[timings.len() / 2].as_secs_f64() * 1000.,
+            timings[timings.len() * 95 / 100].as_secs_f64() * 1000.,
+            timings.last().unwrap().as_secs_f64() * 1000.
+        );
+    }
+}
+
 fn measure(tokens: &[&str]) {
     let (mut e, _temp) = engine();
     let mut timings = Vec::new();

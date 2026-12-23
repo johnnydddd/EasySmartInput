@@ -12,7 +12,8 @@ use chewing::{
     zhuyin::Syllable,
 };
 use std::{
-    collections::VecDeque,
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::SystemTime,
@@ -37,11 +38,29 @@ pub trait ZhuyinBackend {
 struct SharedDictionary {
     inner: Arc<TrieBuf>,
     usage: DictionaryUsage,
+    // Conversion repeatedly looks up the same syllable ranges as the user
+    // appends text. The built-in dictionaries are immutable, including misses.
+    exact_lookups: RefCell<HashMap<Vec<Syllable>, Vec<Phrase>>>,
 }
 
 impl Dictionary for SharedDictionary {
     fn lookup(&self, syllables: &[Syllable], strategy: LookupStrategy) -> Vec<Phrase> {
-        self.inner.lookup(syllables, strategy)
+        if strategy != LookupStrategy::Standard {
+            return self.inner.lookup(syllables, strategy);
+        }
+        if let Some(result) = self.exact_lookups.borrow().get(syllables) {
+            return result.clone();
+        }
+        let result = self.inner.lookup(syllables, strategy);
+        // Bound both entry count and unusually large candidate lists.
+        if result.len() <= 256 && syllables.len() <= 15 {
+            let mut cache = self.exact_lookups.borrow_mut();
+            if cache.len() >= 8192 {
+                cache.clear();
+            }
+            cache.insert(syllables.to_vec(), result.clone());
+        }
+        result
     }
     fn entries(&self) -> Entries<'_> {
         self.inner.entries()
@@ -107,6 +126,7 @@ fn built_in_dictionary(path: &Path) -> Result<SharedDictionary, EngineError> {
     Ok(SharedDictionary {
         inner: dictionary,
         usage: DictionaryUsage::BuiltIn,
+        exact_lookups: RefCell::new(HashMap::new()),
     })
 }
 
@@ -172,8 +192,12 @@ impl ChewingBackend {
     }
 
     fn start_selecting(&mut self) -> bool {
-        self.replayed.clear();
-        self.editor.start_selecting().is_ok()
+        if self.editor.start_selecting().is_ok() {
+            true
+        } else {
+            self.replayed.clear();
+            false
+        }
     }
 }
 
@@ -209,6 +233,7 @@ impl ZhuyinBackend for ChewingBackend {
             candidates.push(base.clone());
             // Default to the final character if the engine has no candidates.
             candidate_labels.push(base.chars().last().unwrap().to_string());
+            let cursor = self.editor.cursor();
             if self.start_selecting() {
                 let words = self.editor.all_candidates().unwrap_or_default();
                 let base_chars: Vec<char> = base.chars().collect();
@@ -239,6 +264,15 @@ impl ZhuyinBackend for ChewingBackend {
                             candidate_labels.push(choice);
                         }
                     }
+                }
+                // Candidate inspection is read-only. Restore the editor's
+                // original cursor and entering state instead of replaying the
+                // entire composition after every completed syllable.
+                if self.editor.cancel_selecting().is_err()
+                    || !self.editor.is_entering()
+                    || self.editor.cursor() != cursor
+                {
+                    self.replayed.clear();
                 }
             }
         }

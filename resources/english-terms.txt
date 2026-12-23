@@ -1,6 +1,11 @@
 # Recognition only. These words are never suggested as completions.
 Python
 API
+AI
+UI
+UX
+ML
+LLM
 Rust
 Swift
 FastAPI

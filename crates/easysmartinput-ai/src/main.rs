@@ -2,9 +2,9 @@
 //! The input is the actual surrounding text and an explicit mask slot.
 //! No prompt, candidate descriptions, generated text, or decision head.
 
-use candle_core::{DType, Device, Tensor, D};
-use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{BertForMaskedLM, Config};
+use candle_core::{DType, Device, Module, Tensor, D};
+use candle_nn::{Embedding, LayerNorm, VarBuilder};
+use candle_transformers::models::bert::{BertEncoder, BertOnlyMLMHead, Config};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -73,8 +73,70 @@ fn candidate_distribution(scores: &[f32], valid: &[bool]) -> Result<Vec<f64>> {
     Ok(probabilities)
 }
 
+/// The original BertForMaskedLM checkpoint, evaluated without input padding.
+/// Only masked hidden states need the vocabulary projection.
+struct MaskedBert {
+    word_embeddings: Embedding,
+    position_embeddings: Embedding,
+    type_embeddings: Embedding,
+    layer_norm: LayerNorm,
+    encoder: BertEncoder,
+    head: BertOnlyMLMHead,
+}
+
+impl MaskedBert {
+    fn load(weights: VarBuilder, config: &Config) -> candle_core::Result<Self> {
+        let embeddings = weights.pp("bert.embeddings");
+        Ok(Self {
+            word_embeddings: candle_nn::embedding(
+                config.vocab_size,
+                config.hidden_size,
+                embeddings.pp("word_embeddings"),
+            )?,
+            position_embeddings: candle_nn::embedding(
+                config.max_position_embeddings,
+                config.hidden_size,
+                embeddings.pp("position_embeddings"),
+            )?,
+            type_embeddings: candle_nn::embedding(
+                config.type_vocab_size,
+                config.hidden_size,
+                embeddings.pp("token_type_embeddings"),
+            )?,
+            layer_norm: candle_nn::layer_norm(
+                config.hidden_size,
+                config.layer_norm_eps,
+                embeddings.pp("LayerNorm"),
+            )?,
+            encoder: BertEncoder::load(weights.pp("bert.encoder"), config)?,
+            head: BertOnlyMLMHead::load(weights.pp("cls"), config)?,
+        })
+    }
+
+    fn masked_logits(
+        &self,
+        input: &Tensor,
+        start: usize,
+        length: usize,
+    ) -> candle_core::Result<Tensor> {
+        let (_, sequence_len) = input.dims2()?;
+        let token_types = Tensor::zeros((1, sequence_len), DType::U32, input.device())?;
+        let positions = Tensor::arange(0u32, sequence_len as u32, input.device())?;
+        let words = self.word_embeddings.forward(input)?;
+        let embeddings = (&words + self.type_embeddings.forward(&token_types)?)?
+            .broadcast_add(&self.position_embeddings.forward(&positions)?)?;
+        let embeddings = self.layer_norm.forward(&embeddings)?;
+        // Every token is visible. A zero additive mask avoids the f32::MIN
+        // sentinel being cast to infinity when using FP16.
+        let attention = Tensor::zeros((1, 1, 1, sequence_len), embeddings.dtype(), input.device())?;
+        let hidden = self.encoder.forward(&embeddings, &attention)?;
+        self.head
+            .forward(&hidden.narrow(1, start, length)?.contiguous()?)
+    }
+}
+
 struct Ranker {
-    model: BertForMaskedLM,
+    model: MaskedBert,
     tokenizer: Tokenizer,
     device: Device,
     cls: u32,
@@ -112,11 +174,9 @@ impl Ranker {
             token("[UNK]")?,
         );
         let device = Device::new_metal(0)?;
-        // Candle's BERT attention mask uses f32::MIN; keep f32 arithmetic to
-        // avoid converting that sentinel to negative infinity in fp16.
         let weights =
-            VarBuilder::from_pth(directory.join("pytorch_model.bin"), DType::F32, &device)?;
-        let model = BertForMaskedLM::load(weights, &config)?;
+            VarBuilder::from_pth(directory.join("pytorch_model.bin"), DType::F16, &device)?;
+        let model = MaskedBert::load(weights, &config)?;
         Ok(Self {
             model,
             tokenizer,
@@ -187,12 +247,11 @@ impl Ranker {
         if ids.len() > self.max_len {
             return Err("Context exceeds BERT position limit".into());
         }
-        let token_types = Tensor::zeros((1, ids.len()), DType::U32, &self.device)?;
         let input = Tensor::new(ids.as_slice(), &self.device)?.unsqueeze(0)?;
         // One forward pass supplies all target-mask vocabulary logits.
-        let logits = self.model.forward(&input, &token_types, None)?;
-        let masked = logits
-            .narrow(1, start, length)?
+        let masked = self
+            .model
+            .masked_logits(&input, start, length)?
             .squeeze(0)?
             .to_dtype(DType::F32)?;
         let token_scores = if length == 1 {
@@ -303,11 +362,13 @@ mod tests {
     fn ckiplab_metal_single_and_multi_character_choices() {
         let directory = std::env::var("ESI_CKIP_MODEL").expect("Missing model directory");
         let ranker = Ranker::load(Path::new(&directory)).unwrap();
-        for (left, right, options, expected) in [
-            ("我", "寫程式", ["在", "再"], 0),
-            ("請", "試一次", ["在", "再"], 1),
-            ("今天", "完成這項工作", ["必須", "必需"], 0),
-            ("食物是生活的", "品", ["必須", "必需"], 1),
+        // Reference probabilities from the original full-vocabulary FP32
+        // CKIP implementation, before restricting the head to masked positions.
+        for (left, right, options, expected, reference_probability) in [
+            ("我", "寫程式", ["在", "再"], 0, 0.992896),
+            ("請", "試一次", ["在", "再"], 1, 0.999984),
+            ("今天", "完成這項工作", ["必須", "必需"], 0, 0.848091),
+            ("食物是生活的", "品", ["必須", "必需"], 1, 0.957757),
         ] {
             let decision = ranker
                 .choose(Request {
@@ -320,6 +381,7 @@ mod tests {
             println!("{left}＿{right}: {:?}", decision.probabilities);
             assert_eq!(decision.choice, expected, "{left}＿{right}");
             assert!((decision.probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-10);
+            assert!((decision.probability - reference_probability).abs() < 0.02);
         }
     }
 }
