@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.22-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.4.26-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -121,10 +121,10 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 |---|---|
 | 中／英（Caps Lock） | 切換中英混打／全英文 |
 | ↑／↓ | 開啟或瀏覽候選字詞 |
-| ←／→ | 在完整中文組字中移動選字位置，水平候選開啟時可導覽候選 |
+| ←／→ | 在尚未提交的中文組字中移動游標，接著可直接在標示字詞後插入；水平候選開啟時可導覽候選 |
 | 1–9／滑鼠點擊 | 候選開啟時確認當前字詞 |
 | Enter | 候選開啟時局部確認，候選關閉時確認整句 |
-| Space | 第一聲注音；候選開啟時選字，完整組字時送出並加入半形空白 |
+| Space | 第一聲注音；候選開啟時局部選字，完整組字時加入半形空白並保留組字 |
 | Backspace | 刪除已完成的單個漢字，或未完成的一個注音鍵 |
 | Esc | 關閉候選或片語提示，再按 Esc 可取消組字 |
 | Tab | 確認完整代號對應的快捷片語 |
@@ -219,8 +219,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.4.22",
-  "build": 49
+  "version": "0.4.26",
+  "build": 53
 }
 ```
 

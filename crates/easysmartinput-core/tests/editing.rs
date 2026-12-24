@@ -32,7 +32,168 @@ fn first_tone_space_is_not_literal() {
     assert!(r.commit_text.is_none());
     assert!(r.candidates.iter().any(|c| c.text == "開"));
     let r = press(&mut e, Key::Space);
-    assert_eq!(r.commit_text.as_deref(), Some("開 "));
+    assert!(r.commit_text.is_none());
+    assert_eq!(r.preedit, "開 ");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("開 ")
+    );
+}
+
+#[test]
+fn literal_spaces_keep_mixed_composition_editable() {
+    let (mut e, _temp) = engine();
+    for c in "g3m/4 Python d9 z8  c.42j0  API".chars() {
+        let result = e.handle(InputEvent::Key(if c == ' ' {
+            KeyStroke::space()
+        } else {
+            KeyStroke::character(c)
+        }));
+        assert!(result.commit_text.is_none(), "{c}: {result:?}");
+    }
+    assert_eq!(
+        press(&mut e, Key::Space).preedit,
+        "使用 Python 開發 後端 API "
+    );
+    assert_eq!(
+        press(&mut e, Key::Backspace).preedit,
+        "使用 Python 開發 後端 API"
+    );
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("使用 Python 開發 後端 API")
+    );
+}
+
+#[test]
+fn literal_spaces_allow_repeated_spaces_and_chinese_after_english() {
+    let (mut e, _temp) = engine();
+    type_text(&mut e, "Python");
+    for expected in ["Python ", "Python  "] {
+        let response = press(&mut e, Key::Space);
+        assert!(response.commit_text.is_none());
+        assert_eq!(response.preedit, expected);
+    }
+    for c in "su3cl3".chars() {
+        assert!(e
+            .handle(InputEvent::Key(KeyStroke::character(c)))
+            .commit_text
+            .is_none());
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("Python  你好")
+    );
+}
+
+#[test]
+fn space_on_highlighted_raw_candidate_does_not_submit() {
+    let (mut e, _temp) = engine();
+    assert_eq!(type_text(&mut e, "su3").preedit, "你");
+    let response = press(&mut e, Key::Up);
+    assert_eq!(
+        response.candidates[response.selected_index.unwrap()].kind,
+        CandidateKind::Raw
+    );
+    let response = press(&mut e, Key::Space);
+    assert!(response.commit_text.is_none());
+    assert_eq!(response.preedit, "你 ");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你 ")
+    );
+}
+
+#[test]
+fn middle_deletion_keeps_later_literal_space_checkpoint() {
+    let (mut e, _temp) = engine();
+    type_text(&mut e, "su3cl3 Python su3cl3");
+    for _ in 0..9 {
+        press(&mut e, Key::Left);
+    }
+    assert_eq!(press(&mut e, Key::Backspace).preedit, "你好Python 你好");
+    for c in "su3cl3".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你好你好Python 你好")
+    );
+}
+
+#[test]
+fn typing_at_middle_cursor_inserts_after_the_highlighted_word() {
+    let (mut e, _temp) = engine();
+    assert_eq!(
+        type_text(&mut e, "ji3y/ ru8 u 2j04jp6y4").preedit,
+        "我增加一段文字"
+    );
+    for _ in 0..6 {
+        press(&mut e, Key::Left);
+    }
+    let position = e.handle(InputEvent::GetPreferences);
+    assert_eq!(
+        (
+            position.selection_utf16.location,
+            position.selection_utf16.length
+        ),
+        (0, 1)
+    );
+    for key in "vu;".chars() {
+        let response = e.handle(InputEvent::Key(KeyStroke::character(key)));
+        assert!(response.commit_text.is_none());
+        assert!(response.preedit.ends_with("增加一段文字"));
+    }
+    let response = e.handle(InputEvent::Key(KeyStroke::character('3')));
+    assert_eq!(response.preedit, "我想增加一段文字");
+    assert_eq!(response.selection_utf16.location, 2);
+    assert!(response.commit_text.is_none());
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("我想增加一段文字")
+    );
+}
+
+#[test]
+fn middle_insertion_completes_first_tone_and_can_be_deleted() {
+    let (mut e, _temp) = engine();
+    type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Left);
+    for key in "d9".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(key)));
+    }
+    let response = press(&mut e, Key::Backspace);
+    assert_eq!(response.preedit, "你ㄎ好");
+    let response = e.handle(InputEvent::Key(KeyStroke::character('9')));
+    assert_eq!(response.preedit, "你ㄎㄞ好");
+    let response = press(&mut e, Key::Space);
+    assert_eq!(response.preedit, "你開好");
+    assert!(response.commit_text.is_none());
+    assert_eq!(press(&mut e, Key::Backspace).preedit, "你好");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你好")
+    );
+}
+
+#[test]
+fn middle_insertion_can_continue_with_a_word_and_move_to_another_position() {
+    let (mut e, _temp) = engine();
+    type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Left);
+    for c in "g3m/4".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    let response = press(&mut e, Key::Right);
+    assert_eq!(response.preedit, "你使用好");
+    assert!(response.commit_text.is_none());
+    for c in "su3cl3".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你使用好你好")
+    );
 }
 
 #[test]
@@ -179,11 +340,12 @@ fn preserved_prefix_still_allows_explicit_raw_selection_and_reset() {
         .iter()
         .position(|c| c.kind == CandidateKind::Raw)
         .unwrap();
+    assert_eq!(r.candidates[raw].display_text.as_deref(), Some("xx"));
     assert_eq!(
         e.handle(InputEvent::SelectCandidate { index: raw })
             .commit_text
             .as_deref(),
-        Some("g3m/4xx")
+        Some("使用xx")
     );
     type_text(&mut e, "g3m/4xx");
     for _ in 0..7 {
@@ -191,6 +353,29 @@ fn preserved_prefix_still_allows_explicit_raw_selection_and_reset() {
     }
     let r = e.handle(InputEvent::Key(KeyStroke::character('P')));
     assert_eq!(r.preedit, "P");
+}
+
+#[test]
+fn raw_candidate_in_middle_shows_and_replaces_only_the_target() {
+    let (mut e, _temp) = engine();
+    assert_eq!(type_text(&mut e, "g3m/4APIsu3cl3").preedit, "使用API你好");
+    press(&mut e, Key::Left);
+    let response = press(&mut e, Key::Down);
+    let raw = response
+        .candidates
+        .iter()
+        .position(|candidate| candidate.kind == CandidateKind::Raw)
+        .unwrap();
+    assert_eq!(
+        response.candidates[raw].display_text.as_deref(),
+        Some("su3")
+    );
+    assert_eq!(
+        e.handle(InputEvent::SelectCandidate { index: raw })
+            .commit_text
+            .as_deref(),
+        Some("使用APIsu3好")
+    );
 }
 
 #[test]

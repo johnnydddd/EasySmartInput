@@ -135,7 +135,7 @@ public struct Candidate: Codable {
         self.text = text; self.displayText = displayText; self.kind = kind; self.isPinned = isPinned
     }
     public var menuTitle: String {
-        kind == "raw" ? "原文" : (displayText ?? text)
+        displayText ?? text
     }
     private enum CodingKeys: String, CodingKey { case text, displayText, kind, isPinned }
     public init(from decoder: Decoder) throws {

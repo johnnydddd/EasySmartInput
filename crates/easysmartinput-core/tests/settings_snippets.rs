@@ -228,6 +228,19 @@ fn snippet_dismissal_editing_and_normal_keys_never_auto_expand() {
 }
 
 #[test]
+fn snippet_after_unconfirmed_space_preserves_prefix() {
+    let (mut e, _temp) = engine();
+    snippet(&mut e, "apiurl", "URL");
+    let result = type_text(&mut e, "su3cl3 apiurl");
+    assert_eq!(result.preedit, "你好 apiurl");
+    assert!(result.snippet_suggestion.is_some());
+    assert_eq!(
+        press(&mut e, Key::Tab).commit_text.as_deref(),
+        Some("你好 URL")
+    );
+}
+
+#[test]
 fn english_snippet_probe_preserves_diverging_words_and_boundaries() {
     let (mut e, _temp) = engine();
     snippet(&mut e, "apiurl", "URL");

@@ -106,6 +106,26 @@ struct EasySmartInputChecks {
             try expect(result.commitText == "Python", "English was changed")
             try expect(result.preedit.isEmpty, "Composition was not cleared")
         }
+        try run("testRawCandidateShowsItsInput") {
+            let e = try engine()
+            for c in "su3cl3" { _ = try e.handle(.key(.character, text: String(c))) }
+            let response = try e.handle(.key(.down))
+            guard let raw = response.candidates.first(where: { $0.kind == "raw" }) else {
+                throw CheckFailure.failed("Raw candidate missing")
+            }
+            try expect(raw.menuTitle == "cl3" && raw.text == "你cl3", "Raw candidate must be scoped to the current syllable")
+        }
+        try run("testLiteralSpaceKeepsMarkedTextUntilEnter") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            for character in "g3m/4 Python su3cl3" {
+                _ = coordinator.handle(character == " " ? .key(.space) : .key(.character, text: String(character)))
+                try expect(client.inserted.isEmpty, "Space prematurely committed the composition")
+            }
+            try expect(client.marked == "使用 Python 你好", "Spaces or Chinese conversion were lost")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["使用 Python 你好"], "Enter did not commit the whole composition once")
+        }
         try run("testSettingsPreferencesWireRoundTrip") {
             let e = try engine()
             let r = try e.handle(.updatePreferences(.init(punctuationWidth: .full, snippetsEnabled: false)))
@@ -162,6 +182,22 @@ struct EasySmartInputChecks {
                 "Middle selection committed or corrupted the rest of the sentence")
             _ = coordinator.handle(.key(.enter))
             try expect(client.inserted == ["使用API妳好"], "Edited sentence did not commit")
+        }
+        try run("testTypingAtMiddleCaretInsertsWithoutCommit") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            for character in "ji3y/ ru8 u 2j04jp6y4" {
+                _ = coordinator.handle(character == " " ? .key(.space) : .key(.character, text: String(character)))
+            }
+            try expect(client.marked == "我增加一段文字", "Initial sentence did not compose")
+            for _ in 0..<6 { _ = coordinator.handle(.key(.left)) }
+            try expect(client.selection == NSRange(location: 0, length: 1), "Cursor did not select 我")
+            type("vu;3", into: coordinator)
+            try expect(client.marked == "我想增加一段文字" && client.inserted.isEmpty,
+                       "Insertion moved or committed the sentence")
+            try expect(client.selection == NSRange(location: 2, length: 0), "Caret did not follow the inserted word")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["我想增加一段文字"], "Edited sentence did not commit once")
         }
         try run("testNumberKeySelectsLocallyThenEnterCommits") {
             let client = RecordingClient()

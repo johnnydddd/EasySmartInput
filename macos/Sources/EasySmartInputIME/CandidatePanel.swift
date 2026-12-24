@@ -135,7 +135,7 @@ final class CandidatePanel: NSObject {
             button.frame = NSRect(x: 8, y: 3, width: max(0, width - (hasPin ? 38 : 16)), height: rowHeight - 6)
             button.font = font
             button.contentTintColor = selected ? .selectedMenuItemTextColor : .labelColor
-            button.toolTip = candidate.text
+            button.toolTip = candidate.kind == "raw" ? candidate.menuTitle : candidate.text
             button.tag = index
             let pin = row.pin
             pin.isHidden = !hasPin

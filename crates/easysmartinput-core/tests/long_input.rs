@@ -116,6 +116,10 @@ fn live_metal_mixed_input_preserves_full_text() {
             "ji3y94hk4g454cjo4gj bj4y42j/4vm03y4ej/ s/6".to_owned(),
             "我在測試智慧輸入自動選字功能".to_owned(),
         ),
+        (
+            "g3m/4 Python d9 z8  c.42j0  API".to_owned(),
+            "使用 Python 開發 後端 API".to_owned(),
+        ),
     ] {
         let (mut engine, _temp) = engine();
         let mut preferences = engine

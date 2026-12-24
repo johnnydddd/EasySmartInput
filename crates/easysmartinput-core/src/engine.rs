@@ -20,6 +20,13 @@ struct AiReview {
     confidence: f64,
 }
 
+struct InlineInsertion {
+    start: usize,
+    suffix_keys: usize,
+    prefix: String,
+    suffix: String,
+}
+
 pub struct Engine {
     backend: ChewingBackend,
     base_terms: HashSet<String>,
@@ -31,6 +38,7 @@ pub struct Engine {
     pending_syllable: bool,
     last_syllable_keys: usize,
     editing_cursor: Option<usize>,
+    inline_insertion: Option<InlineInsertion>,
     manual_choices: HashMap<usize, char>,
     ai_choices: HashMap<usize, char>,
     ai_request: Option<AiRankingRequest>,
@@ -92,6 +100,7 @@ impl Engine {
             pending_syllable: false,
             last_syllable_keys: 0,
             editing_cursor: None,
+            inline_insertion: None,
             manual_choices: HashMap::new(),
             ai_choices: HashMap::new(),
             ai_request: None,
@@ -247,17 +256,22 @@ impl Engine {
             && key.text == "_"
             && !key.modifiers.option
             && !self.raw.is_empty()
-            && self.interpret(&self.raw_text()) == Interpretation::English
+            && self.interpret(&self.raw_text()[self.literal_segment_start()..self.active_raw_end()])
+                == Interpretation::English
         {
             key.key = Key::Character;
         }
         if key.key == Key::Literal
             && !key.modifiers.option
+            && self.inline_insertion.is_none()
             && key.text.len() == 1
             && (key.text.as_bytes()[0].is_ascii_punctuation()
                 || key.text.as_bytes()[0].is_ascii_digit())
             && !self.raw.is_empty()
-            && self.snippet_prefix(&(self.raw_text() + &key.text))
+            && self.snippet_prefix(
+                &(self.raw_text()[self.literal_segment_start()..self.active_raw_end()].to_owned()
+                    + &key.text),
+            )
         {
             self.raw.push(key);
             self.snippet_dismissed = false;
@@ -323,28 +337,26 @@ impl Engine {
                 if self.input_mode == InputMode::English {
                     return self.english_character(key);
                 }
-                // Resume typing at the tail; manual choices remain tied to raw syllables.
-                if self.editing_cursor.take().is_some() {
-                    self.state.candidates_visible = false;
-                    self.state.selected_index = None;
-                }
+                self.begin_inline_insertion();
                 // Keep the user's entire composition editable. An arbitrary
                 // raw-key limit can split both a syllable and a multi-syllable
                 // word before the following keys supply its meaning.
                 if self.raw.is_empty() {
                     self.begin_token();
                 }
-                self.raw.push(key);
+                self.insert_composition_key(key);
                 self.snippet_dismissed = false;
                 self.refresh();
                 self.response(true, None)
             }
             Key::Backspace if !self.raw.is_empty() => {
-                if self.editing_cursor.is_some() {
+                if self.inline_insertion.is_some() {
+                    self.backspace_insertion();
+                } else if self.editing_cursor.is_some() {
                     self.delete_at_cursor();
-                    return self.response(true, None);
+                } else {
+                    self.backspace();
                 }
-                self.backspace();
                 self.response(true, None)
             }
             Key::Escape if self.state.snippet_suggestion.is_some() => {
@@ -380,15 +392,26 @@ impl Engine {
             Key::Space if !self.raw.is_empty() => {
                 if self.state.candidates_visible {
                     if let Some(index) = self.state.selected_index {
-                        return self.choose_candidate(index);
+                        if self.state.candidates[index].kind != CandidateKind::Raw {
+                            return self.choose_candidate(index);
+                        }
+                        // Selecting the raw candidate with Enter remains an
+                        // explicit submission. Space must keep editing active.
+                        self.state.candidates_visible = false;
+                        self.state.selected_index = None;
                     }
                 }
+                if self.input_mode == InputMode::English {
+                    return self.commit(true, true);
+                }
+                self.begin_inline_insertion();
                 if self.pending_syllable || self.complete_english_first_tone_boundary() {
-                    self.raw.push(KeyStroke::space());
+                    self.insert_composition_key(KeyStroke::space());
                     self.refresh();
                     self.response(true, None)
                 } else {
-                    self.commit(true, true)
+                    self.append_literal_space();
+                    self.response(true, None)
                 }
             }
             Key::Enter if !self.raw.is_empty() => {
@@ -434,6 +457,9 @@ impl Engine {
                 });
                 self.response(true, None)
             }
+            Key::Left | Key::Right if self.inline_insertion.is_some() && self.pending_syllable => {
+                self.response(true, None)
+            }
             Key::Left | Key::Right
                 if !self.raw.is_empty()
                     && (key.key == Key::Left || self.editing_cursor.is_some())
@@ -442,6 +468,7 @@ impl Engine {
                     && contains_han(&self.state.preedit)
                     && self.character_spans().is_some() =>
             {
+                self.finish_inline_insertion();
                 self.move_edit_cursor(key.key == Key::Left);
                 self.response(true, None)
             }
@@ -456,6 +483,10 @@ impl Engine {
                 self.commit(false, false)
             }
             Key::Down | Key::Up if !self.raw.is_empty() => {
+                if self.inline_insertion.is_some() && self.pending_syllable {
+                    return self.response(true, None);
+                }
+                self.finish_inline_insertion();
                 if !self.state.candidates_visible
                     && self.editing_cursor.is_none()
                     && (!self.manual_choices.is_empty() || !self.ai_choices.is_empty())
@@ -649,7 +680,88 @@ impl Engine {
                 std::cmp::Reverse(count),
             )
         });
-        self.state.candidate_reading = Some(self.raw_text());
+        if let Some(candidate) = self.raw_candidate(&raw, spans[target].clone(), target..target + 1)
+        {
+            self.state.candidates.push(candidate);
+        }
+        self.state.candidate_reading = Some(raw);
+    }
+
+    fn raw_candidate(
+        &self,
+        raw: &str,
+        keys: std::ops::Range<usize>,
+        characters: std::ops::Range<usize>,
+    ) -> Option<Candidate> {
+        let reading = raw.get(keys)?;
+        if reading.is_empty() {
+            return None;
+        }
+        let mut text: String = self.state.preedit.chars().take(characters.start).collect();
+        text.push_str(reading);
+        text.extend(self.state.preedit.chars().skip(characters.end));
+        Some(Candidate {
+            text,
+            display_text: Some(reading.to_owned()),
+            kind: CandidateKind::Raw,
+            is_pinned: false,
+        })
+    }
+
+    fn update_tail_raw_candidate(&mut self, raw: &str) {
+        self.state
+            .candidates
+            .retain(|candidate| candidate.kind != CandidateKind::Raw);
+        let end = self.active_raw_end();
+        let segment_start = self.literal_segment_start();
+        if end == segment_start {
+            return;
+        }
+        let active = self
+            .inline_insertion
+            .as_ref()
+            .and_then(|insertion| self.state.preedit.strip_suffix(&insertion.suffix))
+            .unwrap_or(&self.state.preedit);
+        let Some(last) = active.chars().last() else {
+            return;
+        };
+        let characters = active.chars().count();
+        let (key_start, character_start) = if is_han(last) && self.last_syllable_keys > 0 {
+            (
+                end.saturating_sub(self.last_syllable_keys)
+                    .max(segment_start),
+                characters - 1,
+            )
+        } else if self.pending_syllable || is_han(last) {
+            // An unfinished syllable has no Han span yet. Only show its keys.
+            let spans = self.prefix_spans();
+            let mapped = spans.len().min(characters);
+            let mapped_end = mapped.checked_sub(1).map_or(0, |index| spans[index].end);
+            if mapped < characters && mapped_end >= segment_start {
+                (mapped_end, mapped)
+            } else if mapped == characters && mapped_end == end {
+                (spans[characters - 1].start, characters - 1)
+            } else {
+                return;
+            }
+        } else {
+            // A literal run is already displayed one-to-one with its keys.
+            let length = active
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii() && !c.is_ascii_whitespace())
+                .count()
+                .min(end - segment_start);
+            if length == 0 {
+                return;
+            }
+            (end - length, characters - length)
+        };
+        if let Some(candidate) =
+            self.raw_candidate(raw, key_start..end, character_start..characters)
+        {
+            self.state.candidates.push(candidate);
+        }
     }
 
     fn choose_candidate(&mut self, index: usize) -> EngineResponse {
@@ -658,6 +770,7 @@ impl Engine {
             self.state.selected_index = Some(index);
             return self.commit(false, true);
         }
+        self.finish_inline_insertion();
         if self.editing_cursor.is_none() {
             self.editing_cursor = Some(self.state.preedit.chars().count());
         }
@@ -710,6 +823,25 @@ impl Engine {
             return;
         };
         let removed = spans[cursor - 1].clone();
+        self.remove_composition_keys(removed);
+        let mut characters: Vec<char> = self.state.preedit.chars().collect();
+        characters.remove(cursor - 1);
+        if self.raw.is_empty() {
+            self.clear();
+            return;
+        }
+        self.state.preedit = characters.into_iter().collect();
+        self.default_commit = self.state.preedit.clone();
+        self.rebuild_composition_checkpoints();
+        self.editing_cursor = Some(cursor - 1);
+        self.state.candidates.clear();
+        self.state.candidates_visible = false;
+        self.state.selected_index = None;
+        self.learnable_candidates = false;
+        self.update_edit_caret();
+    }
+
+    fn remove_composition_keys(&mut self, removed: std::ops::Range<usize>) {
         self.raw.drain(removed.clone());
         self.ai_reviewed.clear();
         for choices in [&mut self.manual_choices, &mut self.ai_choices] {
@@ -731,22 +863,130 @@ impl Engine {
                 })
                 .collect();
         }
-        let mut characters: Vec<char> = self.state.preedit.chars().collect();
-        characters.remove(cursor - 1);
-        if self.raw.is_empty() {
-            self.clear();
+        self.phonetic_boundaries = self
+            .phonetic_boundaries
+            .iter()
+            .filter_map(|&index| {
+                if removed.contains(&index) {
+                    None
+                } else {
+                    Some(
+                        index
+                            - if index >= removed.end {
+                                removed.len()
+                            } else {
+                                0
+                            },
+                    )
+                }
+            })
+            .collect();
+    }
+
+    fn rebuild_composition_checkpoints(&mut self) {
+        self.completed_prefixes.clear();
+        // The raw indices can move after a middle edit. Keep the visible text
+        // aligned with its readings, including separator spaces.
+        let mut prefix = String::new();
+        for (span, character) in self
+            .prefix_spans()
+            .into_iter()
+            .zip(self.state.preedit.chars())
+        {
+            prefix.push(character);
+            if is_han(character) || (character == ' ' && self.raw[span.start].key == Key::Literal) {
+                self.completed_prefixes.push((span.end, prefix.clone()));
+            }
+        }
+    }
+
+    fn begin_inline_insertion(&mut self) {
+        if self.inline_insertion.is_some() {
             return;
         }
-        self.state.preedit = characters.into_iter().collect();
-        self.default_commit = self.state.preedit.clone();
-        self.completed_prefixes.clear();
-        self.phonetic_boundaries.clear();
-        self.editing_cursor = Some(cursor - 1);
-        self.state.candidates.clear();
+        let Some(cursor) = self.editing_cursor.take() else {
+            return;
+        };
         self.state.candidates_visible = false;
         self.state.selected_index = None;
-        self.learnable_candidates = false;
-        self.update_edit_caret();
+        let Some(spans) = self.character_spans() else {
+            return;
+        };
+        let Some(right) = spans.get(cursor) else {
+            return;
+        };
+        let start = right.start;
+        let byte = self.state.preedit.char_indices().nth(cursor).unwrap().0;
+        let (prefix, suffix) = self.state.preedit.split_at(byte);
+        self.inline_insertion = Some(InlineInsertion {
+            start,
+            suffix_keys: self.raw.len() - start,
+            prefix: prefix.to_owned(),
+            suffix: suffix.to_owned(),
+        });
+        self.completed_prefixes.retain(|(end, _)| *end <= start);
+        self.ai_reviewed.clear();
+    }
+
+    fn active_raw_end(&self) -> usize {
+        self.raw.len()
+            - self
+                .inline_insertion
+                .as_ref()
+                .map_or(0, |insertion| insertion.suffix_keys)
+    }
+
+    fn insert_composition_key(&mut self, key: KeyStroke) {
+        let offset = self.active_raw_end();
+        if offset == self.raw.len() {
+            self.raw.push(key);
+            return;
+        }
+        self.raw.insert(offset, key);
+        for choices in [&mut self.manual_choices, &mut self.ai_choices] {
+            *choices = choices
+                .drain()
+                .map(|(index, c)| (index + usize::from(index >= offset), c))
+                .collect();
+        }
+        self.phonetic_boundaries = self
+            .phonetic_boundaries
+            .iter()
+            .map(|&index| index + usize::from(index >= offset))
+            .collect();
+    }
+
+    fn backspace_insertion(&mut self) {
+        let insertion = self.inline_insertion.as_ref().unwrap();
+        let end = self.active_raw_end();
+        let inserted = self
+            .state
+            .preedit
+            .strip_suffix(&insertion.suffix)
+            .unwrap_or_default();
+        let count = if !self.pending_syllable && inserted.chars().last().is_some_and(is_han) {
+            self.last_syllable_keys.max(1)
+        } else {
+            1
+        };
+        let start = end.saturating_sub(count).max(insertion.start);
+        self.remove_composition_keys(start..end);
+        self.completed_prefixes
+            .retain(|(offset, _)| *offset <= start);
+        self.refresh();
+        if self
+            .inline_insertion
+            .as_ref()
+            .is_some_and(|insertion| insertion.start == start)
+        {
+            self.finish_inline_insertion();
+        }
+    }
+
+    fn finish_inline_insertion(&mut self) {
+        if self.inline_insertion.take().is_some() {
+            self.rebuild_composition_checkpoints();
+        }
     }
 
     fn backspace(&mut self) {
@@ -763,7 +1003,11 @@ impl Engine {
                 .chars()
                 .last()
                 .is_some_and(|c| c.is_ascii_digit());
-        let preserved = if completed_han || literal_digit_after_han {
+        let literal_space = self
+            .raw
+            .last()
+            .is_some_and(|key| key.key == Key::Literal && key.text == " ");
+        let preserved = if completed_han || literal_digit_after_han || literal_space {
             let mut text = self.state.preedit.clone();
             text.pop();
             Some(text)
@@ -821,6 +1065,7 @@ impl Engine {
                     self.completed_prefixes.pop();
                 }
                 self.completed_prefixes.push((self.raw.len(), text));
+                self.update_tail_raw_candidate(&self.raw_text());
             }
         }
     }
@@ -870,15 +1115,22 @@ impl Engine {
     }
 
     fn confirm_snippet(&mut self, trigger: &str) -> EngineResponse {
+        let raw = self.raw_text();
+        let segment_start = self.literal_segment_start();
         let Some(snippet) = self
             .state
             .snippet_suggestion
             .as_ref()
-            .filter(|s| s.trigger == trigger && self.raw_text() == trigger)
+            .filter(|s| s.trigger == trigger && &raw[segment_start..] == trigger)
         else {
             return self.response(false, None);
         };
-        let expansion = snippet.expansion.clone();
+        let prefix = self
+            .state
+            .preedit
+            .strip_suffix(trigger)
+            .unwrap_or_else(|| self.segment_prefix(segment_start));
+        let expansion = format!("{prefix}{}", snippet.expansion);
         self.context.clear();
         self.clear();
         if self.input_mode == InputMode::English {
@@ -954,12 +1206,66 @@ impl Engine {
             .collect()
     }
 
+    // A literal space is an internal raw-key boundary, distinct from Space
+    // completing a first-tone Zhuyin syllable. Nothing is sent to the host.
+    fn literal_segment_start(&self) -> usize {
+        let start = self
+            .inline_insertion
+            .as_ref()
+            .map_or(0, |insertion| insertion.start);
+        self.raw[start..self.active_raw_end()]
+            .iter()
+            .rposition(|key| key.key == Key::Literal && key.text == " ")
+            .map_or(start, |index| start + index + 1)
+    }
+
+    fn segment_prefix(&self, start: usize) -> &str {
+        if let Some(insertion) = &self.inline_insertion {
+            if start == insertion.start {
+                return &insertion.prefix;
+            }
+        }
+        if start == 0 {
+            return "";
+        }
+        self.completed_prefixes
+            .iter()
+            .rev()
+            .find(|(length, _)| *length == start)
+            .map_or("", |(_, text)| text.as_str())
+    }
+
+    fn append_literal_space(&mut self) {
+        let mut text = self
+            .inline_insertion
+            .as_ref()
+            .and_then(|insertion| self.state.preedit.strip_suffix(&insertion.suffix))
+            .unwrap_or(&self.state.preedit)
+            .to_owned();
+        text.push(' ');
+        self.insert_composition_key(KeyStroke {
+            key: Key::Literal,
+            text: " ".into(),
+            modifiers: Modifiers::default(),
+        });
+        self.completed_prefixes.push((self.active_raw_end(), text));
+        self.editing_cursor = None;
+        self.snippet_dismissed = false;
+        self.refresh();
+    }
+
     // A previously completed Chinese segment may itself contain earlier
     // English segments. Extend it without reinterpreting the entire token.
-    fn mixed_decode(&mut self, raw: &str) -> Option<ZhuyinResult> {
-        if !raw.bytes().any(|b| b"1234567890/.,;- ".contains(&b))
-            || self.is_known_english(raw)
-            || self.snippet_prefix(raw)
+    fn mixed_decode(
+        &mut self,
+        raw: &str,
+        segment_start: usize,
+        segment_prefix: &str,
+    ) -> Option<ZhuyinResult> {
+        let segment = &raw[segment_start..];
+        if !segment.bytes().any(|b| b"1234567890/.,;- ".contains(&b))
+            || self.is_known_english(segment)
+            || self.snippet_prefix(segment)
         {
             return None;
         }
@@ -967,7 +1273,10 @@ impl Engine {
         // attempting a new numeric boundary. Zhuyin consonants on 1–5
         // are ordinary phonetic keys inside that span (e.g. 1u/4 = 並).
         for &boundary in self.phonetic_boundaries.iter().rev() {
-            if boundary >= raw.len() || !phonetic_sequence(&raw[boundary..]) {
+            if boundary <= segment_start
+                || boundary >= raw.len()
+                || !phonetic_sequence(&raw[boundary..])
+            {
                 continue;
             }
             let (offset, head) = self
@@ -975,9 +1284,13 @@ impl Engine {
                 .iter()
                 .rev()
                 .find(|(offset, text)| {
-                    *offset < boundary && text.chars().last().is_some_and(is_han)
+                    *offset > segment_start
+                        && *offset < boundary
+                        && text.chars().last().is_some_and(is_han)
                 })
-                .map_or((0, ""), |(offset, text)| (*offset, text.as_str()));
+                .map_or((segment_start, segment_prefix), |(offset, text)| {
+                    (*offset, text.as_str())
+                });
             let mut literal = format!("{head}{}", &raw[offset..boundary]);
             let mut start = boundary;
             // Once the dictionary has selected a classifier after a number,
@@ -998,7 +1311,7 @@ impl Engine {
                     }
                 }
             }
-            if let Ok(mut tail) = self.backend.decode(&self.raw[start..]) {
+            if let Ok(mut tail) = self.backend.decode(&self.raw[start..raw.len()]) {
                 self.learnable_candidates = contains_han(&tail.preedit);
                 tail.preedit.insert_str(0, &literal);
                 for candidate in &mut tail.candidates {
@@ -1012,7 +1325,11 @@ impl Engine {
             .completed_prefixes
             .iter()
             .rev()
-            .filter(|(length, text)| *length < raw.len() && text.chars().last().is_some_and(is_han))
+            .filter(|(length, text)| {
+                *length > segment_start
+                    && *length < raw.len()
+                    && text.chars().last().is_some_and(is_han)
+            })
             .cloned()
             .collect();
         for (index, head) in &prefixes {
@@ -1030,11 +1347,15 @@ impl Engine {
             }
         }
         // A token beginning in English is also allowed to enter Chinese.
-        if let Some(result) = self
-            .number_then_chinese(0, raw)
-            .or_else(|| self.english_then_chinese(0, raw))
+        if let Some(mut result) = self
+            .number_then_chinese(segment_start, segment)
+            .or_else(|| self.english_then_chinese(segment_start, segment))
         {
             self.learnable_candidates = contains_han(&result.preedit);
+            result.preedit.insert_str(0, segment_prefix);
+            for candidate in &mut result.candidates {
+                candidate.insert_str(0, segment_prefix);
+            }
             return Some(result);
         }
         for (index, head) in prefixes {
@@ -1084,7 +1405,10 @@ impl Engine {
         if !phonetic_sequence(suffix) {
             return None;
         }
-        let mut result = self.backend.decode(&self.raw[offset + end..]).ok()?;
+        let mut result = self
+            .backend
+            .decode(&self.raw[offset + end..offset + raw.len()])
+            .ok()?;
         if result.preedit.is_empty() {
             return None;
         }
@@ -1146,16 +1470,26 @@ impl Engine {
             return false;
         }
         let raw = self.raw_text();
-        if self.is_english_boundary_word(&raw) || self.snippet_prefix(&raw) {
+        let raw = &raw[..self.active_raw_end()];
+        let segment_start = self.literal_segment_start();
+        let segment = &raw[segment_start..];
+        if segment.is_empty()
+            || self.is_english_boundary_word(segment)
+            || self.snippet_prefix(segment)
+        {
             return false;
         }
         let offsets: Vec<usize> = self
             .completed_prefixes
             .iter()
             .rev()
-            .filter(|(length, text)| *length < raw.len() && text.chars().last().is_some_and(is_han))
+            .filter(|(length, text)| {
+                *length > segment_start
+                    && *length < raw.len()
+                    && text.chars().last().is_some_and(is_han)
+            })
             .map(|(length, _)| *length)
-            .chain(std::iter::once(0))
+            .chain(std::iter::once(segment_start))
             .collect();
         for offset in offsets {
             let tail = &raw[offset..];
@@ -1179,7 +1513,7 @@ impl Engine {
                         continue;
                     }
                     let boundary = offset + split;
-                    let mut complete = self.raw[boundary..].to_vec();
+                    let mut complete = self.raw[boundary..raw.len()].to_vec();
                     complete.push(KeyStroke::space());
                     if let Ok(decoded) = self.backend.decode(&complete) {
                         if !decoded.syllable_pending
@@ -1254,7 +1588,8 @@ impl Engine {
                 if !established && !strong_key && tones < 2 && !explicit_tone {
                     continue;
                 }
-                let Ok(mut result) = self.backend.decode(&self.raw[boundary..]) else {
+                let Ok(mut result) = self.backend.decode(&self.raw[boundary..offset + raw.len()])
+                else {
                     continue;
                 };
                 if result.preedit.is_empty()
@@ -1279,29 +1614,51 @@ impl Engine {
             return;
         }
         let raw = self.raw_text();
+        let active_end = self.active_raw_end();
+        let active_raw = &raw[..active_end];
+        let segment_start = self.literal_segment_start();
+        let segment = &active_raw[segment_start..];
+        let prefix = self.segment_prefix(segment_start).to_owned();
         self.state = EngineResponse::default();
         self.pending_syllable = false;
         self.last_syllable_keys = 0;
-        self.default_commit = raw.clone();
+        self.default_commit = format!("{prefix}{segment}");
         self.learnable_candidates = false;
-        if self.token.preferences.snippets_enabled && !self.snippet_dismissed {
+        if self.inline_insertion.is_none()
+            && self.token.preferences.snippets_enabled
+            && !self.snippet_dismissed
+        {
             self.state.snippet_suggestion =
-                self.token.snippets.get(&raw).map(|expansion| TextSnippet {
-                    trigger: raw.clone(),
-                    expansion: expansion.clone(),
-                });
+                self.token
+                    .snippets
+                    .get(segment)
+                    .map(|expansion| TextSnippet {
+                        trigger: segment.to_owned(),
+                        expansion: expansion.clone(),
+                    });
         }
         if self.input_mode == InputMode::English {
             self.state.preedit = raw;
             self.state.selection_utf16.location = self.state.preedit.encode_utf16().count();
             return;
         }
-        let interpretation = self.interpret(&raw);
-        let decoded = if interpretation != Interpretation::English {
+        let interpretation = self.interpret(segment);
+        let decoded = if segment.is_empty() {
+            None
+        } else if interpretation != Interpretation::English {
             self.learnable_candidates = true;
-            self.backend.decode(&self.raw).ok()
+            self.backend
+                .decode(&self.raw[segment_start..active_end])
+                .ok()
+                .map(|mut result| {
+                    result.preedit.insert_str(0, &prefix);
+                    for candidate in &mut result.candidates {
+                        candidate.insert_str(0, &prefix);
+                    }
+                    result
+                })
         } else {
-            self.mixed_decode(&raw)
+            self.mixed_decode(active_raw, segment_start, &prefix)
         };
         if let Some(result) = decoded {
             self.pending_syllable = result.syllable_pending;
@@ -1363,30 +1720,30 @@ impl Engine {
                     if self
                         .completed_prefixes
                         .last()
-                        .is_some_and(|(length, _)| *length == self.raw.len())
+                        .is_some_and(|(length, _)| *length == active_end)
                     {
                         self.completed_prefixes.pop();
                     }
                     self.completed_prefixes
-                        .push((self.raw.len(), self.state.preedit.clone()));
+                        .push((active_end, self.state.preedit.clone()));
                 }
             }
         }
         // Keep completed text editable even when a typo makes the whole
         // reading invalid. Exact English terms and shortcut phrases still
         // take precedence; the raw candidate remains selectable.
-        if !self.is_known_english(&raw) && !self.snippet_prefix(&raw) {
+        if !self.is_known_english(segment) && !self.snippet_prefix(segment) {
             if let Some((length, prefix)) = self.completed_prefixes.last() {
-                if *length <= raw.len() {
-                    let preserved = format!("{prefix}{}", &raw[*length..]);
-                    if !contains_han(&self.state.preedit) {
+                if *length <= active_end {
+                    let preserved = format!("{prefix}{}", &active_raw[*length..]);
+                    if !contains_han(&self.state.preedit) && !self.pending_syllable {
                         self.learnable_candidates = false;
                         self.state.preedit = preserved.clone();
                         self.default_commit = preserved.clone();
                         if !self.pending_syllable {
                             self.state.candidates.push(Candidate {
                                 text: preserved,
-                                display_text: Some(raw[*length..].to_owned()),
+                                display_text: Some(active_raw[*length..].to_owned()),
                                 kind: CandidateKind::Chinese,
                                 is_pinned: false,
                             });
@@ -1396,22 +1753,29 @@ impl Engine {
             }
         }
         if self.state.preedit.is_empty() {
-            self.state.preedit = raw.clone();
+            self.state.preedit = self.default_commit.clone();
         }
-        if self.pending_syllable && contains_han(&self.state.preedit) {
+        if self.pending_syllable
+            && (contains_han(&self.state.preedit) || self.inline_insertion.is_some())
+        {
             // Confirm exactly the visible mixed text when a final syllable
             // is unfinished; earlier converted Chinese must not become keys.
             self.default_commit = self.state.preedit.clone();
         }
+        if let Some(insertion) = &self.inline_insertion {
+            self.editing_cursor = Some(self.state.preedit.chars().count());
+            self.state.preedit.push_str(&insertion.suffix);
+            self.default_commit.push_str(&insertion.suffix);
+            for candidate in &mut self.state.candidates {
+                candidate.text.push_str(&insertion.suffix);
+            }
+            self.learnable_candidates = false;
+        }
         self.restore_choices();
         self.state.candidate_reading = Some(raw.clone());
-        self.state.candidates.push(Candidate {
-            text: raw,
-            display_text: None,
-            kind: CandidateKind::Raw,
-            is_pinned: false,
-        });
+        self.update_tail_raw_candidate(&raw);
         self.state.selection_utf16.location = self.state.preedit.encode_utf16().count();
+        self.update_edit_caret();
     }
 
     fn restore_choices(&mut self) {
@@ -1464,12 +1828,21 @@ impl Engine {
             {
                 *prefix = text;
             }
+            if self
+                .state
+                .candidates
+                .iter()
+                .any(|candidate| candidate.kind == CandidateKind::Raw)
+            {
+                self.update_tail_raw_candidate(&self.raw_text());
+            }
         }
     }
 
     fn prepare_ai_request(&mut self, tail_only: bool) -> EngineResponse {
         if !self.store.preferences().ai_candidate_ranking_enabled
             || self.input_mode != InputMode::Mixed
+            || self.inline_insertion.is_some()
             || self.state.candidates_visible
             || self.pending_syllable
             || self.state.snippet_suggestion.is_some()
@@ -1760,14 +2133,18 @@ impl Engine {
         };
         // Mark the actual character or candidate word instead of sending a
         // zero-width caret, which many IMK clients hide during composition.
-        if let Some(cursor) = self.editing_cursor {
+        if let Some(cursor) = self
+            .editing_cursor
+            .filter(|_| self.inline_insertion.is_none())
+        {
             let count = response.preedit.chars().count();
-            if count > 0 {
+            if count > 0 && cursor > 0 {
                 let end = (cursor.saturating_sub(1) + 1).min(count);
                 let length = if response.candidates_visible {
                     response
                         .selected_index
                         .and_then(|index| response.candidates.get(index))
+                        .filter(|candidate| candidate.kind != CandidateKind::Raw)
                         .and_then(|candidate| candidate.display_text.as_ref())
                         .map(|label| label.chars().count())
                         .unwrap_or(1)
@@ -1859,6 +2236,7 @@ impl Engine {
         self.pending_syllable = false;
         self.last_syllable_keys = 0;
         self.editing_cursor = None;
+        self.inline_insertion = None;
         self.manual_choices.clear();
         self.ai_choices.clear();
         self.ai_request = None;

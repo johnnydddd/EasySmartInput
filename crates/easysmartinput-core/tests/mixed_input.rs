@@ -63,7 +63,9 @@ fn replays_developer_sentence() {
     choose(&mut e, "g3m/4", "使用");
     output.push(' ');
     type_text(&mut e, "Python");
-    output.push_str(press(&mut e, Key::Space).commit_text.as_deref().unwrap());
+    let spaced = press(&mut e, Key::Space);
+    assert!(spaced.commit_text.is_none());
+    output.push_str(press(&mut e, Key::Enter).commit_text.as_deref().unwrap());
     // Chinese phrases may be confirmed through normal candidate selection.
     for (raw, text) in [("d9 z8 ", "開發"), ("c.42j0 ", "後端")] {
         let r = type_text(&mut e, raw);
@@ -133,10 +135,18 @@ fn mixed_boundaries_preserve_editing_and_raw_candidate() {
     let response = type_text(&mut e, "g3m/4Python");
     assert_eq!(response.preedit, "使用Python");
     assert_eq!(response.selection_utf16.location, 8);
-    assert!(response.candidates.iter().any(|c| c.text == "g3m/4Python"));
+    assert!(response
+        .candidates
+        .iter()
+        .any(|c| c.kind == CandidateKind::Raw
+            && c.display_text.as_deref() == Some("Python")
+            && c.text == "使用Python"));
     assert_eq!(press(&mut e, Key::Backspace).preedit, "使用Pytho");
+    let spaced = press(&mut e, Key::Space);
+    assert!(spaced.commit_text.is_none());
+    assert_eq!(spaced.preedit, "使用Pytho ");
     assert_eq!(
-        press(&mut e, Key::Space).commit_text.as_deref(),
+        press(&mut e, Key::Enter).commit_text.as_deref(),
         Some("使用Pytho ")
     );
 
@@ -147,13 +157,13 @@ fn mixed_boundaries_preserve_editing_and_raw_candidate() {
     let raw = response
         .candidates
         .iter()
-        .position(|c| c.text == "APIsu3cl3")
+        .position(|c| c.kind == CandidateKind::Raw && c.display_text.as_deref() == Some("cl3"))
         .unwrap();
     assert_eq!(
         e.handle(InputEvent::SelectCandidate { index: raw })
             .commit_text
             .as_deref(),
-        Some("APIsu3cl3")
+        Some("API你cl3")
     );
     for literal in ["Python3", "APIv3", "userId", "v1.2.3", "main.py"] {
         assert_eq!(type_text(&mut e, literal).preedit, literal);
@@ -353,10 +363,9 @@ fn known_english_prefix_accepts_single_key_first_tone() {
         Some("script資料夾")
     );
     type_text(&mut e, "scripts");
-    assert_eq!(
-        press(&mut e, Key::Space).commit_text.as_deref(),
-        Some("scripts ")
-    );
+    let spaced = press(&mut e, Key::Space);
+    assert!(spaced.commit_text.is_none());
+    assert_eq!(spaced.preedit, "scripts ");
 }
 
 #[test]
@@ -375,9 +384,8 @@ fn ordinary_english_words_can_continue_with_single_key_first_tone_chinese() {
         let r = type_text(&mut e, &format!("{word}su3cl3"));
         assert_eq!(r.preedit, format!("{word}你好"), "{word}");
         type_text(&mut e, word);
-        assert_eq!(
-            press(&mut e, Key::Space).commit_text.as_deref(),
-            Some(format!("{word} ").as_str())
-        );
+        let spaced = press(&mut e, Key::Space);
+        assert!(spaced.commit_text.is_none());
+        assert_eq!(spaced.preedit, format!("{word} "));
     }
 }
