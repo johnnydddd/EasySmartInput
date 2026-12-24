@@ -36,7 +36,7 @@ fn extended_preferences_validate_and_survive_reopen() {
     let result = change_preferences(
         &mut engine,
         json!({
-            "show_mode_hint":false,"mode_hint_duration_ms":1800,
+            "show_mode_hint":false,"show_ai_hint":false,"mode_hint_duration_ms":1800,
             "candidate_font_size":24,"candidate_page_size":5,"candidate_orientation":"horizontal",
             "shortcuts":{"toggle_punctuation_width":{"key_code":35,"control":true,"option":true,"command":false,"shift":false}}
         }),
@@ -44,6 +44,7 @@ fn extended_preferences_validate_and_survive_reopen() {
     assert!(result.error.is_none(), "{:?}", result.error);
     let preferences = settings(&mut engine)["preferences"].clone();
     assert_eq!(preferences["show_mode_hint"], false);
+    assert_eq!(preferences["show_ai_hint"], false);
     assert_eq!(preferences["candidate_font_size"], 24);
     assert_eq!(preferences["candidate_orientation"], "horizontal");
     UserStore::open(&temp.path().join("user.sqlite3"))

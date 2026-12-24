@@ -148,9 +148,7 @@ final class InputController: IMKInputController {
                     panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
                 }
                 c.onPresentationChange = { [weak native, weak c] response in
-                    if let native, native.isValid, let c, response.preferences?.aiCandidateRankingEnabled == true,
-                       response.inputMode == .mixed, !response.preedit.isEmpty,
-                       !response.candidatesVisible, response.snippetSuggestion == nil, response.commitText == nil {
+                    if let native, native.isValid, let c, response.shouldShowAiHint {
                         let caretRange = NSRange(location: response.selectionUtf16.location, length: 0)
                         if let anchor = native.rectForMarkedRange(caretRange),
                            let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }) {
@@ -164,6 +162,8 @@ final class InputController: IMKInputController {
                         } else {
                             panel.hideAIStatus()
                         }
+                    } else {
+                        panel.hideAIStatus()
                     }
                     guard response.candidatesVisible || response.snippetSuggestion != nil else {
                         panel.update(response, caretRect: .zero, visibleFrame: .zero); return

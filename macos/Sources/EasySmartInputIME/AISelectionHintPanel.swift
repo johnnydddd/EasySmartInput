@@ -85,10 +85,7 @@ final class AISelectionHintPanel {
     }
 
     func retainIfValid(_ response: EngineResponse) {
-        guard response.preferences?.aiCandidateRankingEnabled == true,
-              response.inputMode == .mixed, !response.preedit.isEmpty,
-              !response.candidatesVisible, response.snippetSuggestion == nil,
-              response.commitText == nil else { hide(); return }
+        guard response.shouldShowAiHint else { hide(); return }
         if let notice, !notice.matches(response.preedit) { finishNotice() }
     }
 

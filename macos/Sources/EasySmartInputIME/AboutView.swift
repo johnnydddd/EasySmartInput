@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import EasySmartInputBridge
 
 struct AboutView: View {
     @ObservedObject private var updates = UpdateManager.shared
@@ -29,6 +30,9 @@ struct AboutView: View {
                 }
                 Text("EasySmartInput").font(.system(size: 26, weight: .semibold))
                 Text("macOS 注音與英文混合輸入法").foregroundStyle(.secondary)
+                Link(destination: GitHubUpdateService.repositoryURL) {
+                    Label("GitHub 專案", systemImage: "arrow.up.right.square")
+                }
             }.frame(maxWidth: .infinity).padding(.vertical, 4)
             GroupBox("版本資訊與更新") {
                 VStack(alignment: .leading, spacing: 12) {

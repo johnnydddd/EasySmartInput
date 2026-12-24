@@ -16,6 +16,7 @@ public enum CandidateOrientation: String, Codable {
 public struct InputPreferences: Codable, Equatable {
     public var punctuationWidth: PunctuationWidth
     public var aiCandidateRankingEnabled: Bool
+    public var showAiHint: Bool
     public var snippetsEnabled: Bool
     public var showModeHint: Bool
     public var modeHintDurationMs: Int
@@ -26,22 +27,25 @@ public struct InputPreferences: Codable, Equatable {
     public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true,
                 showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
                 candidateFontSize: Int = 15, candidatePageSize: Int = 8,
-                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(), aiCandidateRankingEnabled: Bool = false) {
+                candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(),
+                aiCandidateRankingEnabled: Bool = false, showAiHint: Bool = true) {
         self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
         self.aiCandidateRankingEnabled = aiCandidateRankingEnabled
+        self.showAiHint = showAiHint
         self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
         self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
         self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
     }
     private enum CodingKeys: String, CodingKey {
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
-        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled
+        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled, showAiHint
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self()
         punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
         aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
+        showAiHint = try values.decodeIfPresent(Bool.self, forKey: .showAiHint) ?? defaults.showAiHint
         snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
         showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
         modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
@@ -189,6 +193,11 @@ public struct EngineResponse: Codable {
     public var error: String?
     public var aiRankingRequest: AiRankingRequest?
     public var aiSelectionNotice: AiSelectionNotice?
+    public var shouldShowAiHint: Bool {
+        preferences?.aiCandidateRankingEnabled == true && preferences?.showAiHint == true
+            && inputMode == .mixed && !preedit.isEmpty && !candidatesVisible
+            && snippetSuggestion == nil && commitText == nil
+    }
     public static var empty: Self {
         Self(version: 1, handled: false, preedit: "", selectionUtf16: .init(location: 0, length: 0),
              candidates: [], candidatesVisible: false)

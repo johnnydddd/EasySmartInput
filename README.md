@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.20-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.4.22-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -41,7 +41,7 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 - 使用最多 6 個候選選項，支援單字及最多三字的詞語。
 - 一般單字改選需 90% 機率，詞語需 85%，且相對於原首選至少 25 個百分點的差距。雙向語境充足時，單字可採 85% 機率與 55 個百分點差距；只有一字後文時需 95% 機率、70 個百分點差距及至少三字前文。句尾維持保守門檻。
 - 保留使用者手動確認、置頂及個人化選字優先順序，AI 自動改選僅使用出現在多字詞庫中的字，並保護已辨識的開發用詞。
-- 顯示 AI 就緒、判斷中、選字、確認或保留原字的提示，判斷結果約顯示 0.5 秒。
+- 可獨立開關 AI 提示視窗；顯示時包含 AI 就緒、判斷中、選字、確認或保留原字，判斷結果約顯示 0.5 秒。
 - 智慧選字採 Candle＋Metal FP16，於 Apple GPU 本機離線執行。首次啟用時下載約 409 MB 的原始模型與 tokenizer，之後可隨時停用或移除。
 
 智慧選字目前為可選的實驗功能，預設停用。模型的語意正確率仍需要更廣泛的繁體中文驗收語料。
@@ -219,8 +219,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.4.20",
-  "build": 47
+  "version": "0.4.22",
+  "build": 49
 }
 ```
 

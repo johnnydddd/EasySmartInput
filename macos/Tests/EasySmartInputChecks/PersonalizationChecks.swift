@@ -23,11 +23,32 @@ func runPersonalizationChecks(resources: URL, temporaryDirectory: URL,
         let prefs = try decoder.decode(InputPreferences.self, from: Data(#"{"punctuation_width":"full","snippets_enabled":false}"#.utf8))
         try expect(prefs.punctuationWidth == .full && !prefs.snippetsEnabled, "Legacy preferences changed")
         try expect(prefs.showModeHint && prefs.modeHintDurationMs == 1200 && prefs.candidatePageSize == 8, "New defaults missing")
+        try expect(prefs.showAiHint, "Existing users should retain AI hints by default")
         let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
         let json = try JSONSerialization.jsonObject(with: encoder.encode(prefs)) as! [String: Any]
         try expect(json["candidate_font_size"] as? Int == 15, "Wrong wire key")
+        try expect(json["show_ai_hint"] as? Bool == true, "Wrong AI hint wire key")
         let candidate = try decoder.decode(Candidate.self, from: Data(#"{"text":"你","kind":"chinese"}"#.utf8))
         try expect(!candidate.isPinned, "Old candidate could not decode")
+    }
+    try run("testAiHintPreferenceControlsOnlyPresentation") {
+        let e = try engine("ai-hint")
+        let model = SettingsModel(engine: e)
+        model.editPreferences { $0.aiCandidateRankingEnabled = true; $0.showAiHint = false }
+        model.reload()
+        try expect(model.preferences.aiCandidateRankingEnabled && !model.preferences.showAiHint, "AI hint setting was not persisted independently")
+        var response = EngineResponse.empty
+        response.preedit = "在"
+        response.preferences = model.preferences
+        try expect(!response.shouldShowAiHint, "Disabled hint still visible")
+        model.editPreferences { $0.showAiHint = true }
+        response.preferences = model.preferences
+        try expect(response.shouldShowAiHint, "Enabling hint should display it during composition")
+        response.inputMode = .english
+        try expect(!response.shouldShowAiHint, "Hint visible in direct English mode")
+        response.inputMode = .mixed
+        response.preferences?.aiCandidateRankingEnabled = false
+        try expect(!response.shouldShowAiHint, "Hint visible while ranking is disabled")
     }
     try run("testShortcutBindingsValidateAndMatchPhysicalEvents") {
         try expect(binding.validationError == nil && binding.matches(event()), "Valid physical shortcut did not match")

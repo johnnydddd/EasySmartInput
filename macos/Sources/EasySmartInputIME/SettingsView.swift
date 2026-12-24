@@ -109,6 +109,9 @@ struct SettingsView: View {
                 .disabled(!LocalAIWorker.shared.hasRuntime)
             Text("依輸入句子的前後文判斷同音字詞，例如「在」與「再」。手動選字優先。")
                 .foregroundStyle(.secondary)
+            Toggle("顯示 AI 提示視窗", isOn: preferenceBinding(\.showAiHint))
+            Text("關閉提示後，智慧選字仍可在背景運作。")
+                .font(.caption).foregroundStyle(.secondary)
             GroupBox("本機模型") {
                 VStack(alignment: .leading, spacing: 10) {
                     LabeledContent("模型", value: "CKIP BERT（繁體中文）")

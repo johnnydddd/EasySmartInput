@@ -57,6 +57,33 @@ fn ai_uses_right_context_and_never_commits() {
 }
 
 #[test]
+fn hiding_ai_hint_keeps_ranking_enabled() {
+    let (mut engine, _temp) = engine();
+    enable(&mut engine);
+    let mut preferences = engine
+        .handle(InputEvent::GetPreferences)
+        .preferences
+        .unwrap();
+    preferences.show_ai_hint = false;
+    engine.handle(InputEvent::UpdatePreferences { preferences });
+    type_text(&mut engine, "ji3y94g4u h4");
+    let request = engine
+        .handle(InputEvent::GetAiRequest)
+        .ai_ranking_request
+        .unwrap();
+    let response = engine.handle(InputEvent::ApplyAiRanking {
+        revision: request.revision,
+        choice: 0,
+        probability: 0.99,
+        margin: 0.0,
+    });
+    let preferences = response.preferences.unwrap();
+    assert!(preferences.ai_candidate_ranking_enabled);
+    assert!(!preferences.show_ai_hint);
+    assert!(response.ai_selection_notice.is_some());
+}
+
+#[test]
 fn stale_result_is_rejected() {
     let (mut engine, _temp) = engine();
     enable(&mut engine);

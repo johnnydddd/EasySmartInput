@@ -67,9 +67,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         coordinator.onPresentationChange = { [weak self] response in
             guard let self else { return }
             self.modeButton.title = response.inputMode == .english ? "中／英：英文" : "中／英：混打"
-            if response.preferences?.aiCandidateRankingEnabled == true, response.inputMode == .mixed,
-               !response.preedit.isEmpty, !response.candidatesVisible,
-               response.snippetSuggestion == nil, response.commitText == nil,
+            if response.shouldShowAiHint,
                let coordinator = self.coordinator, let screen = self.window.screen ?? NSScreen.main {
                 let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
                 let screens = NSScreen.screens.map(\.frame)
@@ -94,6 +92,8 @@ final class PreviewController: NSObject, NSWindowDelegate {
                 } else {
                     self.panels.hideAIStatus()
                 }
+            } else {
+                self.panels.hideAIStatus()
             }
             guard response.candidatesVisible || response.snippetSuggestion != nil else {
                 self.panels.update(response, caretRect: .zero, visibleFrame: .zero); return
