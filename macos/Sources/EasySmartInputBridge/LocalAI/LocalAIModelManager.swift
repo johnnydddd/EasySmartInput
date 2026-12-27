@@ -189,6 +189,8 @@ public final class LocalAIModelManager: ObservableObject {
 }
 
 private final class ModelDownloadTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private var lastProgress: UInt64 = 0
+    private var oversized = false
     private let destination: URL
     private let size: Int64
     private let progress: (Int64) -> Void
@@ -203,11 +205,20 @@ private final class ModelDownloadTransfer: NSObject, URLSessionDownloadDelegate,
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        progress(min(size, max(0, totalBytesWritten)))
+        guard totalBytesWritten <= size, totalBytesExpectedToWrite <= size else {
+            oversized = true
+            downloadTask.cancel()
+            return
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard totalBytesWritten == size || now - lastProgress >= 100_000_000 else { return }
+        lastProgress = now
+        progress(max(0, totalBytesWritten))
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
+            guard !oversized else { return }
             guard let response = downloadTask.response as? HTTPURLResponse, response.statusCode == 200 else {
                 throw EasySmartInputError.engine("模型下載伺服器回應異常，請稍後重試。")
             }
@@ -217,6 +228,8 @@ private final class ModelDownloadTransfer: NSObject, URLSessionDownloadDelegate,
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error { complete(.failure(error)) }
+        if oversized {
+            complete(.failure(EasySmartInputError.engine("模型下載超過預期大小，已取消。")))
+        } else if let error { complete(.failure(error)) }
     }
 }

@@ -31,5 +31,5 @@ public final class WindowSessionLifecycle {
         active = true
         coordinator?.activate()
     }
-    deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+    isolated deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 }

@@ -101,7 +101,7 @@ fn built_in_dictionary(path: &Path) -> Result<SharedDictionary, EngineError> {
     let mut cache = DICTIONARIES
         .get_or_init(|| Mutex::new(VecDeque::new()))
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dictionary = if let Some(index) = cache.iter().position(|entry| {
         entry.path == path && entry.size == metadata.len() && entry.modified == modified
     }) {

@@ -10,7 +10,6 @@ final class ModeStatusPanel {
     private var generation = 0
 
     init() {
-        panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -54,5 +53,5 @@ final class ModeStatusPanel {
         hideWork = nil
         panel.orderOut(nil)
     }
-    deinit { hideWork?.cancel() }
+    isolated deinit { hideWork?.cancel() }
 }

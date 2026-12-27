@@ -20,7 +20,7 @@ enum PackagedInputCheck {
             LocalAIWorker.shared.stop()
             try? FileManager.default.removeItem(at: profile)
         }
-        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: profile)
+        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: profile, compact: true)
         guard var prefs = try engine.handle(.getPreferences).preferences else {
             throw EasySmartInputError.engine("Missing AI preferences")
         }
@@ -68,6 +68,20 @@ enum PackagedInputCheck {
             .appendingPathComponent("EasySmartInputPackageCheck-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: profile)
+        guard !DomainPack.load(from: resources).isEmpty else {
+            throw EasySmartInputError.engine("Missing domain catalog")
+        }
+        guard var settings = try engine.handle(.getPreferences).preferences else {
+            throw EasySmartInputError.engine("Missing preferences")
+        }
+        settings.financeTerms = true
+        _ = try engine.handle(.updatePreferences(settings))
+        for key in "ej3xu4" { _ = try engine.handle(.key(.character, text: String(key))) }
+        guard try engine.handle(.key(.down)).candidates.first?.menuTitle == "股利" else {
+            throw EasySmartInputError.engine("Bundled domain dictionary unavailable")
+        }
+        settings.financeTerms = false
+        _ = try engine.handle(.updatePreferences(settings))
         for (keys, expected) in [
             ("ru03gl3errorz8 g/ ", "減少error發生"),
             ("scripty xul4ru86", "script資料夾"),

@@ -46,11 +46,11 @@ struct WordPiece {
 
         var output: [Int32] = []
         var token: [Unicode.Scalar] = []
-        let stripped = cleaned.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
-            $0.properties.generalCategory != .nonspacingMark
-        }
-        // BERT lowercases scalar by scalar rather than using contextual casing.
-        for scalar in stripped.map({ String($0).lowercased() }).joined().unicodeScalars {
+        // Lowercase each scalar independently, then strip combining marks
+        // introduced by either case conversion or canonical decomposition.
+        let lowercase = cleaned.unicodeScalars.map { String($0).lowercased() }.joined()
+        for scalar in lowercase.decomposedStringWithCanonicalMapping.unicodeScalars {
+            if scalar.properties.generalCategory == .nonspacingMark { continue }
             if scalar == " " || Self.isPunctuation(scalar) {
                 output.append(contentsOf: pieces(token))
                 token.removeAll(keepingCapacity: true)
@@ -87,7 +87,7 @@ struct WordPiece {
     private static func isChinese(_ value: UInt32) -> Bool {
         switch value {
         case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0x20000...0x2A6DF,
-             0x2A700...0x2B73F, 0x2B740...0x2B81F, 0x2B920...0x2CEAF,
+             0x2A700...0x2B73F, 0x2B740...0x2B81F, 0x2B820...0x2CEAF,
              0xF900...0xFAFF, 0x2F800...0x2FA1F:
             return true
         default: return false

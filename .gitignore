@@ -1,4 +1,5 @@
 /target/
+/crates/easysmartinput-ai/target/
 /dist/
 /artifacts/
 /.superpowers/

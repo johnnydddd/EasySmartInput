@@ -49,6 +49,7 @@ if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 ]]; then
     cp "$ROOT/.cache/ai/coreml-runtime/EasySmartInputAI/EasySmartInputAI" "$APP/Contents/Resources/LocalAI/EasySmartInputAI/"
 fi
 cp "$ROOT/resources/english-terms.txt" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
+cp "$ROOT/resources/dictionaries/domains.json" "$ROOT/target/release/domains.bin" "$APP/Contents/Resources/dictionaries/"
 cp "$ROOT/resources/dictionaries/manifest.json" "$ROOT/resources/dictionaries/compiler.Cargo.lock" "$ROOT/resources/dictionaries/developer.csv" "$APP/Contents/Resources/dictionaries/"
 ditto "$ROOT/resources/dictionaries/generated" "$APP/Contents/Resources/dictionaries/generated"
 mkdir -p "$APP/Contents/Resources/dictionaries/opencc"

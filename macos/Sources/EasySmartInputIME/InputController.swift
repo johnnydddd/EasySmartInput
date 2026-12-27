@@ -10,6 +10,10 @@ final class NativeTextClient: TextClient {
     private var lastTextAnchor: NSRect?
     private var lastClickAnchor: NSRect?
     private var anchorWindow: NSRect?
+    private var windowLookup: Task<Void, Never>?
+    private var windowPID: pid_t?
+    private var windowExpiry = Date.distantPast
+    private var pendingPresentation: (() -> Void)?
     init(_ client: AnyObject) { object = client }
     private var input: (any IMKTextInput)? { object as? any IMKTextInput }
     var isValid: Bool { input != nil }
@@ -26,13 +30,18 @@ final class NativeTextClient: TextClient {
     func resetAnchors() {
         lastTextAnchor = nil
         lastClickAnchor = nil
+        windowLookup?.cancel()
+        windowLookup = nil
+        windowPID = nil
+        pendingPresentation = nil
+        windowExpiry = .distantPast
         anchorWindow = nil
     }
     func recordInputClick() {
         let point = NSEvent.mouseLocation
-        lastTextAnchor = nil
+        resetAnchors()
+        withFocusedWindow {}
         lastClickAnchor = NSRect(x: point.x, y: point.y - 9, width: 1, height: 18)
-        anchorWindow = focusedWindow()
     }
     func useQWERTYKeyboard() {
         input?.overrideKeyboard(withKeyboardNamed: "com.apple.keylayout.ABC")
@@ -44,10 +53,42 @@ final class NativeTextClient: TextClient {
         if text.isEmpty { lastTextAnchor = nil }
         input?.setMarkedText(styledMarkedText(text, selection: selection), selectionRange: markedCaretRange(text, selection: selection), replacementRange: NSRange(location: NSNotFound, length: 0))
     }
-    private func focusedWindow() -> NSRect? {
+    func cancelPresentation() { pendingPresentation = nil }
+
+    func withFocusedWindow(_ update: @escaping () -> Void) {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let primaryTop = NSScreen.screens.first?.frame.maxY,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+              let primaryTop = NSScreen.screens.first?.frame.maxY else { return }
+        if windowPID != pid {
+            resetAnchors()
+            windowPID = pid
+        }
+        pendingPresentation = update
+        guard windowLookup == nil else { return }
+        windowLookup = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            if self.windowExpiry <= Date() {
+                let frame = await Task.detached(priority: .userInitiated) {
+                    Self.focusedWindow(pid: pid, primaryTop: primaryTop)
+                }.value
+                guard !Task.isCancelled else { return }
+                if let previous = self.anchorWindow, previous != frame {
+                    self.lastTextAnchor = nil
+                    self.lastClickAnchor = nil
+                }
+                self.anchorWindow = frame
+                self.windowExpiry = Date().addingTimeInterval(0.12)
+            }
+            self.windowLookup = nil
+            let latest = self.pendingPresentation
+            self.pendingPresentation = nil
+            guard self.isValid, !IsSecureEventInputEnabled(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            latest?()
+        }
+    }
+
+    private nonisolated static func focusedWindow(pid: pid_t, primaryTop: CGFloat) -> NSRect? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
         for window in windows {
             guard (window[kCGWindowOwnerPID as String] as? Int32) == pid,
@@ -63,12 +104,7 @@ final class NativeTextClient: TextClient {
     func rectForMarkedRange(_ range: NSRange) -> NSRect? {
         guard let input else { return nil }
         let screens = NSScreen.screens.map(\.frame)
-        let window = focusedWindow()
-        if anchorWindow != window {
-            lastTextAnchor = nil
-            lastClickAnchor = nil
-            anchorWindow = window
-        }
+        let window = anchorWindow
         var candidates: [NSRect] = []
         // IMK documents this index as relative to the inline composition.
         // Prefer this candidate-window positioning API to document offsets.
@@ -84,17 +120,29 @@ final class NativeTextClient: TextClient {
            range.location <= marked.length, range.length <= marked.length - range.location,
            marked.location <= Int.max - range.location {
             let absolute = NSRange(location: marked.location + range.location, length: range.length)
-            candidates.append(input.firstRect(forCharacterRange: absolute, actualRange: nil))
+            let rect = input.firstRect(forCharacterRange: absolute, actualRange: nil).standardized
+            if TextAnchorResolver.isValid(rect, screens: screens, window: window) {
+                lastTextAnchor = rect
+                return rect
+            }
+            candidates.append(rect)
         }
         // A client's selected-range rectangle or inline index zero is often
         // available when the particular candidate word's range is not.
         let selection = input.selectedRange()
         if selection.location != NSNotFound, selection.length != NSNotFound {
-            candidates.append(input.firstRect(forCharacterRange: selection, actualRange: nil))
+            let rect = input.firstRect(forCharacterRange: selection, actualRange: nil).standardized
+            if TextAnchorResolver.isValid(rect, screens: screens, window: window) {
+                lastTextAnchor = rect
+                return rect
+            }
+            candidates.append(rect)
         }
-        var origin = NSRect.zero
-        _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &origin)
-        candidates.append(origin)
+        if range.location != 0 {
+            var origin = NSRect.zero
+            _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &origin)
+            candidates.append(origin)
+        }
         if let valid = TextAnchorResolver.resolve(candidates, screens: screens, window: window,
                                                    primaryScreenTop: screens.first?.maxY ?? 0) {
             lastTextAnchor = valid
@@ -108,12 +156,22 @@ final class NativeTextClient: TextClient {
         return nil
     }
 
-    func caretRect() -> NSRect {
-        rectForMarkedRange(NSRange(location: 0, length: 0)) ?? .zero
-    }
 
 }
 
+// Result is consumed immediately on the callback thread, including NSMenu.
+private struct IMKResult<Value>: @unchecked Sendable {
+    let value: Value
+}
+
+// InputMethodKit callbacks use unannotated Objective-C objects. Invoke the
+// callback synchronously on the checked main executor, never in a Task.
+private func onIMKMainThread<Input, Output>(_ input: Input, _ action: @MainActor (Input) -> Output) -> Output {
+    nonisolated(unsafe) let local = input
+    return MainActor.assumeIsolated { IMKResult(value: action(local)) }.value
+}
+
+@MainActor
 @objc(EasySmartInputController)
 final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
@@ -123,15 +181,15 @@ final class InputController: IMKInputController {
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
         super.init(server: server, delegate: delegate, client: inputClient)
-        MainActor.assumeIsolated {
+        onIMKMainThread((self, inputClient)) { controller, inputClient in
             guard let inputClient = inputClient as AnyObject?,
                   inputClient is any IMKTextInput,
                   let resources = Bundle.main.resourceURL else { return }
             let data = EasySmartInputDataLocation.profileDirectory
             do {
                 let native = NativeTextClient(inputClient)
-                let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
-                nativeClient = native
+                let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data, compact: true)
+                controller.nativeClient = native
                 let c = SessionCoordinator(engine: session, client: native)
                 c.canUseLocalAI = { [weak native] in native?.isValid == true && !IsSecureEventInputEnabled() }
                 let panel = CompositionPanels()
@@ -142,17 +200,24 @@ final class InputController: IMKInputController {
                     guard let c, c.handle(.setPinnedCandidate(pin, pinned: pinned)) else { return "候選視窗已失去焦點" }
                     return c.presentation.error
                 }
-                c.onSessionEnd = { panel.hide() }
-                c.onOpenSettings = { [weak self] in self?.showSettings() }
+                c.onSessionEnd = { [weak native] in native?.cancelPresentation(); panel.hide() }
+                c.onOpenSettings = { [weak controller] in controller?.showSettings() }
                 c.onModeStatusChange = { [weak native] mode, preferences in
                     guard let native, native.isValid else { panel.hide(); return }
-                    let caret = native.caretRect()
-                    guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
-                    panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
+                    native.withFocusedWindow { [weak native] in
+                        let caret = native?.rectForMarkedRange(NSRange(location: 0, length: 0))
+                        let screen = caret.flatMap { rect in
+                            NSScreen.screens.first { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) }
+                        } ?? NSScreen.main
+                        if let screen {
+                            panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
+                        }
+                    }
                 }
                 c.onPresentationChange = { [weak native, weak c] response in
+                    native?.cancelPresentation()
                     if response.shouldShowAiHint {
-                        panel.scheduleAIHintUpdate { [weak native, weak c] panel in
+                        native?.withFocusedWindow { [weak native, weak c] in
                             let caretRange = NSRange(location: response.selectionUtf16.location, length: 0)
                             guard let native, native.isValid, let c, !IsSecureEventInputEnabled(),
                                   let anchor = native.rectForMarkedRange(caretRange),
@@ -179,23 +244,26 @@ final class InputController: IMKInputController {
                         panel.update(response, caretRect: .zero, visibleFrame: .zero); return
                     }
                     guard let native, native.isValid else { panel.hide(); return }
-                    let caret = native.caretRect()
-                    let screen = NSScreen.screens.first { $0.frame.intersects(caret) } ?? NSScreen.main
-                    guard let screen else { panel.hide(); return }
-                    panel.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
+                    native.withFocusedWindow { [weak native] in
+                        guard let caret = native?.rectForMarkedRange(NSRange(location: 0, length: 0)),
+                              let screen = NSScreen.screens.first(where: {
+                                  $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY))
+                              }) else { panel.hide(); return }
+                        panel.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
+                    }
                 }
-                panels = panel
-                coordinator = c
+                controller.panels = panel
+                controller.coordinator = c
             } catch {
-                logger.error("Input engine initialization failed. Check bundled dictionary resources.")
+                controller.logger.error("Input engine initialization failed. Check bundled dictionary resources.")
             }
         }
     }
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        MainActor.assumeIsolated {
-            guard let event, let coordinator else { return false }
-            nativeClient?.bind(sender)
-            if event.type == .leftMouseDown { nativeClient?.recordInputClick() }
+        onIMKMainThread((self, event, sender)) { controller, event, sender in
+            guard let event, let coordinator = controller.coordinator else { return false }
+            controller.nativeClient?.bind(sender)
+            if event.type == .leftMouseDown { controller.nativeClient?.recordInputClick() }
             if IsSecureEventInputEnabled() {
                 coordinator.cancel()
                 return false
@@ -209,63 +277,60 @@ final class InputController: IMKInputController {
         return Int(mask.rawValue)
     }
     override func activateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            nativeClient?.bind(sender)
-            nativeClient?.resetAnchors()
-            nativeClient?.useQWERTYKeyboard()
-            coordinator?.activate()
+        onIMKMainThread((self, sender)) { controller, sender in
+            controller.nativeClient?.bind(sender)
+            controller.nativeClient?.resetAnchors()
+            controller.nativeClient?.useQWERTYKeyboard()
+            controller.coordinator?.activate()
         }
     }
     override func commitComposition(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            nativeClient?.bind(sender)
-            coordinator?.commitComposition()
+        onIMKMainThread((self, sender)) { controller, sender in
+            controller.nativeClient?.bind(sender)
+            controller.coordinator?.commitComposition()
         }
     }
     override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            nativeClient?.bind(sender)
-            coordinator?.deactivate()
-            nativeClient?.releaseClient()
+        onIMKMainThread((self, sender)) { controller, sender in
+            controller.nativeClient?.bind(sender)
+            controller.coordinator?.deactivate()
+            controller.nativeClient?.releaseClient()
         }
     }
     override func menu() -> NSMenu! {
-        var result: NSMenu!
-        MainActor.assumeIsolated {
+        onIMKMainThread(self) { controller in
+            let coordinator = controller.coordinator
             let menu = NSMenu(title: "EasySmartInput")
             let english = coordinator?.presentation.inputMode == .english
             let mode = NSMenuItem(title: english ? "切換為中英混打" : "切換為全英文輸入",
                 action: #selector(toggleInputMode(_:)), keyEquivalent: "")
-            mode.target = self
+            mode.target = controller
             menu.addItem(mode)
             let ai = NSMenuItem(title: coordinator?.aiStatusText ?? "AI 已停用", action: nil, keyEquivalent: "")
             ai.isEnabled = false
             menu.addItem(ai)
             menu.addItem(.separator())
             let item = NSMenuItem(title: "EasySmartInput 設定…", action: #selector(showPreferences(_:)), keyEquivalent: "")
-            item.target = self
+            item.target = controller
             menu.addItem(item)
             let update = NSMenuItem(title: UpdateManager.shared.menuTitle,
                 action: #selector(showUpdates(_:)), keyEquivalent: "")
-            update.target = self
+            update.target = controller
             menu.addItem(update)
-            result = menu
+            return menu
         }
-        return result
     }
     @objc private func showUpdates(_ sender: Any?) {
-        MainActor.assumeIsolated {
-            coordinator?.commitComposition()
-            panels?.hide()
-            SettingsController.shared.show(initialSection: .about)
-            UpdateManager.shared.check(manual: true)
-        }
+        coordinator?.commitComposition()
+        panels?.hide()
+        SettingsController.shared.show(initialSection: .about)
+        UpdateManager.shared.check(manual: true)
     }
     @objc private func toggleInputMode(_ sender: Any?) {
-        MainActor.assumeIsolated { _ = coordinator?.handle(.toggleInputMode) }
+        _ = coordinator?.handle(.toggleInputMode)
     }
     override func showPreferences(_ sender: Any!) {
-        MainActor.assumeIsolated { showSettings() }
+        onIMKMainThread(self) { $0.showSettings() }
     }
     @MainActor
     private func showSettings() {

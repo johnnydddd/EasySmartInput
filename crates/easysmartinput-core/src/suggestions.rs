@@ -52,24 +52,64 @@ pub(crate) fn emoji_suffix(text: &str) -> Option<(&str, &'static str)> {
 
 use crate::domain_index::{bucket, BUCKETS};
 
-const TERMS: &str = include_str!("../../../resources/dictionaries/domains.tsv");
-const INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/domains.idx"));
+use memmap2::Mmap;
+use std::{fs::File, path::Path};
 
-fn offset(i: usize) -> usize {
-    u32::from_le_bytes(INDEX[i * 4..i * 4 + 4].try_into().unwrap()) as usize
+pub(crate) struct Domains {
+    data: Mmap,
+    text_start: usize,
 }
 
-pub(crate) fn domain_matches(reading: &str, mask: u32) -> impl Iterator<Item = &'static str> + '_ {
-    let slot = bucket(reading);
-    (offset(slot)..offset(slot + 1)).filter_map(move |i| {
-        let line = TERMS[offset(BUCKETS + 1 + i)..].split_once('\n')?.0;
-        let (keys, fields) = line.split_once('\t')?;
-        if keys != reading {
-            return None;
-        }
-        let (bits, word) = fields.split_once('\t')?;
-        (bits.parse::<u32>().ok()? & mask != 0).then_some(word)
-    })
+fn offset(bytes: &[u8], i: usize) -> Option<usize> {
+    let start = i.checked_mul(4)?;
+    Some(u32::from_le_bytes(bytes.get(start..)?.get(..4)?.try_into().ok()?) as usize)
+}
+
+impl Domains {
+    pub(crate) fn open(root: &Path) -> Option<Self> {
+        let path = root.join("dictionaries/domains.bin");
+        let file = if root == Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")
+            || root
+                == Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()?
+                    .parent()?
+                    .join("resources")
+        {
+            File::open(Path::new(env!("OUT_DIR")).join("domains.bin")).ok()?
+        } else {
+            File::open(path).ok()?
+        };
+        // SAFETY: the signed bundle is immutable. Updates replace the bundle,
+        // never truncate a mapped file. Build outputs are also replaced atomically.
+        let data = unsafe { Mmap::map(&file).ok()? };
+        let count = offset(&data, BUCKETS)?;
+        let text_start = (BUCKETS + 1 + count).checked_mul(4)?;
+        (text_start < data.len()).then_some(Self { data, text_start })
+    }
+
+    pub(crate) fn matches<'a>(
+        &'a self,
+        reading: &'a str,
+        mask: u64,
+    ) -> impl Iterator<Item = &'a str> {
+        let slot = bucket(reading);
+        let start = offset(&self.data, slot).unwrap_or(0);
+        let end = offset(&self.data, slot + 1)
+            .unwrap_or(0)
+            .min(self.text_start / 4 - BUCKETS - 1);
+        (start..end).filter_map(move |i| {
+            let pos = offset(&self.data, BUCKETS + 1 + i)?;
+            let rest = self.data.get(self.text_start + pos..)?;
+            let length = rest.iter().position(|&byte| byte == b'\n')?;
+            let line = std::str::from_utf8(&rest[..length]).ok()?;
+            let (keys, fields) = line.split_once('\t')?;
+            if keys != reading {
+                return None;
+            }
+            let (bits, word) = fields.split_once('\t')?;
+            (bits.parse::<u64>().ok()? & mask != 0).then_some(word)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -192,12 +232,21 @@ mod index_tests {
     #[test]
     fn all_domain_entries_are_reachable_and_scoped() {
         let mut seen = HashSet::new();
-        let mut counts = [0usize; 20];
-        for line in TERMS.lines() {
+        let catalog: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../resources/dictionaries/domains.json"))
+                .unwrap();
+        let mut counts = [0usize; 64];
+        let domains =
+            Domains::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")).unwrap();
+        let source = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/dictionaries/domains.tsv"),
+        )
+        .unwrap();
+        for line in source.lines() {
             let (keys, rest) = line.split_once('\t').unwrap();
             let (bits, word) = rest.split_once('\t').unwrap();
-            let mask: u32 = bits.parse().unwrap();
-            assert!((1..1 << 20).contains(&mask));
+            let mask: u64 = bits.parse().unwrap();
+            assert_ne!(mask, 0);
             assert!(seen.insert(word), "{word}");
             assert!(crate::recognizer::phonetic_sequence(keys), "{line}");
             assert_eq!(
@@ -205,18 +254,25 @@ mod index_tests {
                 word.chars().count(),
                 "{line}"
             );
-            assert!(domain_matches(keys, mask).any(|w| w == word), "{line}");
-            assert!(!domain_matches(keys, !mask).any(|w| w == word), "{line}");
+            assert!(domains.matches(keys, mask).any(|w| w == word), "{line}");
+            assert!(!domains.matches(keys, !mask).any(|w| w == word), "{line}");
             for (index, count) in counts.iter_mut().enumerate() {
                 if mask & (1 << index) != 0 {
                     *count += 1;
                 }
             }
         }
-        assert!(counts.into_iter().all(|count| count >= 3000));
+        for pack in &catalog {
+            let id = pack["id"].as_u64().unwrap() as usize;
+            assert!(counts[id] > 0);
+            assert_eq!(counts[id], pack["count"].as_u64().unwrap() as usize);
+            counts[id] = 0;
+        }
+        assert_eq!(counts, [0; 64]);
         println!(
-            "Verified {} distinct terms in 20 packs: {counts:?}",
-            seen.len()
+            "Verified {} distinct terms in {} packs",
+            seen.len(),
+            catalog.len()
         );
     }
 }

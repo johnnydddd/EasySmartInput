@@ -81,6 +81,8 @@ impl From<std::io::Error> for EngineError {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventRequest {
+    #[serde(default)]
+    pub compact: bool,
     pub version: u32,
     pub event: InputEvent,
 }

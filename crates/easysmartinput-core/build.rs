@@ -24,9 +24,9 @@ fn main() {
     for offset in buckets.into_iter().flatten() {
         index.extend(offset.to_le_bytes());
     }
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("domains.idx"),
-        index,
-    )
-    .unwrap();
+    // One immutable file keeps the lookup table and its text in sync.
+    index.extend(text.as_bytes());
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("domains.tmp"), index).unwrap();
+    fs::rename(out.join("domains.tmp"), out.join("domains.bin")).unwrap();
 }

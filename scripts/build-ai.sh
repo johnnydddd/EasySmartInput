@@ -12,7 +12,7 @@ if [[ "$(uname -m)" != arm64 ]]; then
 fi
 
 mkdir -p "$HELPER"
-swiftc -O -target arm64-apple-macos13 "$ROOT"/macos/Sources/EasySmartInputCoreML/*.swift -o "$HELPER/EasySmartInputAI"
+swiftc -swift-version 6 -O -target arm64-apple-macos13 "$ROOT"/macos/Sources/EasySmartInputCoreML/*.swift -o "$HELPER/EasySmartInputAI"
 codesign --force --sign - "$HELPER/EasySmartInputAI"
 
 if [[ "${1:-}" == --helper-only ]]; then exit 0; fi

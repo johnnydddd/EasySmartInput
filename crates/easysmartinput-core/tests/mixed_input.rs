@@ -398,7 +398,7 @@ fn each_domain_supplies_candidates_and_respects_sentence_boundaries() {
         finance_terms: true,
         medical_terms: true,
         legal_terms: true,
-        additional_domains: u16::MAX,
+        additional_domains: u64::from(u16::MAX),
         ..Default::default()
     };
     e.handle(InputEvent::UpdatePreferences { preferences });

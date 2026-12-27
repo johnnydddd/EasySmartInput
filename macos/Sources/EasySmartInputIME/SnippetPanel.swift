@@ -12,7 +12,6 @@ final class SnippetPanel: NSObject {
 
     override init() {
         super.init()
-        panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

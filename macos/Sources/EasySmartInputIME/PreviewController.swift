@@ -46,7 +46,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         }
         let data = try EasySmartInputDataLocation.migratePreview()
         settings = SettingsController(resourceDirectory: resources, userDataDirectory: data)
-        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data)
+        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data, compact: true)
         let coordinator = SessionCoordinator(engine: engine, client: textView)
         coordinator.canUseLocalAI = { true }
         self.coordinator = coordinator
@@ -102,7 +102,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
                 self.panels.update(response, caretRect: .zero, visibleFrame: .zero); return
             }
             let caret = self.textView.firstRect(forCharacterRange: self.textView.selectedRange(), actualRange: nil)
-            guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(caret) }) ?? NSScreen.main else { return }
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY)) }) ?? NSScreen.main else { return }
             self.panels.update(response, caretRect: caret, visibleFrame: screen.visibleFrame)
         }
         window.title = "EasySmartInput 本機測試"

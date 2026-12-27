@@ -1,10 +1,12 @@
 use crate::{
-    settings::validate_trigger, BackupDocument, EngineError, InputPreferences, LearnedChoice,
-    PinnedCandidate, PunctuationWidth, TextSnippet,
+    backup::{validate_choice, MAX_ENTRIES},
+    settings::validate_trigger,
+    BackupDocument, EngineError, InputPreferences, LearnedChoice, PinnedCandidate,
+    PunctuationWidth, TextSnippet,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex, OnceLock, Weak},
     thread::JoinHandle,
@@ -12,6 +14,7 @@ use std::{
 };
 
 pub type StoreError = EngineError;
+type Choices = Arc<HashMap<(String, String), u64>>;
 type Registry = Mutex<HashMap<PathBuf, Weak<StoreInner>>>;
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
@@ -45,12 +48,12 @@ struct StoreInner {
     cache: Mutex<Cache>,
     error: Arc<Mutex<Option<String>>>,
     sender: Option<mpsc::Sender<Write>>,
-    worker: Mutex<Option<JoinHandle<()>>>,
+    worker: Option<JoinHandle<()>>,
 }
 impl Drop for StoreInner {
     fn drop(&mut self) {
         self.sender.take();
-        if let Some(worker) = self.worker.get_mut().unwrap().take() {
+        if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
@@ -59,6 +62,20 @@ impl Drop for StoreInner {
 #[derive(Clone)]
 pub struct UserStore {
     inner: Arc<StoreInner>,
+}
+
+// Bad column types or invalid UTF-8 affect one row. Propagate actual SQLite
+// errors, including I/O failures, instead of silently loading partial tables.
+fn decode_row<T>(row: rusqlite::Result<T>) -> Result<Option<T>, StoreError> {
+    match row {
+        Ok(value) => Ok(Some(value)),
+        Err(
+            rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..),
+        ) => Ok(None),
+        Err(error) => Err(db_error(error)),
+    }
 }
 
 fn db_error(e: rusqlite::Error) -> StoreError {
@@ -74,7 +91,7 @@ impl UserStore {
                 let mut registry = REGISTRY
                     .get_or_init(|| Mutex::new(HashMap::new()))
                     .lock()
-                    .unwrap();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 registry.retain(|_, store| store.strong_count() > 0);
                 if let Some(inner) = registry.get(&key).and_then(Weak::upgrade) {
                     return Self { inner };
@@ -100,7 +117,7 @@ impl UserStore {
         let mut registry = REGISTRY
             .get_or_init(|| Mutex::new(HashMap::new()))
             .lock()
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         registry.retain(|_, store| store.strong_count() > 0);
         if let Some(inner) = registry.get(&key).and_then(Weak::upgrade) {
             return Ok(Self { inner });
@@ -170,8 +187,12 @@ impl UserStore {
                 })
                 .map_err(db_error)?
             {
-                let pin = row.map_err(db_error)?;
-                pin.validate()?;
+                let Some(pin) = decode_row(row)? else {
+                    continue;
+                };
+                if pin.validate().is_err() {
+                    continue;
+                }
                 Arc::make_mut(&mut cache.pins).insert(pin);
             }
             let mut statement = db
@@ -186,8 +207,12 @@ impl UserStore {
                 })
                 .map_err(db_error)?
             {
-                let snippet = row.map_err(db_error)?;
-                snippet.validate()?;
+                let Some(snippet) = decode_row(row)? else {
+                    continue;
+                };
+                if snippet.validate().is_err() {
+                    continue;
+                }
                 Arc::make_mut(&mut cache.snippets).insert(snippet.trigger, snippet.expansion);
             }
             let mut statement = db
@@ -197,11 +222,16 @@ impl UserStore {
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                 .map_err(db_error)?
             {
-                let (normalized, term) = row.map_err(db_error)?;
+                let Some((normalized, term)) = decode_row(row)? else {
+                    continue;
+                };
+                if Self::validate(&term).is_err() || normalized != term.to_ascii_lowercase() {
+                    continue;
+                }
                 Arc::make_mut(&mut cache.terms).insert(normalized, term);
             }
             let mut statement = db
-                .prepare("SELECT reading,text,count FROM choices")
+                .prepare("SELECT reading,text,count FROM choices ORDER BY count DESC, last_used DESC, reading, text")
                 .map_err(db_error)?;
             for row in statement
                 .query_map([], |r| {
@@ -213,7 +243,15 @@ impl UserStore {
                 })
                 .map_err(db_error)?
             {
-                let (reading, text, count) = row.map_err(db_error)?;
+                if cache.choices.len() >= MAX_ENTRIES {
+                    break;
+                }
+                let Some((reading, text, count)) = decode_row(row)? else {
+                    continue;
+                };
+                if count < 0 || validate_choice(&reading, &text).is_err() {
+                    continue;
+                }
                 Arc::make_mut(&mut cache.choices).insert((reading, text), count.max(0) as u64);
             }
         }
@@ -221,35 +259,25 @@ impl UserStore {
         let error = Arc::new(Mutex::new(None));
         let writer_error = error.clone();
         let worker = std::thread::spawn(move || {
-            for command in rx {
-                let result = match command {
-                    Write::Add(term, normalized) => db.execute(
-                        "INSERT INTO english_terms(term,normalized) VALUES(?1,?2)
-                        ON CONFLICT(normalized) DO UPDATE SET term=excluded.term",
-                        params![term, normalized],
-                    ),
-                    Write::Remove(normalized) => db.execute(
-                        "DELETE FROM english_terms WHERE normalized=?1",
-                        [normalized],
-                    ),
-                    Write::Choice(reading, text, count) => {
-                        let now = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs() as i64;
-                        db.execute("INSERT INTO choices(reading,text,count,last_used) VALUES(?1,?2,?3,?4)
-                            ON CONFLICT(reading,text) DO UPDATE SET count=excluded.count,last_used=excluded.last_used",
-                            params![reading,text,count.min(i64::MAX as u64) as i64,now])
+            let mut pending = VecDeque::new();
+            loop {
+                let command = if pending.is_empty() {
+                    rx.recv().ok()
+                } else {
+                    match rx.recv_timeout(Duration::from_secs(1)) {
+                        Ok(command) => Some(command),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            drain_pending(&mut db, &mut pending, &writer_error);
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
                     }
-                    Write::Preferences(preferences) => db.transaction().and_then(|transaction| {
-                        save_preferences(&transaction, &preferences)?;
-                        transaction.commit()?;
-                        Ok(0)
-                    }),
-                    Write::Snippet(snippet) => db.execute(
-                        "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
-                        params![snippet.trigger,snippet.expansion]),
-                    Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
+                };
+                let Some(command) = command else {
+                    drain_pending(&mut db, &mut pending, &writer_error);
+                    break;
+                };
+                match command {
                     Write::Pin(pin, pinned, reply) => {
                         let result = if pinned {
                             db.execute(
@@ -263,27 +291,30 @@ impl UserStore {
                             )
                         };
                         let _ = reply.send(result.map(|_| ()).map_err(db_error));
-                        continue;
                     }
                     Write::Restore(document, reply) => {
                         let result = restore_database(&mut db, &document).map_err(db_error);
-                        *writer_error.lock().unwrap() = result.as_ref().err().map(ToString::to_string);
+                        if result.is_ok() {
+                            pending.clear();
+                            *writer_error
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                        }
                         let _ = reply.send(result);
-                        continue;
                     }
                     Write::Flush(reply) => {
+                        drain_pending(&mut db, &mut pending, &writer_error);
                         let result = writer_error
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clone()
                             .map_or(Ok(()), |e| Err(EngineError(e)));
                         let _ = reply.send(result);
-                        continue;
                     }
-                };
-                if let Err(e) = result {
-                    *writer_error.lock().unwrap() =
-                        Some(format!("Personal dictionary write failed: {e}"));
+                    write => {
+                        pending.push_back(write);
+                        drain_pending(&mut db, &mut pending, &writer_error);
+                    }
                 }
             }
         });
@@ -291,7 +322,7 @@ impl UserStore {
             cache: Mutex::new(cache),
             error,
             sender: Some(tx),
-            worker: Mutex::new(Some(worker)),
+            worker: Some(worker),
         });
         registry.insert(key, Arc::downgrade(&inner));
         Ok(Self { inner })
@@ -303,13 +334,17 @@ impl UserStore {
                 cache: Mutex::new(Cache::default()),
                 error: Arc::new(Mutex::new(Some(error))),
                 sender: None,
-                worker: Mutex::new(None),
+                worker: None,
             }),
         }
     }
 
     pub fn error(&self) -> Option<String> {
-        self.inner.error.lock().unwrap().clone()
+        self.inner
+            .error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn enqueue(&self, command: Write) -> Result<(), StoreError> {
@@ -336,10 +371,18 @@ impl UserStore {
         Ok(())
     }
     pub fn preferences(&self) -> InputPreferences {
-        self.inner.cache.lock().unwrap().preferences
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .preferences
     }
     pub(crate) fn token_settings(&self) -> TokenSettings {
-        let cache = self.inner.cache.lock().unwrap();
+        let cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         TokenSettings {
             preferences: cache.preferences,
             terms: Arc::clone(&cache.terms),
@@ -347,7 +390,11 @@ impl UserStore {
         }
     }
     pub fn settings_snapshot(&self) -> (InputPreferences, Vec<TextSnippet>) {
-        let cache = self.inner.cache.lock().unwrap();
+        let cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let snippets: Vec<_> = cache
             .snippets
             .iter()
@@ -360,34 +407,54 @@ impl UserStore {
     }
     pub fn update_preferences(&self, preferences: InputPreferences) -> Result<(), StoreError> {
         preferences.validate()?;
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.preferences = preferences;
         self.enqueue(Write::Preferences(preferences))
     }
     pub fn upsert_snippet(&self, snippet: TextSnippet) -> Result<(), StoreError> {
         snippet.validate()?;
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::make_mut(&mut cache.snippets)
             .insert(snippet.trigger.clone(), snippet.expansion.clone());
         self.enqueue(Write::Snippet(snippet))
     }
     pub fn remove_snippet(&self, trigger: &str) -> Result<(), StoreError> {
         validate_trigger(trigger)?;
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::make_mut(&mut cache.snippets).remove(trigger);
         self.enqueue(Write::RemoveSnippet(trigger.into()))
     }
     pub fn add_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::make_mut(&mut cache.terms).insert(normalized.clone(), term.into());
         self.enqueue(Write::Add(term.into(), normalized))
     }
     pub fn remove_english_term(&self, term: &str) -> Result<(), StoreError> {
         Self::validate(term)?;
         let normalized = term.to_ascii_lowercase();
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::make_mut(&mut cache.terms).remove(&normalized);
         self.enqueue(Write::Remove(normalized))
     }
@@ -396,7 +463,7 @@ impl UserStore {
             .inner
             .cache
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .terms
             .values()
             .cloned()
@@ -405,28 +472,70 @@ impl UserStore {
         Ok(terms)
     }
     pub fn record_choice(&self, reading: &str, text: &str) -> Result<(), StoreError> {
-        let mut cache = self.inner.cache.lock().unwrap();
+        self.record_with_snapshot(reading, text, None)
+    }
+
+    pub(crate) fn record_with_snapshot(
+        &self,
+        reading: &str,
+        text: &str,
+        snapshot: Option<&mut Choices>,
+    ) -> Result<(), StoreError> {
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Learning is optional. Never reject a commit or store a choice
+        // that cannot round-trip through backup validation.
+        if validate_choice(reading, text).is_err() {
+            return Ok(());
+        }
+        if cache.choices.len() >= MAX_ENTRIES
+            && !cache.choices.contains_key(&(reading.into(), text.into()))
+        {
+            return Ok(());
+        }
+        // Keep other sessions' snapshots (and pre-restore snapshots) intact.
+        let mut current = snapshot.filter(|old| Arc::ptr_eq(old, &cache.choices));
+        if let Some(slot) = current.as_deref_mut() {
+            *slot = Arc::default();
+        }
         let count = Arc::make_mut(&mut cache.choices)
             .entry((reading.into(), text.into()))
             .or_default();
         *count = count.saturating_add(1).min(i64::MAX as u64);
-        self.enqueue(Write::Choice(reading.into(), text.into(), *count))
+        let count = *count;
+        if let Some(slot) = current {
+            *slot = cache.choices.clone();
+        }
+        self.enqueue(Write::Choice(reading.into(), text.into(), count))
     }
     pub fn choice_count(&self, reading: &str, text: &str) -> u64 {
         self.inner
             .cache
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .choices
             .get(&(reading.into(), text.into()))
             .copied()
             .unwrap_or(0)
     }
     pub(crate) fn pinned_snapshot(&self) -> Arc<BTreeSet<PinnedCandidate>> {
-        self.inner.cache.lock().unwrap().pins.clone()
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pins
+            .clone()
     }
     pub(crate) fn choice_snapshot(&self) -> Arc<HashMap<(String, String), u64>> {
-        self.inner.cache.lock().unwrap().choices.clone()
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .choices
+            .clone()
     }
     pub fn pinned_candidates(&self) -> Vec<PinnedCandidate> {
         self.pinned_snapshot().iter().cloned().collect()
@@ -437,7 +546,11 @@ impl UserStore {
         pinned: bool,
     ) -> Result<(), StoreError> {
         pin.validate()?;
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.inner.sender.is_none() {
             return Err(EngineError(
                 self.error()
@@ -460,7 +573,11 @@ impl UserStore {
         Ok(())
     }
     pub fn backup(&self) -> Result<BackupDocument, StoreError> {
-        let cache = self.inner.cache.lock().unwrap();
+        let cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut document = BackupDocument {
             preferences: cache.preferences,
             english_terms: cache.terms.values().cloned().collect(),
@@ -522,7 +639,11 @@ impl UserStore {
         };
         // Normal mutations enqueue under this same lock. No earlier mutation can
         // enter the writer queue after this restore; writer never locks cache.
-        let mut cache = self.inner.cache.lock().unwrap();
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.inner.sender.is_some() {
             let (reply, receive) = mpsc::channel();
             self.enqueue(Write::Restore(Box::new(document), reply))?;
@@ -542,6 +663,58 @@ impl UserStore {
         rx.recv()
             .map_err(|_| EngineError("Personal dictionary writer stopped".into()))?
     }
+}
+
+// Keep failed writes in FIFO order. Later successes must not hide an
+// unpersisted edit, and a successful restore supersedes the entire queue.
+fn drain_pending(
+    db: &mut Connection,
+    pending: &mut VecDeque<Write>,
+    error: &Mutex<Option<String>>,
+) {
+    while let Some(command) = pending.front() {
+        let result = match command {
+                    Write::Add(term, normalized) => db.execute(
+                        "INSERT INTO english_terms(term,normalized) VALUES(?1,?2)
+                        ON CONFLICT(normalized) DO UPDATE SET term=excluded.term",
+                        params![term, normalized],
+                    ),
+                    Write::Remove(normalized) => db.execute(
+                        "DELETE FROM english_terms WHERE normalized=?1",
+                        [normalized],
+                    ),
+                    Write::Choice(reading, text, count) => {
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs() as i64;
+                        db.execute("INSERT INTO choices(reading,text,count,last_used) VALUES(?1,?2,?3,?4)
+                            ON CONFLICT(reading,text) DO UPDATE SET count=excluded.count,last_used=excluded.last_used",
+                            params![reading,text,(*count).min(i64::MAX as u64) as i64,now])
+                    }
+                    Write::Preferences(preferences) => db.transaction().and_then(|transaction| {
+                        save_preferences(&transaction, preferences)?;
+                        transaction.commit()?;
+                        Ok(0)
+                    }),
+                    Write::Snippet(snippet) => db.execute(
+                        "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
+                        params![snippet.trigger,snippet.expansion]),
+                    Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
+            Write::Pin(..) | Write::Restore(..) | Write::Flush(..) => unreachable!(),
+        };
+        if let Err(e) = result {
+            *error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(format!("Personal dictionary write failed: {e}"));
+            return;
+        }
+        pending.pop_front();
+    }
+    *error
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 fn save_preferences(db: &Connection, preferences: &InputPreferences) -> rusqlite::Result<()> {

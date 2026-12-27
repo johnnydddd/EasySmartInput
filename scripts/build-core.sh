@@ -4,12 +4,22 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 export MACOSX_DEPLOYMENT_TARGET=13.0
 cd "$ROOT"
-"$CARGO" build --release -p easysmartinput-ffi --locked
-python3 - "$ROOT" <<'PY'
+MESSAGES="$(mktemp)"
+trap 'rm -f "$MESSAGES"' EXIT
+"$CARGO" build --release -p easysmartinput-ffi --locked --message-format=json-render-diagnostics > "$MESSAGES"
+python3 - "$ROOT" "$MESSAGES" <<'PY'
 import hashlib
+import json
+import shutil
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
+with open(sys.argv[2]) as messages:
+    outputs = [Path(msg["out_dir"]) / "domains.bin" for msg in map(json.loads, messages)
+               if msg["reason"] == "build-script-executed" and "easysmartinput-core" in msg["package_id"]]
+if len(outputs) != 1:
+    raise SystemExit("Expected one domain dictionary from Cargo")
+shutil.copyfile(outputs[0], root / "target/release/domains.bin")
 digest = hashlib.sha256()
 with (root / 'target/release/libeasysmartinput_ffi.a').open('rb') as archive:
     for chunk in iter(lambda: archive.read(1024 * 1024), b''):

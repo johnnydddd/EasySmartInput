@@ -16,8 +16,6 @@ final class AISelectionHintPanel {
     private var generation = 0
 
     init() {
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -104,5 +102,5 @@ final class AISelectionHintPanel {
         finishNotice()
     }
 
-    deinit { hideWork?.cancel() }
+    isolated deinit { hideWork?.cancel() }
 }

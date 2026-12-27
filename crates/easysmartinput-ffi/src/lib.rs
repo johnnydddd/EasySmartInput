@@ -21,7 +21,9 @@ impl EsiBuffer {
     }
     fn response(value: EngineResponse) -> Self {
         // EngineResponse contains only serializable owned values.
-        let bytes = serde_json::to_vec(&value).expect("EngineResponse serialization");
+        let Ok(bytes) = serde_json::to_vec(&value) else {
+            return Self::empty();
+        };
         let len = bytes.len();
         Self {
             data: Box::into_raw(bytes.into_boxed_slice()) as *mut u8,
@@ -33,6 +35,7 @@ impl EsiBuffer {
 pub struct EsiEngine {
     engine: Engine,
     disabled: bool,
+    last_preferences: Option<easysmartinput_core::InputPreferences>,
 }
 
 fn guarded(
@@ -63,44 +66,48 @@ pub unsafe extern "C" fn esi_engine_create(
     user_data_dir: *const c_char,
     error_out: *mut EsiBuffer,
 ) -> *mut EsiEngine {
-    if error_out.is_null() {
-        return ptr::null_mut();
-    }
-    *error_out = EsiBuffer::empty();
-    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Engine, String> {
-        if resource_dir.is_null() || user_data_dir.is_null() {
-            return Err("Missing resource or user data path".into());
+    catch_unwind(AssertUnwindSafe(|| {
+        if error_out.is_null() {
+            return ptr::null_mut();
         }
-        let resource = CStr::from_ptr(resource_dir)
-            .to_str()
-            .map_err(|e| e.to_string())?;
-        let user = CStr::from_ptr(user_data_dir)
-            .to_str()
-            .map_err(|e| e.to_string())?;
-        let config = EngineConfig {
-            resource_dir: PathBuf::from(resource),
-            user_data_dir: PathBuf::from(user),
-        };
-        if !config.resource_dir.is_absolute() || !config.user_data_dir.is_absolute() {
-            return Err("Resource and user data paths must be absolute".into());
+        *error_out = EsiBuffer::empty();
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<Engine, String> {
+            if resource_dir.is_null() || user_data_dir.is_null() {
+                return Err("Missing resource or user data path".into());
+            }
+            let resource = CStr::from_ptr(resource_dir)
+                .to_str()
+                .map_err(|e| e.to_string())?;
+            let user = CStr::from_ptr(user_data_dir)
+                .to_str()
+                .map_err(|e| e.to_string())?;
+            let config = EngineConfig {
+                resource_dir: PathBuf::from(resource),
+                user_data_dir: PathBuf::from(user),
+            };
+            if !config.resource_dir.is_absolute() || !config.user_data_dir.is_absolute() {
+                return Err("Resource and user data paths must be absolute".into());
+            }
+            Engine::new(config).map_err(|e| e.to_string())
+        }));
+        match result {
+            Ok(Ok(engine)) => Box::into_raw(Box::new(EsiEngine {
+                engine,
+                disabled: false,
+                last_preferences: None,
+            })),
+            Ok(Err(error)) => {
+                *error_out = EsiBuffer::response(EngineResponse::failure(error));
+                ptr::null_mut()
+            }
+            Err(_) => {
+                *error_out =
+                    EsiBuffer::response(EngineResponse::failure("Engine initialization failed"));
+                ptr::null_mut()
+            }
         }
-        Engine::new(config).map_err(|e| e.to_string())
-    }));
-    match result {
-        Ok(Ok(engine)) => Box::into_raw(Box::new(EsiEngine {
-            engine,
-            disabled: false,
-        })),
-        Ok(Err(error)) => {
-            *error_out = EsiBuffer::response(EngineResponse::failure(error));
-            ptr::null_mut()
-        }
-        Err(_) => {
-            *error_out =
-                EsiBuffer::response(EngineResponse::failure("Engine initialization failed"));
-            ptr::null_mut()
-        }
-    }
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 /// Processes one versioned UTF-8 JSON event and returns a Rust-owned buffer.
@@ -115,23 +122,35 @@ pub unsafe extern "C" fn esi_engine_handle_event(
     json: *const u8,
     len: usize,
 ) -> EsiBuffer {
-    if engine.is_null() {
-        return EsiBuffer::response(EngineResponse::failure("Missing engine handle"));
-    }
-    if json.is_null() || len == 0 || len > 65536 {
-        return EsiBuffer::response(EngineResponse::failure(
-            "Invalid event buffer or request size",
-        ));
-    }
-    let bytes = std::slice::from_raw_parts(json, len);
-    EsiBuffer::response(guarded(&mut *engine, |engine| {
-        let request: EventRequest =
-            serde_json::from_slice(bytes).map_err(|e| format!("Invalid event: {e}"))?;
-        if request.version != 1 {
-            return Err("Unsupported protocol version".into());
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return EsiBuffer::response(EngineResponse::failure("Missing engine handle"));
         }
-        Ok(engine.handle(request.event))
+        if json.is_null() || len == 0 || len > 65536 {
+            return EsiBuffer::response(EngineResponse::failure(
+                "Invalid event buffer or request size",
+            ));
+        }
+        let bytes = std::slice::from_raw_parts(json, len);
+        let handle = &mut *engine;
+        let mut compact = false;
+        let mut response = guarded(handle, |engine| {
+            let request: EventRequest =
+                serde_json::from_slice(bytes).map_err(|e| format!("Invalid event: {e}"))?;
+            if request.version != 1 {
+                return Err("Unsupported protocol version".into());
+            }
+            compact = request.compact;
+            Ok(engine.handle_request(request.event, compact))
+        });
+        if compact && response.preferences == handle.last_preferences {
+            response.preferences = None;
+        } else if response.preferences.is_some() {
+            handle.last_preferences = response.preferences;
+        }
+        EsiBuffer::response(response)
     }))
+    .unwrap_or(EsiBuffer::empty())
 }
 
 /// Releases a response buffer; an empty buffer is accepted.
@@ -141,12 +160,15 @@ pub unsafe extern "C" fn esi_engine_handle_event(
 /// released exactly once. It must never be freed by the caller's allocator.
 #[no_mangle]
 pub unsafe extern "C" fn esi_buffer_free(buffer: EsiBuffer) {
-    if !buffer.data.is_null() {
-        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
-            buffer.data,
-            buffer.len,
-        )));
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if !buffer.data.is_null() {
+            drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
+                buffer.data,
+                buffer.len,
+            )));
+        }
+    }))
+    .unwrap_or(())
 }
 
 /// Destroys a session; NULL is accepted.
@@ -156,9 +178,12 @@ pub unsafe extern "C" fn esi_buffer_free(buffer: EsiBuffer) {
 /// with no concurrent use. No other thread may retain or use it afterward.
 #[no_mangle]
 pub unsafe extern "C" fn esi_engine_destroy(engine: *mut EsiEngine) {
-    if !engine.is_null() {
-        drop(Box::from_raw(engine));
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if !engine.is_null() {
+            drop(Box::from_raw(engine));
+        }
+    }))
+    .unwrap_or(())
 }
 
 #[cfg(test)]
@@ -175,6 +200,7 @@ mod tests {
             })
             .unwrap(),
             disabled: false,
+            last_preferences: None,
         };
         let r = guarded(&mut handle, |_| panic!("controlled panic"));
         assert!(r.error.is_some());

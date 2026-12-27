@@ -2,6 +2,7 @@ use crate::{EngineError, InputPreferences, TextSnippet, UserStore};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, io::Read, path::Path};
 
+pub(crate) const MAX_ENTRIES: usize = 100_000;
 pub const MAX_BACKUP_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -59,7 +60,7 @@ impl BackupDocument {
             self.choices.len(),
         ]
         .into_iter()
-        .any(|count| count > 100_000)
+        .any(|count| count > MAX_ENTRIES)
         {
             return Err(EngineError("備份資料筆數超出上限".into()));
         }
@@ -87,7 +88,7 @@ impl BackupDocument {
         }
         let mut choices = HashSet::new();
         for choice in &self.choices {
-            validate_reading_text(&choice.reading, &choice.text, 256)?;
+            validate_choice(&choice.reading, &choice.text)?;
             if choice.count > i64::MAX as u64 {
                 return Err(EngineError("選字頻率超出上限".into()));
             }
@@ -120,6 +121,10 @@ impl BackupDocument {
 
 fn duplicate<T>() -> Result<T, EngineError> {
     Err(EngineError("備份包含重複的詞彙、片語或讀音資料".into()))
+}
+
+pub(crate) fn validate_choice(reading: &str, text: &str) -> Result<(), EngineError> {
+    validate_reading_text(reading, text, 256)
 }
 
 fn validate_reading_text(

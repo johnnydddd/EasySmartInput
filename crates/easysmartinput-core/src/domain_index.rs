@@ -1,5 +1,5 @@
 // Keep offsets in little-endian form so the index can be read directly from
-// the executable without allocating a dictionary in each input session.
+// the mapped resource without allocating a dictionary in each input session.
 pub const BUCKETS: usize = 1 << 19;
 
 pub fn bucket(reading: &str) -> usize {

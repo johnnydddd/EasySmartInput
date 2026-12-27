@@ -148,16 +148,85 @@ fn pin_write_failure_keeps_the_previous_state_and_can_be_retried() {
     store.set_pinned_candidate(pin.clone(), true).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     assert!(store.set_pinned_candidate(pin.clone(), false).is_err());
-    assert_eq!(store.pinned_candidates(), [pin.clone()]);
+    assert_eq!(
+        store.pinned_candidates().as_slice(),
+        std::slice::from_ref(&pin)
+    );
     lock.execute_batch("ROLLBACK").unwrap();
     drop(store);
 
     let reopened = UserStore::open(&path).unwrap();
-    assert_eq!(reopened.pinned_candidates(), [pin.clone()]);
+    assert_eq!(
+        reopened.pinned_candidates().as_slice(),
+        std::slice::from_ref(&pin)
+    );
     reopened.set_pinned_candidate(pin, false).unwrap();
     drop(reopened);
     assert!(UserStore::open(&path)
         .unwrap()
         .pinned_candidates()
         .is_empty());
+}
+
+#[test]
+fn long_commits_and_invalid_legacy_rows_do_not_break_backup() {
+    let (mut engine, profile) = engine();
+    type_text(&mut engine, &"su3".repeat(86));
+    assert_eq!(
+        press(&mut engine, Key::Enter)
+            .commit_text
+            .unwrap()
+            .chars()
+            .count(),
+        86
+    );
+    assert!(engine.handle(InputEvent::GetBackup).backup.is_some());
+    drop(engine);
+    let path = profile.path().join("user.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "INSERT INTO choices VALUES('su3','你',5,1);
+        INSERT INTO pinned_candidates VALUES('','錯'),('su3','你');
+        INSERT INTO snippets VALUES('','錯'),('hello','你好');
+        INSERT INTO english_terms VALUES('API','api')",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO choices VALUES(?1,'舊資料',1,0)",
+        ["s".repeat(257)],
+    )
+    .unwrap();
+    let store = UserStore::open(&path).unwrap();
+    let backup = store.backup().unwrap();
+    assert_eq!(backup.choices.len(), 1);
+    assert_eq!(backup.pinned_candidates.len(), 1);
+    assert_eq!(backup.snippets.len(), 1);
+    assert_eq!(backup.english_terms, ["API"]);
+    store.add_english_term("Swift").unwrap();
+    store.flush().unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM choices", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn delayed_writes_recover_in_order_after_sqlite_busy() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("user.sqlite3");
+    let store = UserStore::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    store.add_english_term("Alpha").unwrap();
+    assert!(store.flush().is_err());
+    db.execute_batch("ROLLBACK").unwrap();
+    store.add_english_term("Beta").unwrap();
+    store.flush().unwrap();
+    assert!(store.error().is_none());
+    drop(store);
+    assert_eq!(
+        UserStore::open(&path).unwrap().english_terms().unwrap(),
+        ["Alpha", "Beta"]
+    );
 }

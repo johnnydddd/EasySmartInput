@@ -1,20 +1,20 @@
 import Foundation
 
-public enum InputKey: String, Encodable {
+public enum InputKey: String, Encodable, Sendable {
     case character, literal, space, enter, backspace, escape, tab, left, right, up, down
     case home, end, forwardDelete = "forward_delete"
     case pageUp = "page_up", pageDown = "page_down"
 }
-public enum InputMode: String, Codable {
+public enum InputMode: String, Codable, Sendable {
     case mixed, english
 }
-public enum PunctuationWidth: String, Codable {
+public enum PunctuationWidth: String, Codable, Sendable {
     case half, full, smart
 }
-public enum CandidateOrientation: String, Codable {
+public enum CandidateOrientation: String, Codable, Sendable {
     case vertical, horizontal
 }
-public struct InputPreferences: Codable, Equatable {
+public struct InputPreferences: Codable, Equatable, Sendable {
     public var punctuationWidth: PunctuationWidth
     public var aiCandidateRankingEnabled: Bool
     public var showAiHint: Bool
@@ -23,7 +23,7 @@ public struct InputPreferences: Codable, Equatable {
     public var financeTerms = false
     public var medicalTerms = false
     public var legalTerms = false
-    public var additionalDomains: UInt16 = 0
+    public var additionalDomains: UInt64 = 0
     public var snippetsEnabled: Bool
     public var showModeHint: Bool
     public var modeHintDurationMs: Int
@@ -58,7 +58,7 @@ public struct InputPreferences: Codable, Equatable {
         softwareTerms = try values.decodeIfPresent(Bool.self, forKey: .softwareTerms) ?? defaults.softwareTerms
         financeTerms = try values.decodeIfPresent(Bool.self, forKey: .financeTerms) ?? defaults.financeTerms
         medicalTerms = try values.decodeIfPresent(Bool.self, forKey: .medicalTerms) ?? defaults.medicalTerms
-        additionalDomains = try values.decodeIfPresent(UInt16.self, forKey: .additionalDomains) ?? 0
+        additionalDomains = try values.decodeIfPresent(UInt64.self, forKey: .additionalDomains) ?? 0
         legalTerms = try values.decodeIfPresent(Bool.self, forKey: .legalTerms) ?? defaults.legalTerms
         snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
         showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
@@ -69,6 +69,7 @@ public struct InputPreferences: Codable, Equatable {
         shortcuts = try values.decodeIfPresent(ShortcutPreferences.self, forKey: .shortcuts) ?? defaults.shortcuts
     }
     public var validationError: String? {
+        guard additionalDomains >> 60 == 0 else { return "詞庫編號超出範圍" }
         guard (500...3000).contains(modeHintDurationMs), (12...32).contains(candidateFontSize),
               (3...12).contains(candidatePageSize) else { return "提示時間、候選字大小或每頁數量超出範圍" }
         return shortcuts.validationError
@@ -80,13 +81,13 @@ public struct TextSnippet: Codable, Equatable, Identifiable {
     public var id: String { trigger }
     public init(trigger: String, expansion: String) { self.trigger = trigger; self.expansion = expansion }
 }
-public struct Modifiers: Encodable {
+public struct Modifiers: Encodable, Sendable {
     public var shift: Bool, command: Bool, control: Bool, option: Bool
     public init(shift: Bool = false, command: Bool = false, control: Bool = false, option: Bool = false) {
         self.shift = shift; self.command = command; self.control = control; self.option = option
     }
 }
-public struct InputEvent: Encodable {
+public struct InputEvent: Encodable, Sendable {
     let type: String
     var key: InputKey?
     var text: String?
@@ -114,6 +115,12 @@ public struct InputEvent: Encodable {
         event.probability = result.probability; event.margin = result.margin
         return event
     }
+    var readOnly: InputEvent? {
+        switch type {
+        case "get_preferences", "get_settings", "get_backup", "list_english_terms": return self
+        default: return nil
+        }
+    }
     public static let commit = Self(type: "commit")
     public static let reset = Self(type: "reset")
     public static let toggleInputMode = Self(type: "toggle_input_mode")
@@ -138,7 +145,11 @@ public struct InputEvent: Encodable {
     public static func addEnglishTerm(_ term: String) -> Self { var e = Self(type: "add_english_term"); e.term = term; return e }
     public static func removeEnglishTerm(_ term: String) -> Self { var e = Self(type: "remove_english_term"); e.term = term; return e }
 }
-struct EventRequest: Encodable { let version = 1; let event: InputEvent }
+struct EventRequest: Encodable {
+    let version = 1
+    let event: InputEvent
+    let compact: Bool
+}
 
 public struct Candidate: Codable {
     public let text: String

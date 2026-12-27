@@ -38,7 +38,7 @@ pub struct InputPreferences {
     pub finance_terms: bool,
     pub medical_terms: bool,
     pub legal_terms: bool,
-    pub additional_domains: u16,
+    pub additional_domains: u64,
     pub snippets_enabled: bool,
     pub ai_candidate_ranking_enabled: bool,
     pub show_ai_hint: bool,
@@ -72,15 +72,18 @@ impl Default for InputPreferences {
     }
 }
 impl InputPreferences {
-    pub(crate) fn domain_mask(self) -> u32 {
-        u32::from(self.software_terms)
-            | (u32::from(self.finance_terms) << 1)
-            | (u32::from(self.medical_terms) << 2)
-            | (u32::from(self.legal_terms) << 3)
-            | (u32::from(self.additional_domains) << 4)
+    pub(crate) fn domain_mask(self) -> u64 {
+        u64::from(self.software_terms)
+            | (u64::from(self.finance_terms) << 1)
+            | (u64::from(self.medical_terms) << 2)
+            | (u64::from(self.legal_terms) << 3)
+            | (self.additional_domains << 4)
     }
 
     pub(crate) fn validate(&self) -> Result<(), EngineError> {
+        if self.additional_domains >> 60 != 0 {
+            return Err(EngineError("詞庫編號超出範圍".into()));
+        }
         if !(500..=3000).contains(&self.mode_hint_duration_ms)
             || !(12..=32).contains(&self.candidate_font_size)
             || !(3..=12).contains(&self.candidate_page_size)

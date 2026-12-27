@@ -22,7 +22,12 @@ let package = Package(
         .executableTarget(name: "EasySmartInputIME", dependencies: ["EasySmartInputBridge"],
             linkerSettings: [.linkedFramework("InputMethodKit"), .linkedFramework("AppKit"), .linkedFramework("Carbon")]),
         .executableTarget(name: "EasySmartInputChecks", dependencies: ["EasySmartInputBridge", "CEasySmartInput"],
-            path: "Tests/EasySmartInputChecks")
+            path: "Tests/EasySmartInputChecks"),
+        .executableTarget(name: "EasySmartInputCoreML"),
+        .testTarget(name: "EasySmartInputTests", dependencies: [
+            "EasySmartInputBridge", "EasySmartInputIME", "EasySmartInputCoreML",
+            "EasySmartInputChecks", "InstallerChecks"
+        ])
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

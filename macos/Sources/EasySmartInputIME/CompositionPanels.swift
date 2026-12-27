@@ -8,8 +8,6 @@ final class CompositionPanels {
     private let snippet = SnippetPanel()
     private let status = ModeStatusPanel()
     private let aiHint = AISelectionHintPanel()
-    private var pendingAIHintUpdate: ((CompositionPanels) -> Void)?
-    private var aiHintUpdateScheduled = false
     var onSelectCandidate: ((Int) -> Void)? {
         didSet { candidates.onSelect = onSelectCandidate }
     }
@@ -25,24 +23,7 @@ final class CompositionPanels {
     func showStatus(mode: InputMode, preferences: InputPreferences, visibleFrame: NSRect) {
         status.show(mode: mode, preferences: preferences, visibleFrame: visibleFrame)
     }
-    func scheduleAIHintUpdate(_ update: @escaping (CompositionPanels) -> Void) {
-        pendingAIHintUpdate = update
-        guard !aiHintUpdateScheduled else { return }
-        aiHintUpdateScheduled = true
-        // Geometry can require IPC with the host. Let IMK return from the
-        // keystroke before positioning this non-interactive panel.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.aiHintUpdateScheduled = false
-            let update = self.pendingAIHintUpdate
-            self.pendingAIHintUpdate = nil
-            update?(self)
-        }
-    }
-    func hideAIStatus() {
-        pendingAIHintUpdate = nil
-        aiHint.hide()
-    }
+    func hideAIStatus() { aiHint.hide() }
     func showAIStatus(_ text: String, anchor: NSRect, visibleFrame: NSRect) {
         aiHint.updateStatus(text, anchor: anchor, screen: visibleFrame)
     }

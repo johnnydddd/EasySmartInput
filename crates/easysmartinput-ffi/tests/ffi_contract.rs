@@ -100,3 +100,30 @@ fn ffi_repeated_lifetimes() {
         }
     }
 }
+
+#[test]
+fn compact_responses_preserve_engine_candidates_and_send_pref_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    unsafe {
+        let engine = create(&temp);
+        for (i, c) in "su3".chars().enumerate() {
+            let request = serde_json::json!({"version":1,"compact":true,"event":{"type":"key","key":"character","text":c}});
+            let response = send(engine, request.to_string().as_bytes());
+            assert_eq!(response["preferences"].is_object(), i == 0);
+            assert!(response["candidates"].as_array().unwrap().is_empty());
+        }
+        let visible = send(
+            engine,
+            br#"{"version":1,"compact":true,"event":{"type":"key","key":"down"}}"#,
+        );
+        assert_eq!(visible["candidates"][0]["text"], "你");
+        let updated = send(engine, br#"{"version":1,"compact":true,"event":{"type":"update_preferences","preferences":{"candidate_page_size":5}}}"#);
+        assert_eq!(updated["preferences"]["candidate_page_size"], 5);
+        let full = send(
+            engine,
+            br#"{"version":1,"event":{"type":"get_preferences"}}"#,
+        );
+        assert!(full["preferences"].is_object());
+        esi_engine_destroy(engine);
+    }
+}

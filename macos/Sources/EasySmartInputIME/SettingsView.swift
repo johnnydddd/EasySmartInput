@@ -140,6 +140,7 @@ struct SettingsView: View {
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
                             let state = !model.preferences.aiCandidateRankingEnabled ? "已安裝・已停用"
                                 : LocalAIWorker.shared.startupFailed ? "Core ML 啟動失敗"
+                                : LocalAIWorker.shared.isIdle ? "待命・輸入時自動載入"
                                 : LocalAIWorker.shared.isReady ? "已就緒・Core ML"
                                 : "正在載入・Core ML"
                             LabeledContent("狀態", value: state)
@@ -192,28 +193,7 @@ struct SettingsView: View {
         }.padding(24)
     }
 
-    private static let domainPacks: [(name: String, examples: String, count: Int)] = [
-        ("軟體開發", "部署、快取、執行緒", 120993),
-        ("金融投資", "股利、殖利率、本益比", 7162),
-        ("醫療", "病歷、心率、胰島素", 35015),
-        ("法律與行政", "權利、契約、損害賠償", 3941),
-        ("會計", "折舊、應收帳款", 3876),
-        ("企業管理與行銷", "市場區隔、品牌權益", 13466),
-        ("電子工程", "半導體、積體電路", 101281),
-        ("電機工程", "變壓器、電動機", 170199),
-        ("通訊工程", "頻寬、調變", 9989),
-        ("機械與航太", "齒輪、渦輪機", 127675),
-        ("土木工程", "混凝土、橋梁", 26596),
-        ("數學", "矩陣、微分", 15807),
-        ("統計學", "標準差、信賴區間", 11054),
-        ("物理學", "量子力學、光子", 19462),
-        ("化學", "催化劑、化學反應", 24657),
-        ("生命科學與生態", "細胞、生態系", 12182),
-        ("藥學", "藥物動力學、生體可用率", 4748),
-        ("心理學", "認知失調、古典制約", 11520),
-        ("教育學", "課程設計、形成性評量", 3216),
-        ("新聞傳播", "議題設定、媒體識讀", 13855),
-    ]
+    private static let domainPacks = DomainPack.load(from: Bundle.main.resourceURL)
 
     private func domainBinding(_ index: Int) -> Binding<Bool> {
         switch index {
@@ -222,7 +202,7 @@ struct SettingsView: View {
         case 2: return preferenceBinding(\.medicalTerms)
         case 3: return preferenceBinding(\.legalTerms)
         default:
-            let bit = UInt16(1) << (index - 4)
+            let bit = UInt64(1) << (index - 4)
             return Binding(get: { model.preferences.additionalDomains & bit != 0 }, set: { enabled in
                 model.editPreferences { prefs in
                     if enabled { prefs.additionalDomains |= bit }
@@ -237,7 +217,7 @@ struct SettingsView: View {
             let pack = Self.domainPacks[index]
             return domainSearch.isEmpty || pack.name.contains(domainSearch) || pack.examples.contains(domainSearch)
         }
-        let enabled = Self.domainPacks.indices.filter { domainBinding($0).wrappedValue }.count
+        let enabled = Self.domainPacks.indices.filter { domainBinding(Self.domainPacks[$0].id).wrappedValue }.count
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("專業詞庫").font(.title2.weight(.semibold))
@@ -250,7 +230,7 @@ struct SettingsView: View {
             if indices.isEmpty { Text("找不到符合的詞庫").foregroundStyle(.secondary) }
             ForEach(indices, id: \.self) { index in
                 let pack = Self.domainPacks[index]
-                Toggle(isOn: domainBinding(index)) {
+                Toggle(isOn: domainBinding(pack.id)) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(pack.name).font(.headline)

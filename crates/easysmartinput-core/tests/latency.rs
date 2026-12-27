@@ -139,7 +139,7 @@ fn all_professional_packs_latency() {
             finance_terms: enabled,
             medical_terms: enabled,
             legal_terms: enabled,
-            additional_domains: if enabled { u16::MAX } else { 0 },
+            additional_domains: if enabled { u64::from(u16::MAX) } else { 0 },
             ..Default::default()
         };
         engine.handle(InputEvent::UpdatePreferences { preferences });

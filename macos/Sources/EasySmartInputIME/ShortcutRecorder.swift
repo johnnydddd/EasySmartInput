@@ -76,8 +76,8 @@ final class ShortcutRecorderButton: NSButton {
                 object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stopRecording() } }
         }
     }
-    deinit {
-        if recording { MainActor.assumeIsolated { ShortcutRecordingState.end() } }
+    isolated deinit {
+        if recording { ShortcutRecordingState.end() }
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
     }

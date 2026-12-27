@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.5.2-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.5.5-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -138,7 +138,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 在「設定 → 智慧選字」開啟 **啟用 AI 智慧選字**。此功能預設關閉。首次啟用時，App 會從 GitHub Release 自動下載約 **189 MB** 的模型壓縮檔，驗證 SHA-256 後安裝。看到「已就緒」即可離線使用。
 
 - **下載中**　可查看進度或取消。若下載失敗，按「重新下載」即可重試。
-- **已安裝**　停用 AI 會保留模型。再次啟用或更新 App 時，會重用相同版本的模型。
+- **已安裝**　閒置兩分鐘或系統發出記憶體壓力通知時，會卸載推論程序。再次輸入時會在背景載入。停用 AI 會保留模型。再次啟用或更新 App 時，會重用相同版本的模型。
 - **移除模型**　刪除本機模型並停用 AI。下次啟用時會重新下載。
 - **顯示 AI 提示視窗**　可單獨關閉提示，讓智慧選字繼續在背景運作。
 
@@ -207,18 +207,26 @@ cd EasySmartInput
 
 DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有 SHA-256 檢查碼。初次建置會下載並核驗固定版本的酷音詞庫與建置相依項目。若只需基礎輸入法版本，可透過 `EASYSMARTINPUT_BUILD_AI=0 ./scripts/build-dmg.sh` 略過 AI runtime 建置。
 
+### 維護詞庫與推論後端
+
+- [詞庫目錄](resources/dictionaries/domains.json) 的 `id` 對應 `domains.tsv` 的位元位置，範圍為 0–63。新增詞庫請使用新的 ID，保留舊 ID，並更新範例和詞數。目錄順序只影響設定頁的顯示順序。
+- [Rust 引擎](crates/easysmartinput-core/src/engine/) 分別管理按鍵、組字、句中編輯、分段、候選、智慧標點、詞庫快照和 AI 排序。
+- 舊版 Candle／Metal 程式是獨立的[對照測試](scripts/ai/coreml-comparison/README.md)，有自己的 Cargo.lock，主工作區只建置輸入引擎和 FFI。
+
 ### 版本管理
 
 [version.json](version.json) 是 App 及組建號的建置來源。建置流程自動同步至 App、安裝器和 DMG 檔名，輸入法會讀取 GitHub 上的版本檔及實際已發布的 Release 以判斷是否有更新。
 
 ```json
 {
-  "version": "0.5.2",
-  "build": 62
+  "version": "0.5.5",
+  "build": 65
 }
 ```
 
 ### 測試
+
+先執行 `./scripts/prepare-dictionaries.sh` 準備詞庫。`./scripts/test-swift.sh` 會重建 Rust 靜態庫並呼叫 SwiftPM 的 `swift test`，包含輸入、安裝、Core ML 分詞與詞庫測試。在只有 Command Line Tools 的環境，腳本也會設定 Swift Testing 所需的框架路徑。安裝器的簽章測試需先建置 App。
 
 ```sh
 cargo test --workspace --locked

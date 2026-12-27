@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 public final class SessionCoordinator {
     private let engine: EngineSession
+    private let aiWorker: any CandidateRanker
     private let client: any TextClient
     private var active = true
     private var ownsMarkedText = false
@@ -19,7 +20,9 @@ public final class SessionCoordinator {
     public var onModeStatusChange: ((InputMode, InputPreferences) -> Void)?
     public var onSessionEnd: (() -> Void)?
 
-    public init(engine: EngineSession, client: any TextClient) {
+    public init(engine: EngineSession, client: any TextClient,
+                aiWorker: any CandidateRanker = LocalAIWorker.shared) {
+        self.aiWorker = aiWorker
         self.engine = engine; self.client = client
         refreshPreferences()
         preferencesObserver = NotificationCenter.default.addObserver(forName: .easySmartInputPreferencesDidChange,
@@ -27,15 +30,16 @@ public final class SessionCoordinator {
                 MainActor.assumeIsolated { self?.refreshPreferences() }
             }
     }
-    deinit { if let preferencesObserver { NotificationCenter.default.removeObserver(preferencesObserver) } }
+    isolated deinit { if let preferencesObserver { NotificationCenter.default.removeObserver(preferencesObserver) } }
     public var preferences: InputPreferences { presentation.preferences ?? .init() }
     public var aiStatusText: String {
         guard preferences.aiCandidateRankingEnabled else { return "AI 已停用" }
-        if LocalAIModelManager.shared.status.isBusy { return "AI 模型準備中" }
-        guard LocalAIWorker.shared.isAvailable else { return "AI 模型尚未就緒" }
-        if LocalAIWorker.shared.startupFailed { return "AI 運算模式啟動失敗" }
+        if aiWorker.isPreparing { return "AI 模型準備中" }
+        guard aiWorker.isAvailable else { return "AI 模型尚未就緒" }
+        if aiWorker.startupFailed { return "AI 運算模式啟動失敗" }
         if aiIsEvaluating { return "AI 判斷中" }
-        return LocalAIWorker.shared.isReady ? "AI 就緒" : "AI 載入中"
+        if aiWorker.isIdle { return "AI 待命" }
+        return aiWorker.isReady ? "AI 就緒" : "AI 載入中"
     }
     public func activate() {
         synchronizeKeyboardModifiers()
@@ -82,6 +86,9 @@ public final class SessionCoordinator {
     public func handle(_ event: InputEvent) -> Bool {
         guard active, client.isValid else { cancel(); return false }
         do {
+            if let query = event.readOnly {
+                return try engine.handle(query).handled
+            }
             invalidateAI()
             let routedEvent = candidateNavigation(event)
             var response = try engine.handle(routedEvent)
@@ -188,23 +195,17 @@ public final class SessionCoordinator {
         notifyModeStatus(previous: previous)
     }
     public func refreshPreferences() {
-        invalidateAI()
         do {
             let previous = presentation
             let response = try engine.handle(.getPreferences)
+            if response.preferences?.aiCandidateRankingEnabled != previous.preferences?.aiCandidateRankingEnabled
+                || response.inputMode != previous.inputMode {
+                invalidateAI()
+            }
             presentation.preferences = response.preferences
             if preferences.candidateOrientation != .vertical { presentation.expandedCandidates = nil }
             presentation.aiSelectionNotice = nil
-            if LocalAIWorker.shared.hasRuntime {
-                let manager = LocalAIModelManager.shared
-                if !preferences.aiCandidateRankingEnabled {
-                    manager.setEnabled(false)
-                } else if manager.status == .notInstalled {
-                    manager.download()
-                } else if manager.status == .installed {
-                    LocalAIWorker.shared.warm()
-                }
-            }
+            aiWorker.configure(enabled: preferences.aiCandidateRankingEnabled)
             presentation.inputMode = response.inputMode
             presentation.error = response.error
             onPresentationChange?(presentation)
@@ -231,7 +232,8 @@ public final class SessionCoordinator {
         guard active, preferences.aiCandidateRankingEnabled, presentation.inputMode == .mixed,
               !presentation.preedit.isEmpty, !presentation.candidatesVisible,
               presentation.snippetSuggestion == nil, client.isValid, canUseLocalAI(),
-              LocalAIWorker.shared.isAvailable else { return }
+              aiWorker.isAvailable else { return }
+        if aiWorker.isIdle { aiWorker.warm() }
         let generation = aiGeneration
         aiTask = Task { [weak self] in
             guard let self else { return }
@@ -251,13 +253,13 @@ public final class SessionCoordinator {
         aiIsEvaluating = true
         publishAIStatus()
         let started = DispatchTime.now()
-        var result = await LocalAIWorker.shared.rank(snapshot)
+        var result = await aiWorker.rank(snapshot)
         // A just-cancelled previous inference may still occupy the single CPU
         // worker. Retry once without queuing stale requests.
-        if result == nil, !Task.isCancelled, aiGeneration == generation, LocalAIWorker.shared.isReady {
+        if result == nil, !Task.isCancelled, aiGeneration == generation, aiWorker.isReady {
             try? await Task.sleep(nanoseconds: 20_000_000)
             if !Task.isCancelled, aiGeneration == generation, active, client.isValid, canUseLocalAI() {
-                result = await LocalAIWorker.shared.rank(snapshot)
+                result = await aiWorker.rank(snapshot)
             }
         }
         guard !Task.isCancelled, aiGeneration == generation,

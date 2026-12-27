@@ -9,8 +9,8 @@
 ```bash
 work=.cache/ai/coreml-comparison
 checkpoint="$HOME/Library/Application Support/EasySmartInput/Models/ckip-bert-base-chinese-mlm"
-# Metal 對照組可由 cargo build --release --locked -p easysmartinput-ai 建置。
-metal=target/release/EasySmartInputAI
+# Metal 對照組可由 cargo build --release --locked --manifest-path crates/easysmartinput-ai/Cargo.toml 建置。
+metal=crates/easysmartinput-ai/target/release/EasySmartInputAI
 
 uv venv --python 3.11 "$work/venv"
 uv pip install --python "$work/venv/bin/python" \

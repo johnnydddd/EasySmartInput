@@ -28,7 +28,7 @@ public enum ShortcutAction: String, CaseIterable, Identifiable {
     }
 }
 
-public struct ShortcutBinding: Codable, Equatable, Hashable {
+public struct ShortcutBinding: Codable, Equatable, Hashable, Sendable {
     public var keyCode: UInt16
     public var command: Bool, control: Bool, option: Bool, shift: Bool
     public init(keyCode: UInt16, command: Bool = false, control: Bool = false, option: Bool = false, shift: Bool = false) {
@@ -54,7 +54,7 @@ public struct ShortcutBinding: Codable, Equatable, Hashable {
     }
 }
 
-public struct ShortcutPreferences: Codable, Equatable {
+public struct ShortcutPreferences: Codable, Equatable, Sendable {
     public var toggleInputMode: ShortcutBinding?
     public var togglePunctuationWidth: ShortcutBinding?
     public var openSettings: ShortcutBinding?

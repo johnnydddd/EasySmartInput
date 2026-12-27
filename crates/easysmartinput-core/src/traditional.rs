@@ -1,5 +1,5 @@
 //! Traditional Chinese orthography checks using pinned OpenCC conversion data.
-use crate::engine::is_han;
+use aho_corasick::{AhoCorasick, MatchKind};
 use std::{collections::HashMap, sync::OnceLock};
 
 const CHARACTERS: &str = include_str!("../../../resources/dictionaries/opencc/STCharacters.txt");
@@ -36,26 +36,47 @@ fn characters() -> &'static HashMap<char, &'static str> {
     })
 }
 
-fn phrases() -> &'static HashMap<&'static str, &'static str> {
-    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| exclusive_mappings(PHRASES))
+struct PhraseMatcher {
+    matcher: AhoCorasick,
+    replacements: Vec<Option<&'static str>>,
+}
+
+fn phrases() -> &'static PhraseMatcher {
+    static INDEX: OnceLock<PhraseMatcher> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        // Identity phrases such as 皇后 protect against an overlapping 后面.
+        let (patterns, replacements): (Vec<_>, Vec<_>) = PHRASES
+            .lines()
+            .filter_map(|line| {
+                let (source, values) = line.split_once('\t')?;
+                let replacement = values.split_whitespace().next()?;
+                let convert = !values.split_whitespace().any(|item| item == source)
+                    && source.chars().count() == replacement.chars().count();
+                Some((source, convert.then_some(replacement)))
+            })
+            .unzip();
+        let matcher = AhoCorasick::builder()
+            .match_kind(MatchKind::LeftmostLongest)
+            .build(patterns)
+            .expect("bundled OpenCC phrases must compile");
+        PhraseMatcher {
+            matcher,
+            replacements,
+        }
+    })
 }
 
 pub(crate) fn is_traditional_candidate(text: &str) -> bool {
-    !text
-        .split(|character| !is_han(character))
-        .any(|word| phrases().contains_key(word))
-        && !text.chars().any(|c| characters().contains_key(&c))
+    let index = phrases();
+    !text.chars().any(|c| characters().contains_key(&c))
+        && !index
+            .matcher
+            .find_iter(text)
+            .any(|m| index.replacements[m.pattern().as_usize()].is_some())
 }
 
-fn append_traditional_word(output: &mut String, word: &str) {
-    if let Some(phrase) = phrases().get(word) {
-        if phrase.chars().count() == word.chars().count() {
-            output.push_str(phrase);
-            return;
-        }
-    }
-    for character in word.chars() {
+fn append_characters(output: &mut String, text: &str) {
+    for character in text.chars() {
         if let Some(mapped) = characters().get(&character) {
             output.push_str(mapped);
         } else {
@@ -65,17 +86,18 @@ fn append_traditional_word(output: &mut String, word: &str) {
 }
 
 pub(crate) fn traditional_fallback(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
+    let index = phrases();
+    let mut output = String::with_capacity(text.len());
     let mut start = 0;
-    for (offset, character) in text.char_indices() {
-        if !is_han(character) {
-            append_traditional_word(&mut result, &text[start..offset]);
-            result.push(character);
-            start = offset + character.len_utf8();
+    for m in index.matcher.find_iter(text) {
+        if let Some(mapped) = index.replacements[m.pattern().as_usize()] {
+            append_characters(&mut output, &text[start..m.start()]);
+            output.push_str(mapped);
+            start = m.end();
         }
     }
-    append_traditional_word(&mut result, &text[start..]);
-    result
+    append_characters(&mut output, &text[start..]);
+    output
 }
 
 #[cfg(test)]
@@ -84,6 +106,12 @@ mod tests {
 
     #[test]
     fn rejects_simplified_forms_and_preserves_shared_characters() {
+        assert_eq!(
+            traditional_fallback("我在后面等你API里面"),
+            "我在後面等你API裏面"
+        );
+        assert_eq!(traditional_fallback("皇后面前"), "皇后面前");
+        assert!(!is_traditional_candidate("我在后面"));
         for word in [
             "开发",
             "后端测试",

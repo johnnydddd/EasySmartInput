@@ -393,3 +393,29 @@ fn ai_excludes_singleton_rare_characters_and_preserves_technical_terms() {
         AiSelectionKind::Retained
     );
 }
+
+#[test]
+fn read_only_queries_preserve_pending_ranking() {
+    let (mut engine, _temp) = engine();
+    enable(&mut engine);
+    type_text(&mut engine, "ji3y94g4u h4");
+    let request = engine
+        .handle(InputEvent::GetAiRequest)
+        .ai_ranking_request
+        .unwrap();
+    for event in [
+        InputEvent::GetPreferences,
+        InputEvent::GetSettings,
+        InputEvent::GetBackup,
+        InputEvent::ListEnglishTerms,
+    ] {
+        engine.handle(event);
+    }
+    let result = engine.handle(InputEvent::ApplyAiRanking {
+        revision: request.revision,
+        choice: 1,
+        probability: 0.95,
+        margin: 0.70,
+    });
+    assert!(result.ai_selection_notice.is_some());
+}
