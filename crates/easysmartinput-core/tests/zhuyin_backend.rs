@@ -75,7 +75,7 @@ fn incremental_and_cached_replay_matches_fresh_editor() {
         .map(|len| "g3m/4t/6g4d9 z8 "[..len].to_owned())
         .collect();
     inputs.extend(inputs.clone().into_iter().rev());
-    inputs.extend(["su3", "su", "sux", "su3", "g3m/4"].map(str::to_owned));
+    inputs.extend(["su3", "cl3", "su", "sux", "su3", "g3m/4"].map(str::to_owned));
     for raw in inputs {
         let mut fresh = ChewingBackend::open(&resources(), temp.path()).unwrap();
         let a = reused.decode(&keys(&raw));
@@ -84,6 +84,7 @@ fn incremental_and_cached_replay_matches_fresh_editor() {
             (Ok(a), Ok(b)) => {
                 assert_eq!(a.preedit, b.preedit, "{raw}");
                 assert_eq!(a.candidates, b.candidates, "{raw}");
+                assert_eq!(a.candidate_labels, b.candidate_labels, "{raw}");
                 assert_eq!(a.syllable_pending, b.syllable_pending, "{raw}");
             }
             (Err(_), Err(_)) => {}

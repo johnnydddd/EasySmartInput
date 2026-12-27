@@ -42,6 +42,9 @@ extension SettingsView {
     var candidateSettings: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("候選字").font(.title2.weight(.semibold))
+            Toggle("Emoji 快選", isOn: preferenceBinding(\.emojiEnabled))
+            Text("輸入「開心」「謝謝」「生日」等詞後按 ↓，選取表情符號即可替換句尾關鍵詞並送出整句。")
+                .font(.callout).foregroundStyle(.secondary)
             GroupBox("外觀與分頁") {
                 VStack(alignment: .leading, spacing: 14) {
                     Stepper("字體大小：\(model.preferences.candidateFontSize) pt", value: preferenceBinding(\.candidateFontSize), in: 12...32)

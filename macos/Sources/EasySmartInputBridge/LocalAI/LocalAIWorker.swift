@@ -15,7 +15,7 @@ public struct AiRankingResult: Codable, Sendable {
     public let margin: Double
 }
 
-/// A single private Metal process, shared by text sessions. All pipe I/O is
+/// A single private Core ML process, shared by text sessions. All pipe I/O is
 /// serialized off the main thread, and a process can be terminated at any time.
 public final class LocalAIWorker: @unchecked Sendable {
     public static let shared = LocalAIWorker()
@@ -32,12 +32,14 @@ public final class LocalAIWorker: @unchecked Sendable {
 
     public var hasRuntime: Bool {
         guard ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)), let resources else { return false }
-        return FileManager.default.isExecutableFile(atPath: resources.appendingPathComponent("EasySmartInputAI/EasySmartInputAI").path)
+        let runtime = resources.appendingPathComponent("EasySmartInputAI")
+        let files = FileManager.default
+        return files.isExecutableFile(atPath: runtime.appendingPathComponent("EasySmartInputAI").path)
+            && files.fileExists(atPath: runtime.appendingPathComponent("CKIP.mlmodelc").path)
+            && files.fileExists(atPath: runtime.appendingPathComponent("vocab.txt").path)
     }
 
-    public var isAvailable: Bool {
-        hasRuntime && LocalAIModelStorage.isInstalled()
-    }
+    public var isAvailable: Bool { hasRuntime }
     public var isReady: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -165,7 +167,7 @@ public final class LocalAIWorker: @unchecked Sendable {
         let child = Process()
         let stdin = Pipe(), stdout = Pipe()
         child.executableURL = resources.appendingPathComponent("EasySmartInputAI/EasySmartInputAI")
-        child.arguments = [LocalAIModelStorage.directory.path]
+        child.arguments = [resources.appendingPathComponent("EasySmartInputAI").path]
         child.standardInput = stdin
         child.standardOutput = stdout
         child.standardError = FileHandle.nullDevice
@@ -176,9 +178,9 @@ public final class LocalAIWorker: @unchecked Sendable {
         output = stdout.fileHandleForReading
         lock.unlock()
         let ready = try JSONSerialization.jsonObject(with: readLine(stdout.fileHandleForReading, timeout: 30000)) as? [String: Any]
-        guard ready?["ready"] as? Bool == true, ready?["provider"] as? String == "CandleMetal",
+        guard ready?["ready"] as? Bool == true, ready?["provider"] as? String == "CoreML",
               ready?["model"] as? String == "ckiplab/bert-base-chinese" else {
-            throw EasySmartInputError.engine("Metal AI 無法啟動")
+            throw EasySmartInputError.engine("Core ML 無法啟動")
         }
         lock.lock()
         let valid = ticket == generation

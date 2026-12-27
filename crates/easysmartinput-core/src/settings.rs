@@ -8,6 +8,7 @@ pub enum PunctuationWidth {
     #[default]
     Half,
     Full,
+    Smart,
 }
 
 impl PunctuationWidth {
@@ -32,6 +33,12 @@ impl PunctuationWidth {
 #[serde(default)]
 pub struct InputPreferences {
     pub punctuation_width: PunctuationWidth,
+    pub emoji_enabled: bool,
+    pub software_terms: bool,
+    pub finance_terms: bool,
+    pub medical_terms: bool,
+    pub legal_terms: bool,
+    pub additional_domains: u16,
     pub snippets_enabled: bool,
     pub ai_candidate_ranking_enabled: bool,
     pub show_ai_hint: bool,
@@ -46,6 +53,12 @@ impl Default for InputPreferences {
     fn default() -> Self {
         Self {
             punctuation_width: PunctuationWidth::Half,
+            emoji_enabled: true,
+            software_terms: false,
+            finance_terms: false,
+            medical_terms: false,
+            legal_terms: false,
+            additional_domains: 0,
             snippets_enabled: true,
             ai_candidate_ranking_enabled: false,
             show_ai_hint: true,
@@ -59,6 +72,14 @@ impl Default for InputPreferences {
     }
 }
 impl InputPreferences {
+    pub(crate) fn domain_mask(self) -> u32 {
+        u32::from(self.software_terms)
+            | (u32::from(self.finance_terms) << 1)
+            | (u32::from(self.medical_terms) << 2)
+            | (u32::from(self.legal_terms) << 3)
+            | (u32::from(self.additional_domains) << 4)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), EngineError> {
         if !(500..=3000).contains(&self.mode_hint_duration_ms)
             || !(12..=32).contains(&self.candidate_font_size)

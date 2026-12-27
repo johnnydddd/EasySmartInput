@@ -408,3 +408,37 @@ fn maximum_valid_frequency_remains_exportable_after_learning() {
     press(&mut engine, Key::Enter);
     assert_eq!(backup(&mut engine)["choices"][0]["count"], json!(i64::MAX));
 }
+
+#[test]
+fn pinning_during_a_long_composition_survives_reopen() {
+    let (mut engine, temp) = engine();
+    let reading = "g3m/4Pythonru03gl3APIz8 g/ ".repeat(12);
+    assert!(reading.len() > 256);
+    type_text(&mut engine, &reading);
+    let shown = press(&mut engine, Key::Down);
+    assert!(shown.candidates_visible);
+    let candidate = shown
+        .candidates
+        .iter()
+        .find(|candidate| candidate.kind == CandidateKind::Chinese)
+        .unwrap();
+    let pin = PinnedCandidate {
+        reading,
+        text: candidate.text.clone(),
+    };
+    let result = engine.handle(InputEvent::SetPinnedCandidate {
+        reading: pin.reading.clone(),
+        text: pin.text.clone(),
+        pinned: true,
+    });
+    assert!(result.error.is_none(), "{:?}", result.error);
+    assert!(result.candidates_visible && result.commit_text.is_none());
+    assert!(result
+        .candidates
+        .iter()
+        .any(|c| c.text == pin.text && c.is_pinned));
+    drop(engine);
+
+    let store = UserStore::open(&temp.path().join("user.sqlite3")).unwrap();
+    assert_eq!(store.pinned_candidates(), [pin]);
+}

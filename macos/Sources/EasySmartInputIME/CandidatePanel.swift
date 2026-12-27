@@ -28,7 +28,7 @@ final class CandidatePanel: NSObject {
     private var reading: String?
     var onSelect: ((Int) -> Void)?
     var onHighlight: ((Int) -> Void)?
-    var onPin: ((PinnedCandidate, Bool) -> Void)?
+    var onPin: ((PinnedCandidate, Bool) -> String?)?
 
     override init() {
         super.init()
@@ -70,7 +70,12 @@ final class CandidatePanel: NSObject {
         candidates = response.candidates
         reading = response.candidateReading
         let prefs = response.preferences ?? .init()
-        let page = CandidatePage(count: candidates.count, selectedIndex: response.selectedIndex, pageSize: prefs.candidatePageSize)
+        let columns = response.candidateColumns
+        let rowsPerColumn = prefs.candidatePageSize
+        let page = CandidatePage(count: candidates.count, selectedIndex: response.selectedIndex,
+                                 pageSize: rowsPerColumn * columns)
+        let activeColumn = (response.selectedIndex ?? 0) / rowsPerColumn
+        let visibleRows = min(rowsPerColumn, page.indices.count)
         let horizontal = prefs.candidateOrientation == .horizontal
         let font = NSFont.systemFont(ofSize: CGFloat(prefs.candidateFontSize))
         let rowHeight = max(29, font.pointSize + 14)
@@ -79,16 +84,28 @@ final class CandidatePanel: NSObject {
             return min(260, max(90, text.size(withAttributes: [.font: font]).width + 64))
         }
         let totalWidth = widths.reduce(0, +)
-        let width = horizontal ? min(720, max(270, totalWidth + 16)) : min(480, max(270, (widths.max() ?? 0) + 16))
-        let height = (horizontal ? rowHeight + (totalWidth > width - 16 ? 12 : 0) : CGFloat(page.indices.count) * rowHeight) + 44
+        let columnWidth = max(116, widths.max() ?? 0)
+        let verticalWidth = max(270, columnWidth * CGFloat(columns) + 16)
+        let width = horizontal ? min(720, max(270, totalWidth + 16)) : verticalWidth
+        let height = (horizontal ? rowHeight + (totalWidth > width - 16 ? 12 : 0) : CGFloat(visibleRows) * rowHeight) + 46
         let frame = CandidateLayout.frame(caret: caretRect, screen: visibleFrame,
             size: NSSize(width: width, height: height))
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         let actual = panel.frame.size
         scroll.frame = NSRect(x: 8, y: 38, width: max(0, actual.width - 16), height: max(0, actual.height - 46))
         scroll.hasVerticalScroller = !horizontal
-        scroll.hasHorizontalScroller = horizontal
-        hint.stringValue = (horizontal ? "← →／↑ ↓ 選字" : "↑ ↓ 選字") + " · \(page.pageIndex + 1) / \(page.pageCount)"
+        scroll.hasHorizontalScroller = horizontal || (columns > 1 && scroll.frame.width < CGFloat(columns) * 90)
+        hint.toolTip = nil
+        hint.textColor = .secondaryLabelColor
+        let instructions: String
+        if horizontal {
+            instructions = "← →／↑ ↓ 選字"
+        } else if columns > 1 {
+            instructions = "← → 換欄 · 首欄 ← 收合 · 數字選本欄"
+        } else {
+            instructions = candidates.count > rowsPerColumn ? "↑ ↓ 選字 · → 展開" : "↑ ↓ 選字"
+        }
+        hint.stringValue = instructions + " · \(page.pageIndex + 1) / \(page.pageCount)"
         hint.frame = NSRect(x: 12, y: 12, width: max(0, actual.width - 104), height: 16)
         previous.frame = NSRect(x: actual.width - 76, y: 6, width: 28, height: 26)
         next.frame = NSRect(x: actual.width - 42, y: 6, width: 28, height: 26)
@@ -115,14 +132,17 @@ final class CandidatePanel: NSObject {
         for (index, row) in rows.enumerated() {
             row.cell.isHidden = index >= page.indices.count
         }
-        let documentWidth = horizontal ? totalWidth : scroll.frame.width
-        let documentHeight = horizontal ? rowHeight : CGFloat(page.indices.count) * rowHeight
+        let cellWidth = max(90, floor(scroll.frame.width / CGFloat(columns)))
+        let documentWidth = horizontal ? totalWidth : cellWidth * CGFloat(columns)
+        let documentHeight = horizontal ? rowHeight : CGFloat(visibleRows) * rowHeight
         document.frame = NSRect(x: 0, y: 0, width: documentWidth, height: documentHeight)
         var x: CGFloat = 0
         var selectedFrame: NSRect?
         for (offset, index) in page.indices.enumerated() {
-            let width = horizontal ? widths[offset] : documentWidth
-            let y = horizontal ? CGFloat(0) : documentHeight - CGFloat(offset + 1) * rowHeight
+            let rowIndex = offset % rowsPerColumn
+            if !horizontal { x = CGFloat(offset / rowsPerColumn) * cellWidth }
+            let width = horizontal ? widths[offset] : cellWidth
+            let y = horizontal ? CGFloat(0) : documentHeight - CGFloat(rowIndex + 1) * rowHeight
             let row = rows[offset]
             let cell = row.cell
             cell.frame = NSRect(x: x, y: y, width: width, height: rowHeight)
@@ -131,7 +151,8 @@ final class CandidatePanel: NSObject {
             let candidate = candidates[index]
             let hasPin = candidate.kind == "chinese" && reading != nil
             let button = row.button
-            button.title = offset < 9 ? "\(offset + 1)  \(candidate.menuTitle)" : candidate.menuTitle
+            let numbered = index / rowsPerColumn == activeColumn && rowIndex < 9
+            button.title = numbered ? "\(rowIndex + 1)  \(candidate.menuTitle)" : candidate.menuTitle
             button.frame = NSRect(x: 8, y: 3, width: max(0, width - (hasPin ? 38 : 16)), height: rowHeight - 6)
             button.font = font
             button.contentTintColor = selected ? .selectedMenuItemTextColor : .labelColor
@@ -152,7 +173,7 @@ final class CandidatePanel: NSObject {
         }
         if let selectedFrame {
             let origin = NSPoint(
-                x: horizontal ? max(0, min(selectedFrame.minX, documentWidth - scroll.contentSize.width)) : 0,
+                x: scroll.hasHorizontalScroller ? max(0, min(selectedFrame.minX, documentWidth - scroll.contentSize.width)) : 0,
                 y: horizontal ? 0 : max(0, min(selectedFrame.minY, documentHeight - scroll.contentSize.height)))
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -166,7 +187,11 @@ final class CandidatePanel: NSObject {
     @objc private func togglePin(_ sender: NSButton) {
         guard let reading, candidates.indices.contains(sender.tag), candidates[sender.tag].kind == "chinese" else { return }
         let candidate = candidates[sender.tag]
-        onPin?(.init(reading: reading, text: candidate.text), !candidate.isPinned)
+        if let error = onPin?(.init(reading: reading, text: candidate.text), !candidate.isPinned) {
+            hint.stringValue = "無法儲存置頂，請重試"
+            hint.toolTip = error
+            hint.textColor = .systemRed
+        }
     }
     @objc private func changePage(_ sender: NSButton) {
         if candidates.indices.contains(sender.tag) { onHighlight?(sender.tag) }

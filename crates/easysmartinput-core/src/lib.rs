@@ -1,10 +1,12 @@
 //! Platform-independent EasySmartInput composition engine.
 mod backup;
+mod domain_index;
 mod engine;
 mod model;
 mod recognizer;
 mod settings;
 mod store;
+mod suggestions;
 mod traditional;
 mod zhuyin;
 

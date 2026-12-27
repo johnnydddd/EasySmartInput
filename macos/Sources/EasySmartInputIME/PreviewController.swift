@@ -55,7 +55,10 @@ final class PreviewController: NSObject, NSWindowDelegate {
         panels.onSelectCandidate = { [weak coordinator] index in _ = coordinator?.handle(.selectCandidate(index)) }
         panels.onConfirmSnippet = { [weak coordinator] trigger in _ = coordinator?.handle(.confirmSnippet(trigger)) }
         panels.onHighlightCandidate = { [weak coordinator] index in _ = coordinator?.handle(.highlightCandidate(index)) }
-        panels.onPinCandidate = { [weak coordinator] pin, pinned in _ = coordinator?.handle(.setPinnedCandidate(pin, pinned: pinned)) }
+        panels.onPinCandidate = { [weak coordinator] pin, pinned in
+            guard let coordinator, coordinator.handle(.setPinnedCandidate(pin, pinned: pinned)) else { return "候選視窗已失去焦點" }
+            return coordinator.presentation.error
+        }
         coordinator.onSessionEnd = { [weak self] in self?.panels.hide() }
         coordinator.onOpenSettings = { [weak self] in self?.showSettings() }
         coordinator.onModeStatusChange = { [weak self] mode, preferences in

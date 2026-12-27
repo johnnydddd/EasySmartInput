@@ -50,6 +50,7 @@ pub struct Engine {
     phonetic_boundaries: BTreeSet<usize>,
     learnable_candidates: bool,
     context: String,
+    closing_marks: Vec<(char, char)>,
     input_mode: InputMode,
     token: TokenSettings,
     token_pins: Arc<BTreeSet<PinnedCandidate>>,
@@ -112,6 +113,7 @@ impl Engine {
             phonetic_boundaries: BTreeSet::new(),
             learnable_candidates: false,
             context: String::new(),
+            closing_marks: Vec::new(),
             input_mode: InputMode::Mixed,
             token: TokenSettings::default(),
             token_pins: Arc::default(),
@@ -141,16 +143,19 @@ impl Engine {
                 margin,
             } => self.apply_ai_choice(revision, choice, probability, margin),
             InputEvent::Reset => {
+                self.closing_marks.clear();
                 self.context.clear();
                 self.clear();
                 self.response(true, None)
             }
             InputEvent::Commit => {
+                self.closing_marks.clear();
                 let response = self.commit(false, true);
                 self.snippet_start_allowed = true;
                 response
             }
             InputEvent::ToggleInputMode => {
+                self.closing_marks.clear();
                 let mut result = self.commit(false, true);
                 self.snippet_start_allowed = true;
                 self.context.clear();
@@ -241,6 +246,31 @@ impl Engine {
         }
     }
 
+    fn smart_mark(&mut self, symbol: char, chinese: bool) -> char {
+        if let Some(&(expected, close)) = self.closing_marks.last() {
+            if expected == symbol {
+                self.closing_marks.pop();
+                return close;
+            }
+        }
+        let width = if chinese {
+            PunctuationWidth::Full
+        } else {
+            PunctuationWidth::Half
+        };
+        let close = match symbol {
+            '(' => ')',
+            '[' => ']',
+            '{' => '}',
+            '<' => '>',
+            _ => return width.convert(symbol),
+        };
+        if self.closing_marks.len() < 32 {
+            self.closing_marks.push((close, width.convert(close)));
+        }
+        width.convert(symbol)
+    }
+
     fn key(&mut self, mut key: KeyStroke) -> EngineResponse {
         if self.raw.is_empty() && key.key != Key::Character && key.key != Key::Space
             || key.modifiers.command
@@ -248,6 +278,12 @@ impl Engine {
             || key.modifiers.option
         {
             self.context.clear();
+        }
+        if key.modifiers.command
+            || key.modifiers.control
+            || (self.raw.is_empty() && !matches!(key.key, Key::Character | Key::Literal))
+        {
+            self.closing_marks.clear();
         }
         if key.modifiers.command || key.modifiers.control {
             return self.commit(false, false);
@@ -292,10 +328,23 @@ impl Engine {
             } else {
                 self.token.preferences.punctuation_width
             };
-            let symbol = width.convert(key.text.as_bytes()[0] as char);
+
             let mut result = self.commit(false, true);
             let mut text = result.commit_text.take().unwrap_or_default();
-            text.push(symbol);
+            let symbol = key.text.as_bytes()[0] as char;
+            let mark = if width == PunctuationWidth::Smart {
+                let context = if text.is_empty() {
+                    &self.context
+                } else {
+                    &text
+                };
+                let chinese = context.trim_end().chars().last().is_some_and(is_han);
+                self.smart_mark(symbol, chinese)
+            } else {
+                self.closing_marks.clear();
+                width.convert(symbol)
+            };
+            text.push(mark);
             result.commit_text = Some(text);
             self.context.clear();
             result.handled = true;
@@ -319,6 +368,9 @@ impl Engine {
                     | Key::Right
                     | Key::Up
                     | Key::Down
+                    | Key::Home
+                    | Key::End
+                    | Key::ForwardDelete
                     | Key::PageUp
                     | Key::PageDown
             )
@@ -457,6 +509,34 @@ impl Engine {
                 });
                 self.response(true, None)
             }
+            Key::Home | Key::End | Key::ForwardDelete if !self.raw.is_empty() => {
+                if self.input_mode == InputMode::English || key.modifiers.shift {
+                    return self.commit(false, false);
+                }
+                // An unfinished syllable has no stable character-to-key range.
+                if self.pending_syllable {
+                    return self.response(true, None);
+                }
+                if self.editing_cursor.is_none() && !contains_han(&self.state.preedit) {
+                    return self.commit(false, false);
+                }
+                let Some(spans) = self.character_spans() else {
+                    return self.response(true, None);
+                };
+                self.finish_inline_insertion();
+                match key.key {
+                    Key::Home => self.set_edit_cursor(0),
+                    Key::End => self.set_edit_cursor(spans.len()),
+                    Key::ForwardDelete => {
+                        let cursor = self.editing_cursor.unwrap_or(spans.len());
+                        if cursor < spans.len() {
+                            self.delete_character(&spans, cursor);
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                self.response(true, None)
+            }
             Key::Left | Key::Right if self.inline_insertion.is_some() && self.pending_syllable => {
                 self.response(true, None)
             }
@@ -465,7 +545,7 @@ impl Engine {
                     && (key.key == Key::Left || self.editing_cursor.is_some())
                     && self.input_mode == InputMode::Mixed
                     && !self.pending_syllable
-                    && contains_han(&self.state.preedit)
+                    && (self.editing_cursor.is_some() || contains_han(&self.state.preedit))
                     && self.character_spans().is_some() =>
             {
                 self.finish_inline_insertion();
@@ -498,6 +578,9 @@ impl Engine {
                 }
                 if self.editing_cursor.is_some() && !self.state.candidates_visible {
                     self.middle_candidates();
+                }
+                if !self.state.candidates_visible {
+                    self.add_emoji_candidates();
                 }
                 self.snippet_dismissed = true;
                 self.state.snippet_suggestion = None;
@@ -576,11 +659,15 @@ impl Engine {
     fn move_edit_cursor(&mut self, left: bool) {
         let count = self.state.preedit.chars().count();
         let cursor = self.editing_cursor.unwrap_or(count);
-        self.editing_cursor = Some(if left {
+        self.set_edit_cursor(if left {
             cursor.saturating_sub(1)
         } else {
             (cursor + 1).min(count)
         });
+    }
+
+    fn set_edit_cursor(&mut self, cursor: usize) {
+        self.editing_cursor = Some(cursor);
         self.state.candidates_visible = false;
         self.state.selected_index = None;
         self.state.candidates.clear();
@@ -764,9 +851,30 @@ impl Engine {
         }
     }
 
+    fn add_emoji_candidates(&mut self) {
+        if !self.token.preferences.emoji_enabled
+            || self.pending_syllable
+            || self
+                .editing_cursor
+                .is_some_and(|cursor| cursor != self.state.preedit.chars().count())
+            || self.state.candidates.is_empty()
+        {
+            return;
+        }
+        if let Some((prefix, icons)) = crate::suggestions::emoji_suffix(&self.state.preedit) {
+            let choices = icons.split_whitespace().map(|icon| Candidate {
+                text: format!("{prefix}{icon}"),
+                display_text: Some(icon.to_owned()),
+                kind: CandidateKind::Emoji,
+                is_pinned: false,
+            });
+            self.state.candidates.splice(1..1, choices);
+        }
+    }
+
     fn choose_candidate(&mut self, index: usize) -> EngineResponse {
         let candidate = self.state.candidates[index].clone();
-        if candidate.kind == CandidateKind::Raw {
+        if matches!(candidate.kind, CandidateKind::Raw | CandidateKind::Emoji) {
             self.state.selected_index = Some(index);
             return self.commit(false, true);
         }
@@ -822,10 +930,13 @@ impl Engine {
         let Some(spans) = self.character_spans() else {
             return;
         };
-        let removed = spans[cursor - 1].clone();
-        self.remove_composition_keys(removed);
+        self.delete_character(&spans, cursor - 1);
+    }
+
+    fn delete_character(&mut self, spans: &[std::ops::Range<usize>], index: usize) {
+        self.remove_composition_keys(spans[index].clone());
         let mut characters: Vec<char> = self.state.preedit.chars().collect();
-        characters.remove(cursor - 1);
+        characters.remove(index);
         if self.raw.is_empty() {
             self.clear();
             return;
@@ -833,12 +944,8 @@ impl Engine {
         self.state.preedit = characters.into_iter().collect();
         self.default_commit = self.state.preedit.clone();
         self.rebuild_composition_checkpoints();
-        self.editing_cursor = Some(cursor - 1);
-        self.state.candidates.clear();
-        self.state.candidates_visible = false;
-        self.state.selected_index = None;
-        self.learnable_candidates = false;
-        self.update_edit_caret();
+        self.set_edit_cursor(index);
+        self.state.candidate_reading = Some(self.raw_text());
     }
 
     fn remove_composition_keys(&mut self, removed: std::ops::Range<usize>) {
@@ -1166,10 +1273,18 @@ impl Engine {
         let result = self
             .store
             .set_pinned_candidate(PinnedCandidate { reading, text }, pinned);
-        if result.is_ok() && is_current {
+        if let Err(error) = result {
+            let mut response = self.response(true, None);
+            response.error = Some(error.to_string());
+            return response;
+        }
+        if is_current {
             self.token_pins = self.store.pinned_snapshot();
             if self.editing_cursor.is_some() {
                 self.middle_candidates();
+                if visible {
+                    self.add_emoji_candidates();
+                }
                 self.state.candidates_visible = visible;
                 self.state.selected_index = if visible {
                     self.state
@@ -1180,9 +1295,12 @@ impl Engine {
                     None
                 };
                 self.update_edit_caret();
-                return self.settings_response(None);
+                return self.pin_response();
             }
             self.refresh();
+            if visible {
+                self.add_emoji_candidates();
+            }
             self.state.candidates_visible = visible;
             if visible {
                 self.state.selected_index = self
@@ -1196,7 +1314,13 @@ impl Engine {
                 }
             }
         }
-        self.settings_response(result.err())
+        self.pin_response()
+    }
+
+    fn pin_response(&self) -> EngineResponse {
+        let mut response = self.settings_response(None);
+        response.error = None;
+        response
     }
 
     fn raw_text(&self) -> String {
@@ -1608,6 +1732,77 @@ impl Engine {
         None
     }
 
+    // Preserve an already ranked term when Chewing resegments a longer sentence.
+    fn retain_professional_terms(&self, raw: &str, result: &mut ZhuyinResult) {
+        let mask = self.token.preferences.domain_mask();
+        if mask == 0 {
+            return;
+        }
+        // Only standalone terms can override sentence segmentation. Reuse the
+        // longest confirmed prefix and avoid rescanning the entire paragraph.
+        let Some((_, term)) = self
+            .completed_prefixes
+            .iter()
+            .take_while(|(end, _)| *end < raw.len() && *end <= 48)
+            .filter(|(end, prefix)| {
+                crate::suggestions::domain_matches(&raw[..*end], mask).any(|word| word == prefix)
+            })
+            .last()
+        else {
+            return;
+        };
+        let length = term.chars().count();
+        for text in std::iter::once(&mut result.preedit).chain(result.candidates.iter_mut()) {
+            if text.starts_with(term) {
+                continue;
+            }
+            let boundary = text
+                .char_indices()
+                .nth(length)
+                .map_or(text.len(), |(byte, _)| byte);
+            let head = &text[..boundary];
+            if head.chars().count() == length && head.chars().all(is_han) {
+                text.replace_range(..boundary, term);
+            }
+        }
+    }
+
+    fn professional_candidates(&self, raw: &str) -> Vec<Candidate> {
+        if self.token.preferences.domain_mask() == 0 {
+            return Vec::new();
+        }
+        let spans = self.prefix_spans();
+        if spans.last().is_none_or(|span| span.end != raw.len()) {
+            return Vec::new();
+        }
+        let mut candidates = Vec::new();
+        for start in (spans.len().saturating_sub(12)..spans.len().saturating_sub(1)).rev() {
+            let reading = &raw[spans[start].start..];
+            if !self.state.preedit.chars().skip(start).all(is_han) {
+                break;
+            }
+            let words =
+                crate::suggestions::domain_matches(reading, self.token.preferences.domain_mask());
+            for word in words {
+                let prefix: String = self.state.preedit.chars().take(start).collect();
+                let text = format!("{prefix}{word}");
+                candidates.push(Candidate {
+                    is_pinned: self.token_pins.contains(&PinnedCandidate {
+                        reading: raw.to_owned(),
+                        text: text.clone(),
+                    }),
+                    text,
+                    display_text: Some(word.to_owned()),
+                    kind: CandidateKind::Chinese,
+                });
+            }
+        }
+        candidates.sort_by_key(|candidate| {
+            std::cmp::Reverse(candidate.display_text.as_ref().unwrap().len())
+        });
+        candidates
+    }
+
     fn refresh(&mut self) {
         if self.raw.is_empty() {
             self.clear();
@@ -1660,7 +1855,8 @@ impl Engine {
         } else {
             self.mixed_decode(active_raw, segment_start, &prefix)
         };
-        if let Some(result) = decoded {
+        if let Some(mut result) = decoded {
+            self.retain_professional_terms(active_raw, &mut result);
             self.pending_syllable = result.syllable_pending;
             self.last_syllable_keys = result.last_syllable_keys;
             self.state.preedit = traditional_fallback(&result.preedit);
@@ -1684,6 +1880,25 @@ impl Engine {
                         kind: CandidateKind::Chinese,
                     })
                     .collect();
+                let preferred = self.professional_candidates(active_raw);
+                // A suffix can span two ordinary words. Offer it immediately
+                // after the contextual reading unless the whole segment matches.
+                let preserve_sentence = preferred.first().is_some_and(|term| {
+                    term.display_text.as_deref().is_some_and(|word| {
+                        term.text
+                            .strip_suffix(word)
+                            .is_some_and(|head| head != prefix)
+                    })
+                });
+                if !preferred.is_empty() {
+                    let mut seen = HashSet::new();
+                    self.state.candidates = preferred
+                        .iter()
+                        .cloned()
+                        .chain(self.state.candidates.drain(..))
+                        .filter(|candidate| seen.insert(candidate.text.clone()))
+                        .collect();
+                }
                 self.state.candidates.sort_by_cached_key(|c| {
                     (
                         std::cmp::Reverse(c.is_pinned),
@@ -1693,6 +1908,11 @@ impl Engine {
                                 .copied()
                                 .unwrap_or(0),
                         ),
+                        preserve_sentence && c.text != self.state.preedit,
+                        preferred
+                            .iter()
+                            .position(|term| term.text == c.text)
+                            .unwrap_or(usize::MAX),
                         std::cmp::Reverse(context_score(&self.context, &c.text)),
                         std::cmp::Reverse(numeric_classifier_score(&c.text)),
                     )

@@ -1,0 +1,12 @@
+# EasySmartInput 專案指引
+
+## 小改版與本機安裝
+
+每次完成一批會改變 EasySmartInput App 的小改版或修正，都要在交付前完成下列步驟。使用者若指定版本號或要求暫緩安裝，依當次指示處理。
+
+1. 將 `version.json` 的修補版本號（patch）及組建號（build）各遞增一，並同步 `macos/Resources/Info.plist` 和 `README.md` 的目前版本資訊。
+2. 執行與改動相關的測試，再執行 `./scripts/build-app.sh` 重新建置並驗證 App。
+3. 執行 `./scripts/install-dev.sh`，將新版安裝到目前使用者的 `~/Library/Input Methods/EasySmartInput.app`。
+4. 讀取已安裝 App 的 `Info.plist` 核對版本和組建號，並驗證簽章。在交付時回報已安裝的版本與任何未完成項目。
+
+純文件或獨立測試調整若沒有改動 App，沿用目前的 App 版本。

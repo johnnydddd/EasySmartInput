@@ -11,7 +11,9 @@ pub struct PinnedCandidate {
 }
 impl PinnedCandidate {
     pub(crate) fn validate(&self) -> Result<(), EngineError> {
-        validate_reading_text(&self.reading, &self.text)
+        // Candidate windows can pin a full paragraph. Keep the pin limit
+        // independent of the short readings recorded by automatic learning.
+        validate_reading_text(&self.reading, &self.text, 4096)
     }
 }
 
@@ -85,7 +87,7 @@ impl BackupDocument {
         }
         let mut choices = HashSet::new();
         for choice in &self.choices {
-            validate_reading_text(&choice.reading, &choice.text)?;
+            validate_reading_text(&choice.reading, &choice.text, 256)?;
             if choice.count > i64::MAX as u64 {
                 return Err(EngineError("選字頻率超出上限".into()));
             }
@@ -120,9 +122,13 @@ fn duplicate<T>() -> Result<T, EngineError> {
     Err(EngineError("備份包含重複的詞彙、片語或讀音資料".into()))
 }
 
-fn validate_reading_text(reading: &str, text: &str) -> Result<(), EngineError> {
+fn validate_reading_text(
+    reading: &str,
+    text: &str,
+    max_reading_bytes: usize,
+) -> Result<(), EngineError> {
     if reading.is_empty()
-        || reading.len() > 256
+        || reading.len() > max_reading_bytes
         || !reading
             .bytes()
             .all(|byte| byte.is_ascii_graphic() || byte == b' ')

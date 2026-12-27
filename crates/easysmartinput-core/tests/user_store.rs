@@ -128,3 +128,36 @@ fn queued_writes_do_not_block_key_path() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+#[test]
+fn pin_write_failure_keeps_the_previous_state_and_can_be_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("user.sqlite3");
+    let store = UserStore::open(&path).unwrap();
+    let lock = rusqlite::Connection::open(&path).unwrap();
+    let pin = PinnedCandidate {
+        reading: "su3".into(),
+        text: "你".into(),
+    };
+
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(store.set_pinned_candidate(pin.clone(), true).is_err());
+    assert!(store.pinned_candidates().is_empty());
+    lock.execute_batch("ROLLBACK").unwrap();
+
+    store.set_pinned_candidate(pin.clone(), true).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(store.set_pinned_candidate(pin.clone(), false).is_err());
+    assert_eq!(store.pinned_candidates(), [pin.clone()]);
+    lock.execute_batch("ROLLBACK").unwrap();
+    drop(store);
+
+    let reopened = UserStore::open(&path).unwrap();
+    assert_eq!(reopened.pinned_candidates(), [pin.clone()]);
+    reopened.set_pinned_candidate(pin, false).unwrap();
+    drop(reopened);
+    assert!(UserStore::open(&path)
+        .unwrap()
+        .pinned_candidates()
+        .is_empty());
+}

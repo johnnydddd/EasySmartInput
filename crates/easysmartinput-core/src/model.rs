@@ -23,6 +23,9 @@ pub enum Key {
     Space,
     Enter,
     Backspace,
+    ForwardDelete,
+    Home,
+    End,
     Escape,
     Tab,
     Left,
@@ -148,6 +151,7 @@ pub enum InputMode {
 #[serde(rename_all = "snake_case")]
 pub enum CandidateKind {
     Chinese,
+    Emoji,
     Raw,
 }
 

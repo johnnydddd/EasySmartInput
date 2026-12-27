@@ -1,6 +1,6 @@
 use crate::{EngineError, Key, KeyStroke};
 use chewing::{
-    conversion::ChewingEngine,
+    conversion::{ChewingEngine, Composition, ConversionEngine, Outcome},
     dictionary::{
         Dictionary, DictionaryInfo, DictionaryUsage, Entries, Layered, LookupStrategy, Phrase,
         TrieBuf, UpdateDictionaryError, UserDictionaryManager,
@@ -130,6 +130,32 @@ fn built_in_dictionary(path: &Path) -> Result<SharedDictionary, EngineError> {
     })
 }
 
+// Pending Zhuyin keys only change the syllable buffer. Chewing still asks
+// for the conversion of the completed composition on every display call.
+#[derive(Debug, Default)]
+struct CachedConversion {
+    engine: ChewingEngine,
+    last: RefCell<Option<(Composition, Vec<Outcome>)>>,
+}
+
+impl ConversionEngine for CachedConversion {
+    fn convert(&self, dictionary: &dyn Dictionary, composition: &Composition) -> Vec<Outcome> {
+        if let Some((previous, outcomes)) = &*self.last.borrow() {
+            if previous.symbols() == composition.symbols()
+                && previous.gaps() == composition.gaps()
+                && previous.selections() == composition.selections()
+            {
+                return outcomes.clone();
+            }
+        }
+        let outcomes = self.engine.convert(dictionary, composition);
+        // This cache belongs to one editor with immutable dictionaries and
+        // automatic learning disabled. Personal ranking runs outside Chewing.
+        *self.last.borrow_mut() = Some((composition.clone(), outcomes.clone()));
+        outcomes
+    }
+}
+
 pub struct ChewingBackend {
     editor: Editor,
     recent: VecDeque<(String, ZhuyinResult)>,
@@ -151,7 +177,7 @@ impl ChewingBackend {
         let symbols = SymbolSelector::open(dir.join("symbols.dat"))
             .map_err(|e| EngineError(e.to_string()))?;
         let mut editor = Editor::new(
-            Box::new(ChewingEngine::new()),
+            Box::<CachedConversion>::default(),
             layered,
             estimate,
             abbrev,

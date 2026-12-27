@@ -18,6 +18,9 @@ public enum InputEventMapper {
         case 124: key = .right
         case 125: key = .down
         case 126: key = .up
+        case 115: key = .home
+        case 119: key = .end
+        case 117: key = .forwardDelete
         case 116: key = .pageUp
         case 121: key = .pageDown
         default: key = .character
@@ -50,6 +53,14 @@ public enum InputEventMapper {
             modifiers: .init(shift: flags.contains(.shift), command: flags.contains(.command),
                              control: flags.contains(.control), option: flags.contains(.option)))
     }
+    static func candidateDigit(for code: UInt16) -> Int? {
+        switch code {
+        case 83...89: return Int(code) - 82
+        case 91, 92: return Int(code) - 83
+        default: return keyLabel(for: code).flatMap(Int.init)
+        }
+    }
+
     public static func keyLabel(for keyCode: UInt16) -> String? { qwerty[keyCode]?.0.uppercased() }
     private static let qwerty: [UInt16: (String, String)] = [
         0: ("a","A"), 1: ("s","S"), 2: ("d","D"), 3: ("f","F"), 4: ("h","H"), 5: ("g","G"),

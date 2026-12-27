@@ -8,6 +8,8 @@ final class CompositionPanels {
     private let snippet = SnippetPanel()
     private let status = ModeStatusPanel()
     private let aiHint = AISelectionHintPanel()
+    private var pendingAIHintUpdate: ((CompositionPanels) -> Void)?
+    private var aiHintUpdateScheduled = false
     var onSelectCandidate: ((Int) -> Void)? {
         didSet { candidates.onSelect = onSelectCandidate }
     }
@@ -17,13 +19,30 @@ final class CompositionPanels {
     var onHighlightCandidate: ((Int) -> Void)? {
         didSet { candidates.onHighlight = onHighlightCandidate }
     }
-    var onPinCandidate: ((PinnedCandidate, Bool) -> Void)? {
+    var onPinCandidate: ((PinnedCandidate, Bool) -> String?)? {
         didSet { candidates.onPin = onPinCandidate }
     }
     func showStatus(mode: InputMode, preferences: InputPreferences, visibleFrame: NSRect) {
         status.show(mode: mode, preferences: preferences, visibleFrame: visibleFrame)
     }
-    func hideAIStatus() { aiHint.hide() }
+    func scheduleAIHintUpdate(_ update: @escaping (CompositionPanels) -> Void) {
+        pendingAIHintUpdate = update
+        guard !aiHintUpdateScheduled else { return }
+        aiHintUpdateScheduled = true
+        // Geometry can require IPC with the host. Let IMK return from the
+        // keystroke before positioning this non-interactive panel.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.aiHintUpdateScheduled = false
+            let update = self.pendingAIHintUpdate
+            self.pendingAIHintUpdate = nil
+            update?(self)
+        }
+    }
+    func hideAIStatus() {
+        pendingAIHintUpdate = nil
+        aiHint.hide()
+    }
     func showAIStatus(_ text: String, anchor: NSRect, visibleFrame: NSRect) {
         aiHint.updateStatus(text, anchor: anchor, screen: visibleFrame)
     }
@@ -43,5 +62,5 @@ final class CompositionPanels {
             } else { candidates.hide() }
         }
     }
-    func hide() { candidates.hide(); snippet.hide(); status.hide(); aiHint.hide() }
+    func hide() { candidates.hide(); snippet.hide(); status.hide(); hideAIStatus() }
 }

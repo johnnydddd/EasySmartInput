@@ -37,7 +37,7 @@ enum Write {
     Preferences(InputPreferences),
     Snippet(TextSnippet),
     RemoveSnippet(String),
-    Pin(PinnedCandidate, bool),
+    Pin(PinnedCandidate, bool, mpsc::Sender<Result<(), StoreError>>),
     Restore(Box<BackupDocument>, mpsc::Sender<Result<(), StoreError>>),
     Flush(mpsc::Sender<Result<(), StoreError>>),
 }
@@ -150,7 +150,7 @@ impl UserStore {
         {
             let mut extended: InputPreferences = serde_json::from_str(&json)
                 .map_err(|error| EngineError(format!("Invalid stored preferences: {error}")))?;
-            if has_legacy_preferences {
+            if has_legacy_preferences && extended.punctuation_width != PunctuationWidth::Smart {
                 extended.punctuation_width = cache.preferences.punctuation_width;
                 extended.snippets_enabled = cache.preferences.snippets_enabled;
             }
@@ -250,11 +250,21 @@ impl UserStore {
                         "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
                         params![snippet.trigger,snippet.expansion]),
                     Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
-                    Write::Pin(pin, pinned) => if pinned {
-                        db.execute("INSERT OR IGNORE INTO pinned_candidates VALUES(?1,?2)",params![pin.reading,pin.text])
-                    } else {
-                        db.execute("DELETE FROM pinned_candidates WHERE reading=?1 AND text=?2",params![pin.reading,pin.text])
-                    },
+                    Write::Pin(pin, pinned, reply) => {
+                        let result = if pinned {
+                            db.execute(
+                                "INSERT INTO pinned_candidates VALUES(?1,?2) ON CONFLICT(reading,text) DO NOTHING",
+                                params![pin.reading, pin.text],
+                            )
+                        } else {
+                            db.execute(
+                                "DELETE FROM pinned_candidates WHERE reading=?1 AND text=?2",
+                                params![pin.reading, pin.text],
+                            )
+                        };
+                        let _ = reply.send(result.map(|_| ()).map_err(db_error));
+                        continue;
+                    }
                     Write::Restore(document, reply) => {
                         let result = restore_database(&mut db, &document).map_err(db_error);
                         *writer_error.lock().unwrap() = result.as_ref().err().map(ToString::to_string);
@@ -428,12 +438,26 @@ impl UserStore {
     ) -> Result<(), StoreError> {
         pin.validate()?;
         let mut cache = self.inner.cache.lock().unwrap();
+        if self.inner.sender.is_none() {
+            return Err(EngineError(
+                self.error()
+                    .unwrap_or_else(|| "Personal dictionary is unavailable".into()),
+            ));
+        }
+
+        // Unlike automatic learning, a star is an explicit save. Keep the
+        // cache unchanged until the database confirms the write.
+        let (reply, receive) = mpsc::channel();
+        self.enqueue(Write::Pin(pin.clone(), pinned, reply))?;
+        receive
+            .recv()
+            .map_err(|_| EngineError("Personal dictionary writer stopped".into()))??;
         if pinned {
-            Arc::make_mut(&mut cache.pins).insert(pin.clone());
+            Arc::make_mut(&mut cache.pins).insert(pin);
         } else {
             Arc::make_mut(&mut cache.pins).remove(&pin);
         }
-        self.enqueue(Write::Pin(pin, pinned))
+        Ok(())
     }
     pub fn backup(&self) -> Result<BackupDocument, StoreError> {
         let cache = self.inner.cache.lock().unwrap();

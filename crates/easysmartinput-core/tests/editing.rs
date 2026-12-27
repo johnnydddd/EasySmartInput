@@ -560,3 +560,79 @@ fn middle_word_highlight_matches_candidate_length() {
         (3, 1)
     );
 }
+
+#[test]
+fn edit_every_boundary_without_sending_text_to_the_host() {
+    let (mut engine, _temp) = engine();
+    let mut cases = 0;
+    for raw in [
+        "su3cl3",
+        "g3m/4APIsu3cl3",
+        "APIsu3cl3",
+        "su3cl3Python",
+        "g3m/4Pythonru03gl3APIz8 g/ ",
+        "ej/412.5vu;4",
+        "su3cl3  su3cl3",
+        "ji3y/ ru8 u 2j04jp6y4",
+        "g3m/4su3cl3g3m/4",
+        "5j/ jp6english",
+    ] {
+        let original = type_text(&mut engine, raw).preedit;
+        let count = original.chars().count();
+        for position in 0..=count {
+            for key in [Key::Backspace, Key::ForwardDelete] {
+                let start = type_text(&mut engine, raw);
+                assert_eq!(start.preedit, original);
+                let home = press(&mut engine, Key::Home);
+                assert!(home.handled && home.commit_text.is_none(), "{raw}");
+                for _ in 0..position {
+                    assert!(press(&mut engine, Key::Right).commit_text.is_none());
+                }
+                let mut expected: Vec<_> = original.chars().collect();
+                let index = if key == Key::Backspace {
+                    position.checked_sub(1)
+                } else {
+                    (position < count).then_some(position)
+                };
+                if let Some(index) = index {
+                    expected.remove(index);
+                }
+                let result = press(&mut engine, key);
+                let expected: String = expected.into_iter().collect();
+                assert_eq!(result.preedit, expected, "{raw} {position} {key:?}");
+                assert!(result.handled && result.commit_text.is_none());
+                let end = press(&mut engine, Key::End);
+                assert_eq!(
+                    end.selection_utf16.location + end.selection_utf16.length,
+                    expected.encode_utf16().count()
+                );
+                assert_eq!(
+                    press(&mut engine, Key::Enter).commit_text.as_deref(),
+                    Some(expected.as_str())
+                );
+                cases += 1;
+            }
+        }
+    }
+    assert!(cases >= 100);
+    println!("Checked {cases} editing sequences");
+}
+
+#[test]
+fn emoji_is_explicit_and_replaces_only_the_trigger() {
+    let (mut e, _temp) = engine();
+    assert_eq!(type_text(&mut e, "ji3d9 vup ").preedit, "我開心");
+    let menu = press(&mut e, Key::Down);
+    assert_eq!(menu.candidates[1].text, "我😊");
+    assert_eq!(menu.candidates[1].kind, CandidateKind::Emoji);
+    press(&mut e, Key::Escape);
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("我開心")
+    );
+    type_text(&mut e, "d9 vup ");
+    press(&mut e, Key::Down);
+    press(&mut e, Key::Down);
+    assert_eq!(press(&mut e, Key::Enter).commit_text.as_deref(), Some("😊"));
+    assert!(e.handle(InputEvent::Commit).commit_text.is_none());
+}

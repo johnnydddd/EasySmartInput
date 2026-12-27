@@ -80,3 +80,48 @@ fn unmodified_phonetic_punctuation_still_forms_chinese() {
         assert!(r.candidates.iter().any(|c| c.text == expected));
     }
 }
+
+#[test]
+fn smart_width_uses_the_last_language_and_keeps_decimals_ascii() {
+    let (mut e, _temp) = engine();
+    let preferences = InputPreferences {
+        punctuation_width: PunctuationWidth::Smart,
+        ..Default::default()
+    };
+    e.handle(InputEvent::UpdatePreferences { preferences });
+    for (keys, expected) in [("su3cl3", "你好。"), ("Python", "Python."), ("123", "123.")] {
+        type_text(&mut e, keys);
+        assert_eq!(
+            e.handle(literal(".", Modifiers::default()))
+                .commit_text
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn smart_brackets_match_across_language_changes() {
+    let (mut e, _temp) = engine();
+    let preferences = InputPreferences {
+        punctuation_width: PunctuationWidth::Smart,
+        ..Default::default()
+    };
+    e.handle(InputEvent::UpdatePreferences { preferences });
+    type_text(&mut e, "su3cl3");
+    assert_eq!(
+        e.handle(literal("(", Modifiers::default()))
+            .commit_text
+            .as_deref(),
+        Some("你好（")
+    );
+    for key in "API".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(key)));
+    }
+    assert_eq!(
+        e.handle(literal(")", Modifiers::default()))
+            .commit_text
+            .as_deref(),
+        Some("API）")
+    );
+}

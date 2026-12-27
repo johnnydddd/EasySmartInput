@@ -39,6 +39,39 @@ struct EasySmartInputChecks {
             try body(); passed += 1; print("PASS " + name)
         }
 
+        try run("testEmojiSmartWidthAndDomainSettings") {
+            let profile = temp.appendingPathComponent("feature-settings")
+            var preferences = InputPreferences(punctuationWidth: .smart)
+            preferences.financeTerms = true
+            preferences.additionalDomains = 0xFFFF
+            do {
+                let session = try EngineSession(resourceDirectory: resources, userDataDirectory: profile)
+                _ = try session.handle(.updatePreferences(preferences))
+                let client = RecordingClient()
+                let coordinator = SessionCoordinator(engine: session, client: client)
+                type("ej3xu4", into: coordinator)
+                try expect(client.marked == "股利", "Finance term did not rank first")
+                type("su3", into: coordinator)
+                try expect(client.marked == "股利你", "Later typing lost the term")
+                _ = coordinator.handle(.key(.literal, text: "!"))
+                try expect(client.inserted == ["股利你！"], "Smart punctuation failed")
+                type("d9", into: coordinator)
+                _ = coordinator.handle(.key(.space))
+                type("vup", into: coordinator)
+                _ = coordinator.handle(.key(.space))
+                _ = coordinator.handle(.key(.down))
+                try expect(coordinator.presentation.candidates[1].kind == "emoji", "Missing emoji")
+                _ = coordinator.handle(.selectCandidate(1))
+                try expect(client.inserted.last == "😊", "Emoji was not committed")
+                preferences.emojiEnabled = false
+                _ = try session.handle(.updatePreferences(preferences))
+            }
+            let reopened = try EngineSession(resourceDirectory: resources, userDataDirectory: profile)
+            let saved = try reopened.handle(.getPreferences)
+            try expect(saved.preferences == preferences, "Feature settings did not survive reopening")
+            let backup = try reopened.handle(.getBackup)
+            try expect(backup.backup?.preferences == preferences, "Backup lost feature settings")
+        }
         try run("testUpdateVersionAndReleaseValidation") {
             let old = try AppReleaseVersion(version: "0.4.9", build: 36)
             let newer = try AppReleaseVersion(version: "0.4.12", build: 39)
@@ -95,9 +128,9 @@ struct EasySmartInputChecks {
                 try expect(coordinator.handle(event), "Key escaped the engine")
                 try expect(client.inserted.isEmpty, "Premature commit: " + client.inserted.joined())
             }
-            try expect(client.marked == "減少error發生", "Incorrect preedit: " + client.marked)
+            try expect(client.marked == "減少 error發生", "Incorrect preedit: " + client.marked)
             _ = coordinator.handle(.key(.enter))
-            try expect(client.inserted == ["減少error發生"], "Incorrect confirmed text")
+            try expect(client.inserted == ["減少 error發生"], "Incorrect confirmed text")
         }
         try run("testRealRustRoundTrip") {
             let e = try engine()
@@ -125,6 +158,17 @@ struct EasySmartInputChecks {
             try expect(client.marked == "使用 Python 你好", "Spaces or Chinese conversion were lost")
             _ = coordinator.handle(.key(.enter))
             try expect(client.inserted == ["使用 Python 你好"], "Enter did not commit the whole composition once")
+        }
+        try run("testEnglishSpacingKeepsTheEntireSentenceMarked") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            for character in "g3m/4Pythonru03gl3APIz8 g/ " {
+                _ = coordinator.handle(character == " " ? .key(.space) : .key(.character, text: String(character)))
+                try expect(client.inserted.isEmpty, "English spacing prematurely committed text")
+            }
+            try expect(client.marked == "使用 Python減少 API發生", "English should only gain a leading boundary space")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["使用 Python減少 API發生"], "Committed spacing differs from preedit")
         }
         try run("testSettingsPreferencesWireRoundTrip") {
             let e = try engine()
@@ -165,12 +209,30 @@ struct EasySmartInputChecks {
             try expect(markedCaretRange(text, selection: range) == NSRange(location: 6, length: 0),
                 "Host selection should be a caret")
         }
+        try run("testPhysicalEditingKeysStayInsideComposition") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            @MainActor func key(_ code: UInt16, _ symbol: String) -> Bool {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: symbol,
+                    charactersIgnoringModifiers: symbol, isARepeat: false, keyCode: code)!
+                return coordinator.handle(event)
+            }
+            type("g3m/4APIsu3cl3", into: coordinator)
+            try expect(key(115, "\u{F729}") && client.selection.location == 0, "Home sent the composition")
+            try expect(key(117, "\u{F728}") && client.marked == "用 API你好", "Forward delete lost the suffix")
+            try expect(key(119, "\u{F72B}") && client.inserted.isEmpty, "End sent the composition")
+            try expect(key(117, "\u{F728}") && client.marked == "用 API你好", "Delete escaped into host text")
+            _ = coordinator.handle(.key(.enter))
+            try expect(client.inserted == ["用 API你好"], "Editing keys committed more than once")
+            try expect(!key(117, "\u{F728}"), "Empty composition swallowed Delete")
+        }
         try run("testMiddleCandidateSelectionPreservesMarkedSentence") {
             let client = RecordingClient()
             let coordinator = SessionCoordinator(engine: try engine(), client: client)
             type("g3m/4APIsu3cl3", into: coordinator)
             _ = coordinator.handle(.key(.left))
-            try expect(client.marked == "使用API你好" && client.selection == NSRange(location: 5, length: 1),
+            try expect(client.marked == "使用 API你好" && client.selection == NSRange(location: 6, length: 1),
                 "Middle caret did not move within marked text")
             _ = coordinator.handle(.key(.down))
             let index = coordinator.presentation.candidates.firstIndex {
@@ -178,10 +240,10 @@ struct EasySmartInputChecks {
             }
             try expect(index != nil, "Middle candidate unavailable")
             _ = coordinator.handle(.selectCandidate(index!))
-            try expect(client.marked == "使用API妳好" && client.inserted.isEmpty,
+            try expect(client.marked == "使用 API妳好" && client.inserted.isEmpty,
                 "Middle selection committed or corrupted the rest of the sentence")
             _ = coordinator.handle(.key(.enter))
-            try expect(client.inserted == ["使用API妳好"], "Edited sentence did not commit")
+            try expect(client.inserted == ["使用 API妳好"], "Edited sentence did not commit")
         }
         try run("testTypingAtMiddleCaretInsertsWithoutCommit") {
             let client = RecordingClient()
@@ -198,6 +260,56 @@ struct EasySmartInputChecks {
             try expect(client.selection == NSRange(location: 2, length: 0), "Caret did not follow the inserted word")
             _ = coordinator.handle(.key(.enter))
             try expect(client.inserted == ["我想增加一段文字"], "Edited sentence did not commit once")
+        }
+        try run("testExpandVerticalCandidatesAndSelectByColumn") {
+            let client = RecordingClient()
+            let session = try engine()
+            var prefs = InputPreferences()
+            prefs.candidatePageSize = 3
+            _ = try session.handle(.updatePreferences(prefs))
+            let coordinator = SessionCoordinator(engine: session, client: client)
+            type("g4", into: coordinator)
+            _ = coordinator.handle(.key(.down))
+            let options = coordinator.presentation.candidates
+            try expect(options.count > 12, "Expected multiple expanded pages")
+            let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "\u{F703}",
+                charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124)!
+            try expect(coordinator.handle(right) && coordinator.presentation.candidateColumns == 4
+                && coordinator.presentation.selectedIndex == 0, "Expansion moved the selection")
+            _ = coordinator.handle(.key(.pageDown))
+            try expect(coordinator.presentation.selectedIndex == 12, "Expanded page size mismatch")
+            _ = coordinator.handle(.key(.pageUp))
+            _ = coordinator.handle(.key(.left))
+            try expect(coordinator.presentation.candidateColumns == 1, "First column did not collapse")
+            for _ in 0..<4 { _ = coordinator.handle(right) }
+            try expect(coordinator.presentation.selectedIndex == 9, "Cannot reach fourth column")
+            let two = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "2",
+                charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19)!
+            try expect(coordinator.handle(two) && client.marked == options[10].text
+                && client.inserted.isEmpty, "Number key picked the wrong column")
+            _ = coordinator.handle(.key(.down))
+            try expect(coordinator.presentation.candidateColumns == 1, "Expansion leaked into next menu")
+            _ = try session.handle(.updatePreferences(.init()))
+        }
+        try run("testCandidateNumbersRespectVisiblePageAndKeypad") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            type("su3", into: coordinator)
+            _ = coordinator.handle(.key(.down))
+            let original = client.marked
+            let target = coordinator.presentation.candidates[1].text
+            let unused = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "9",
+                charactersIgnoringModifiers: "9", isARepeat: false, keyCode: 25)!
+            try expect(coordinator.handle(unused) && coordinator.presentation.candidatesVisible
+                && client.marked == original, "Unused candidate number changed the composition")
+            let keypad = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "2",
+                charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 84)!
+            try expect(coordinator.handle(keypad) && client.marked == target && client.inserted.isEmpty,
+                "Numeric keypad did not choose the second candidate")
         }
         try run("testNumberKeySelectsLocallyThenEnterCommits") {
             let client = RecordingClient()
@@ -256,6 +368,19 @@ struct EasySmartInputChecks {
             let coordinator = SessionCoordinator(engine: try engine(), client: client)
             coordinator.apply(response)
             try expect(client.selection == NSRange(location: 6, length: 0), "Wrong UTF-16 range")
+        }
+        try run("testEnglishSpacingPreservesUtf16HintAndSelection") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            var response = EngineResponse.empty
+            response.preedit = "😀用API改好"
+            response.selectionUtf16 = .init(location: 6, length: 1)
+            response.aiSelectionNotice = .init(text: "改", rangeUtf16: .init(location: 6, length: 1))
+            coordinator.apply(response)
+            try expect(client.marked == "😀用 API改好", "Incorrect UTF-16 spacing")
+            try expect(client.selection == NSRange(location: 7, length: 1), "Selection did not follow inserted space")
+            try expect(coordinator.presentation.aiSelectionNotice?.matches(client.marked) == true,
+                       "AI hint did not follow its word")
         }
         for sequence in ["commit-first", "deactivate-first", "repeat-deactivate"] {
             try run("testLifecycle-" + sequence) {
@@ -544,49 +669,6 @@ struct EasySmartInputChecks {
         }
         try runSettingsSnippetChecks(resources: resources, temporaryDirectory: temp, run: run)
         try runPersonalizationChecks(resources: resources, temporaryDirectory: temp, run: run)
-        if let url = ProcessInfo.processInfo.environment["EASYSMARTINPUT_MODEL_DOWNLOAD_TEST_URL"].flatMap(URL.init(string:)) {
-            let directory = temp.appendingPathComponent("downloaded-model")
-            let manager = LocalAIModelManager(directory: directory, source: url)
-            func waitForDownload() async throws {
-                let deadline = Date().addingTimeInterval(180)
-                var sawProgress = false
-                while Date() < deadline {
-                    switch manager.status {
-                    case .installed:
-                        try expect(sawProgress, "Download never reported progress")
-                        try expect(LocalAIModelStorage.isInstalled(at: directory), "Verified model is missing")
-                        return
-                    case .downloading(let progress):
-                        if progress > 0 { sawProgress = true }
-                    case .failed(let error):
-                        throw EasySmartInputError.engine(error)
-                    default: break
-                    }
-                    try await Task.sleep(nanoseconds: 50_000_000)
-                }
-                throw EasySmartInputError.engine("Model download timed out")
-            }
-            try expect(manager.status == .notInstalled, "Model installed before enable")
-            manager.setEnabled(true)
-            try expect(manager.status.isBusy, "First enable did not initiate download")
-            try await waitForDownload()
-            manager.setEnabled(false)
-            try expect(manager.status == .installed, "Disabling removed model")
-            manager.removeModel()
-            try expect(manager.status == .notInstalled && !FileManager.default.fileExists(atPath: directory.path),
-                       "Removing model left weights behind")
-            manager.setEnabled(true)
-            try expect(manager.status.isBusy, "Re-enable after removal did not initiate download")
-            try await waitForDownload()
-            manager.removeModel()
-            manager.setEnabled(true)
-            manager.setEnabled(false)
-            try await Task.sleep(nanoseconds: 200_000_000)
-            try expect(manager.status == .notInstalled && !LocalAIModelStorage.isInstalled(at: directory),
-                       "Cancelled download installed a model")
-            passed += 1
-            print("PASS testModelDownloadRemoveAndRedownload")
-        }
         if ProcessInfo.processInfo.environment["EASYSMARTINPUT_UPDATE_LIVE_CHECK"] == "1" {
             let old = try AppReleaseVersion(version: "0.4.11", build: 38)
             let service = GitHubUpdateService()

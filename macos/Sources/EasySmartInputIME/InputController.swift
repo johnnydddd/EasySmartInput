@@ -138,7 +138,10 @@ final class InputController: IMKInputController {
                 panel.onSelectCandidate = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
                 panel.onConfirmSnippet = { [weak c] trigger in _ = c?.handle(.confirmSnippet(trigger)) }
                 panel.onHighlightCandidate = { [weak c] index in _ = c?.handle(.highlightCandidate(index)) }
-                panel.onPinCandidate = { [weak c] pin, pinned in _ = c?.handle(.setPinnedCandidate(pin, pinned: pinned)) }
+                panel.onPinCandidate = { [weak c] pin, pinned in
+                    guard let c, c.handle(.setPinnedCandidate(pin, pinned: pinned)) else { return "候選視窗已失去焦點" }
+                    return c.presentation.error
+                }
                 c.onSessionEnd = { panel.hide() }
                 c.onOpenSettings = { [weak self] in self?.showSettings() }
                 c.onModeStatusChange = { [weak native] mode, preferences in
@@ -148,19 +151,26 @@ final class InputController: IMKInputController {
                     panel.showStatus(mode: mode, preferences: preferences, visibleFrame: screen.visibleFrame)
                 }
                 c.onPresentationChange = { [weak native, weak c] response in
-                    if let native, native.isValid, let c, response.shouldShowAiHint {
-                        let caretRange = NSRange(location: response.selectionUtf16.location, length: 0)
-                        if let anchor = native.rectForMarkedRange(caretRange),
-                           let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }) {
+                    if response.shouldShowAiHint {
+                        panel.scheduleAIHintUpdate { [weak native, weak c] panel in
+                            let caretRange = NSRange(location: response.selectionUtf16.location, length: 0)
+                            guard let native, native.isValid, let c, !IsSecureEventInputEnabled(),
+                                  let anchor = native.rectForMarkedRange(caretRange),
+                                  let screen = NSScreen.screens.first(where: {
+                                      $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY))
+                                  }) else {
+                                panel.hideAIStatus()
+                                return
+                            }
                             panel.showAIStatus(c.aiStatusText, anchor: anchor, visibleFrame: screen.visibleFrame)
                             if let notice = response.aiSelectionNotice {
                                 let word = native.rectForMarkedRange(notice.range) ?? anchor
-                                let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: word.midX, y: word.midY)) }) ?? screen
+                                let targetScreen = NSScreen.screens.first(where: {
+                                    $0.frame.contains(NSPoint(x: word.midX, y: word.midY))
+                                }) ?? screen
                                 panel.showAISelection(notice, anchor: word, visibleFrame: targetScreen.visibleFrame,
                                     isTail: NSMaxRange(notice.range) == response.preedit.utf16.count)
                             }
-                        } else {
-                            panel.hideAIStatus()
                         }
                     } else {
                         panel.hideAIStatus()

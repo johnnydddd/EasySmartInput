@@ -389,3 +389,56 @@ fn ordinary_english_words_can_continue_with_single_key_first_tone_chinese() {
         assert_eq!(spaced.preedit, format!("{word} "));
     }
 }
+
+#[test]
+fn each_domain_supplies_candidates_and_respects_sentence_boundaries() {
+    let (mut e, _temp) = engine();
+    let preferences = InputPreferences {
+        software_terms: true,
+        finance_terms: true,
+        medical_terms: true,
+        legal_terms: true,
+        additional_domains: u16::MAX,
+        ..Default::default()
+    };
+    e.handle(InputEvent::UpdatePreferences { preferences });
+    for (reading, term) in [
+        ("1j4gj3", "部署"),
+        ("ej3xu4", "股利"),
+        ("1u/4xu4", "病歷"),
+        ("fm06xu4", "權利"),
+        ("5k6ru.4", "折舊"),
+        ("g4t;3fm ek6", "市場區隔"),
+        ("1042l3wu3", "半導體"),
+        ("1u04u8 fu4", "變壓器"),
+        ("qup6dj0 ", "頻寬"),
+        ("t3xjp6", "齒輪"),
+        ("cjp4su/6wj3", "混凝土"),
+        ("rm35p4", "矩陣"),
+        ("1ul 5jp3t8 ", "標準差"),
+        ("xu;4y3xu4vm,6", "量子力學"),
+        ("hjo cj84ru4", "催化劑"),
+        ("vu41l ", "細胞"),
+        ("g/ wu3dk3m/4xm4", "生體可用率"),
+        ("bp45 g wul6", "認知失調"),
+        ("dk4t/6gk4ru4", "課程設計"),
+        ("vup jp6y4u.6", "新聞自由"),
+    ] {
+        let result = type_text(&mut e, reading);
+        assert!(
+            result
+                .candidates
+                .iter()
+                .any(|candidate| candidate.text == term
+                    && candidate.display_text.as_deref() == Some(term)),
+            "{term}: {}",
+            result.preedit
+        );
+    }
+    let result = type_text(&mut e, "ji3y94hk4g454cjo4gj bj4y42j/4vm03y4ej/ s/6");
+    assert_eq!(result.preedit, "我在測試智慧輸入自動選字功能");
+    assert!(result
+        .candidates
+        .iter()
+        .any(|c| c.display_text.as_deref() == Some("自供能")));
+}

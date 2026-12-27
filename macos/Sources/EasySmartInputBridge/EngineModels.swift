@@ -2,13 +2,14 @@ import Foundation
 
 public enum InputKey: String, Encodable {
     case character, literal, space, enter, backspace, escape, tab, left, right, up, down
+    case home, end, forwardDelete = "forward_delete"
     case pageUp = "page_up", pageDown = "page_down"
 }
 public enum InputMode: String, Codable {
     case mixed, english
 }
 public enum PunctuationWidth: String, Codable {
-    case half, full
+    case half, full, smart
 }
 public enum CandidateOrientation: String, Codable {
     case vertical, horizontal
@@ -17,6 +18,12 @@ public struct InputPreferences: Codable, Equatable {
     public var punctuationWidth: PunctuationWidth
     public var aiCandidateRankingEnabled: Bool
     public var showAiHint: Bool
+    public var emojiEnabled = true
+    public var softwareTerms = false
+    public var financeTerms = false
+    public var medicalTerms = false
+    public var legalTerms = false
+    public var additionalDomains: UInt16 = 0
     public var snippetsEnabled: Bool
     public var showModeHint: Bool
     public var modeHintDurationMs: Int
@@ -37,6 +44,7 @@ public struct InputPreferences: Codable, Equatable {
         self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
     }
     private enum CodingKeys: String, CodingKey {
+        case emojiEnabled, softwareTerms, financeTerms, medicalTerms, legalTerms, additionalDomains
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
         case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled, showAiHint
     }
@@ -46,6 +54,12 @@ public struct InputPreferences: Codable, Equatable {
         punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
         aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
         showAiHint = try values.decodeIfPresent(Bool.self, forKey: .showAiHint) ?? defaults.showAiHint
+        emojiEnabled = try values.decodeIfPresent(Bool.self, forKey: .emojiEnabled) ?? defaults.emojiEnabled
+        softwareTerms = try values.decodeIfPresent(Bool.self, forKey: .softwareTerms) ?? defaults.softwareTerms
+        financeTerms = try values.decodeIfPresent(Bool.self, forKey: .financeTerms) ?? defaults.financeTerms
+        medicalTerms = try values.decodeIfPresent(Bool.self, forKey: .medicalTerms) ?? defaults.medicalTerms
+        additionalDomains = try values.decodeIfPresent(UInt16.self, forKey: .additionalDomains) ?? 0
+        legalTerms = try values.decodeIfPresent(Bool.self, forKey: .legalTerms) ?? defaults.legalTerms
         snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
         showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
         modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
@@ -182,6 +196,11 @@ public struct EngineResponse: Codable {
     public var selectionUtf16: SelectionUtf16
     public var candidates: [Candidate]
     public var candidatesVisible: Bool
+    // Presentation-only state. The Rust engine owns absolute candidate indices.
+    public var expandedCandidates: Bool?
+    public var candidateColumns: Int {
+        expandedCandidates == true && preferences?.candidateOrientation == .vertical ? 4 : 1
+    }
     public var selectedIndex: Int?
     public var englishTerms: [String]?
     public var preferences: InputPreferences?

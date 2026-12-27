@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.4.26-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.5.1-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -23,7 +23,7 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 | 功能 | 說明 |
 |---|---|
 | **繁體中文注音** | 大千式鍵盤配置，使用酷音詞庫與繁體字詞過濾。 |
-| **中英混合輸入** | 連續輸入中文、英文識別字、數字和小數，英文維持原始大小寫及半形，長句保留組字至使用者確認。 |
+| **中英混合輸入** | 連續輸入中文、英文識別字、數字和小數，英文維持原始大小寫及半形，接在中文後時自動補上前方空白，長句保留組字至使用者確認。 |
 | **本機 AI 智慧選字** | 使用前後文分析同音字詞，優先判斷最新輸入，再補查前文。 |
 | **局部選字** | 句中移動游標、以粗底線標記選字範圍，可反覆選擇單字或詞語，最後確認整句。 |
 | **個人化選字** | 學習選字頻率、依讀音置頂候選詞、加入個人英文詞彙。 |
@@ -35,14 +35,14 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 
 ### 智慧選字
 
-透過 Rust Candle＋Metal 與中研院 CKIP BERT 語境遮罩模型（MLM），依據前後文直接評分既有注音候選字詞。
+透過 Apple Core ML 與中研院 CKIP BERT 語境遮罩模型（MLM），依據前後文直接評分既有注音候選字詞。
 
 - 完成注音字後立即檢查句尾，再於 60 ms 停頓後從近到遠優先複查低信心字詞（目前候選機率低於 90%）。取得新的右側語境後複查，通常在兩個字以上的後文時完成；較長的前文與新增一個字的後文也可觸發保守複查。
 - 使用最多 6 個候選選項，支援單字及最多三字的詞語。
 - 一般單字改選需 90% 機率，詞語需 85%，且相對於原首選至少 25 個百分點的差距。雙向語境充足時，單字可採 85% 機率與 55 個百分點差距；只有一字後文時需 95% 機率、70 個百分點差距及至少三字前文。句尾維持保守門檻。
 - 保留使用者手動確認、置頂及個人化選字優先順序，AI 自動改選僅使用出現在多字詞庫中的字，並保護已辨識的開發用詞。
 - 可獨立開關 AI 提示視窗；顯示時包含 AI 就緒、判斷中、選字、確認或保留原字，判斷結果約顯示 0.5 秒。
-- 智慧選字採 Candle＋Metal FP16，於 Apple GPU 本機離線執行。首次啟用時下載約 409 MB 的原始模型與 tokenizer，之後可隨時停用或移除。
+- 智慧選字採 Core ML FP16，允許使用 CPU 與 Neural Engine。模型隨 App 安裝，啟用後於本機離線執行。
 
 智慧選字目前為可選的實驗功能，預設停用。模型的語意正確率仍需要更廣泛的繁體中文驗收語料。
 
@@ -87,18 +87,12 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 
 ### 安裝體積
 
-| 項目 | 大小 |
-|---|---:|
-| 開發版 arm64 DMG（Candle） | 約 9 MiB |
-| 先前 Python 版本 DMG | 約 56 MiB |
-| 選用 AI 模型下載 | 約 409 MB |
-
-安裝包包含本機推論程序及字典。AI 權重於使用者首次啟用智慧選字時下載，下載檔及解壓檔皆進行 SHA-256 驗證。
+完整版 App 內含約 195 MiB 的 Core ML 模型。可用 `EASYSMARTINPUT_BUILD_AI=0` 建置只含基本輸入法的版本。
 
 ## 系統需求
 
 - Apple Silicon Mac（arm64）。
-- App 設定最低 macOS 13，AI Candle Metal 目前需 Apple Silicon 與 macOS 14 以上。
+- App 設定最低 macOS 13，Core ML 智慧選字目前需 Apple Silicon 與 macOS 14 以上。
 - 目前於 macOS 26.2 完成實測，其他 macOS 版本及 Intel Mac 仍待驗證。
 
 ## 安裝
@@ -115,6 +109,12 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 
 更新時使用相同安裝器。在設定的「關於」可啟用自動檢查更新、手動檢查與前往 GitHub Release 下載。發現已發布的新版本時可顯示 macOS 更新通知（須允許通知）。個人詞庫及設定沿用原資料。移除時先從系統鍵盤設定移除輸入來源，再移除 `~/Library/Input Methods/EasySmartInput.app`。
 
+## 0.5 新功能
+
+- **Emoji 快選**　在混打模式輸入「開心」「謝謝」「生日快樂」等詞後按 ↓，按 2 或點擊圖示即可將句尾關鍵詞換成 Emoji 並送出整句。按 Esc 可保留文字。在「候選字」可關閉此功能。
+- **智慧標點**　在「標點符號」選擇「智慧」。Shift 或 Option 輸入的標點依前文切換，中文後用全形，英文和數字後用半形。輸入右括號時自動配合左括號的寬度，例如「使用（API）」。直接輸入的注音鍵沿用原本配置。
+- **專業詞庫**　在「專業詞庫」搜尋、啟用 20 套領域詞庫，共 571,418 個不重複詞條。跨領域詞會列入各套數量。可同時開啟多套，從下次組字生效。
+
 ## 使用方式
 
 | 按鍵 | 行為 |
@@ -122,9 +122,12 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 | 中／英（Caps Lock） | 切換中英混打／全英文 |
 | ↑／↓ | 開啟或瀏覽候選字詞 |
 | ←／→ | 在尚未提交的中文組字中移動游標，接著可直接在標示字詞後插入；水平候選開啟時可導覽候選 |
-| 1–9／滑鼠點擊 | 候選開啟時確認當前字詞 |
+| 直式候選框 → | 有更多候選時向右展開為四欄，←／→ 換欄，首欄按 ← 收合。Page Up／Page Down 每次翻四欄 |
+| 1–9／滑鼠點擊 | 數字選擇目前欄的字詞，滑鼠可直接選擇任一欄，支援數字鍵盤；空號會保留目前組字 |
 | Enter | 候選開啟時局部確認，候選關閉時確認整句 |
 | Space | 第一聲注音；候選開啟時局部選字，完整組字時加入半形空白並保留組字 |
+| Home／End | 在已完成的中文或混合組字中移到句首／句尾 |
+| Fn＋Delete（向前刪除） | 刪除組字游標右側的一個字，句尾保留原文 |
 | Backspace | 刪除已完成的單個漢字，或未完成的一個注音鍵 |
 | Esc | 關閉候選或片語提示，再按 Esc 可取消組字 |
 | Tab | 確認完整代號對應的快捷片語 |
@@ -140,7 +143,7 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 |---|---|
 | 一般與快捷鍵 | 模式切換、提示時間、自訂快捷鍵 |
 | 候選字 | 字體大小、每頁候選數、垂直或水平排列、管理置頂候選 |
-| 智慧選字 | AI 開關、Metal 狀態、模型下載及移除 |
+| 智慧選字 | AI 開關與 Core ML 運算狀態 |
 | 標點符號 | 半形及中文全形 |
 | 快捷片語 | 新增、編輯與移除代號 |
 | 英文詞庫 | 新增與管理個人英文識別詞 |
@@ -180,7 +183,7 @@ flowchart LR
     B --> C[Rust 輸入引擎]
     C --> D[酷音詞庫與 SQLite]
     C --> E[候選與短上下文]
-    E --> F[Candle / CKIP BERT MLM]
+    E --> F[Core ML / CKIP BERT MLM]
     F --> C
     C --> G[AppKit 候選與 AI 提示]
     B --> H[SwiftUI 設定]
@@ -191,13 +194,12 @@ flowchart LR
 | Rust / libchewing | 注音解析、中英混合辨識、候選排序 |
 | Swift / InputMethodKit | 原生 macOS 輸入法整合 |
 | SwiftUI / AppKit | 設定與候選、AI 提示視窗 |
-| Rust Candle / CKIP BERT | 本機語意決策 |
-| Apple Metal | GPU FP16 推論 |
+| Core ML / CKIP BERT | 本機 FP16 語境推論，允許 CPU 與 Neural Engine |
 | SQLite | 個人詞庫及設定 |
 
 ### 從原始碼建置
 
-需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。
+需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。含 AI 的版本另需 `uv` 以建立模型轉換環境。
 
 ```sh
 git clone https://github.com/johnnydddd/EasySmartInput.git
@@ -219,8 +221,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.4.26",
-  "build": 53
+  "version": "0.5.1",
+  "build": 61
 }
 ```
 

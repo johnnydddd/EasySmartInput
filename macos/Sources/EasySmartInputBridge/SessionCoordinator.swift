@@ -31,7 +31,7 @@ public final class SessionCoordinator {
     public var preferences: InputPreferences { presentation.preferences ?? .init() }
     public var aiStatusText: String {
         guard preferences.aiCandidateRankingEnabled else { return "AI 已停用" }
-        guard LocalAIWorker.shared.isAvailable else { return "AI 模型未下載" }
+        guard LocalAIWorker.shared.isAvailable else { return "AI 模型無法使用" }
         if LocalAIWorker.shared.startupFailed { return "AI 運算模式啟動失敗" }
         if aiIsEvaluating { return "AI 判斷中" }
         return LocalAIWorker.shared.isReady ? "AI 就緒" : "AI 載入中"
@@ -63,12 +63,13 @@ public final class SessionCoordinator {
         }
         if event.type == .keyDown, presentation.candidatesVisible,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-           let label = InputEventMapper.keyLabel(for: event.keyCode),
-           let digit = Int(label), (1...9).contains(digit) {
+           let digit = InputEventMapper.candidateDigit(for: event.keyCode), (1...9).contains(digit) {
             let page = CandidatePage(count: presentation.candidates.count,
                 selectedIndex: presentation.selectedIndex, pageSize: preferences.candidatePageSize)
             let index = page.indices.lowerBound + digit - 1
-            if page.indices.contains(index) { return handle(.selectCandidate(index)) }
+            // An unused number on a short page must not become a tone key.
+            guard page.indices.contains(index) else { return true }
+            return handle(.selectCandidate(index))
         }
         guard let input = InputEventMapper.convert(event) else { return false }
         return handle(input)
@@ -81,7 +82,11 @@ public final class SessionCoordinator {
         guard active, client.isValid else { cancel(); return false }
         do {
             invalidateAI()
-            let response = try engine.handle(event)
+            let routedEvent = candidateNavigation(event)
+            var response = try engine.handle(routedEvent)
+            if presentation.inputMode == .mixed, let commit = response.commitText {
+                response.commitText = spacedCommit(commit, event: event)
+            }
             apply(response)
             scheduleAI()
             return response.handled
@@ -92,11 +97,73 @@ public final class SessionCoordinator {
             return false
         }
     }
+    private func candidateNavigation(_ event: InputEvent) -> InputEvent {
+        guard presentation.candidatesVisible, preferences.candidateOrientation == .vertical,
+              let index = presentation.selectedIndex, let key = event.key, let flags = event.modifiers,
+              !flags.command, !flags.control, !flags.option, !flags.shift else { return event }
+        let rows = preferences.candidatePageSize
+        let count = presentation.candidates.count
+        if presentation.candidateColumns == 1 {
+            guard key == .right, count > rows else { return event }
+            presentation.expandedCandidates = true
+            return .highlightCandidate(index)
+        }
+
+        let pageSize = rows * presentation.candidateColumns
+        switch key {
+        case .right:
+            let nextColumn = (index / rows + 1) * rows
+            return .highlightCandidate(nextColumn < count ? min(index + rows, count - 1) : index)
+        case .left:
+            if index % pageSize < rows {
+                presentation.expandedCandidates = nil
+                return .highlightCandidate(index)
+            }
+            return .highlightCandidate(index - rows)
+        case .pageUp:
+            return .highlightCandidate(max(0, index - pageSize))
+        case .pageDown:
+            return .highlightCandidate(min(count - 1, index + pageSize))
+        default:
+            return event
+        }
+    }
+
+    private func spacedCommit(_ commit: String, event: InputEvent) -> String {
+        // Shortcut expansions are user-authored text. Only format the marked
+        // composition before the expansion.
+        if event.type == "confirm_snippet" || (event.key == .tab && event.modifiers?.shift != true),
+           let snippet = presentation.snippetSuggestion, commit.hasSuffix(snippet.expansion) {
+            let prefix = String(commit.dropLast(snippet.expansion.count))
+            return EnglishWordSpacing(prefix).text + snippet.expansion
+        }
+        let selectedIndex = event.type == "select_candidate" ? event.index
+            : (presentation.candidatesVisible ? presentation.selectedIndex : nil)
+        if let selectedIndex, presentation.candidates.indices.contains(selectedIndex),
+           presentation.candidates[selectedIndex].kind == "raw" {
+            return commit
+        }
+        return EnglishWordSpacing(commit).text
+    }
+
     public func apply(_ response: EngineResponse) {
         guard client.isValid else { return }
         let previous = presentation
         var response = response
         response.preferences = response.preferences ?? presentation.preferences ?? .init()
+        if response.candidatesVisible, previous.candidatesVisible,
+           response.preferences?.candidateOrientation == .vertical {
+            response.expandedCandidates = previous.expandedCandidates
+        }
+        if response.inputMode == .mixed, !response.preedit.isEmpty {
+            let spacing = EnglishWordSpacing(response.preedit)
+            response.preedit = spacing.text
+            response.selectionUtf16 = spacing.map(response.selectionUtf16)
+            if let notice = response.aiSelectionNotice {
+                response.aiSelectionNotice = AiSelectionNotice(text: notice.text,
+                    rangeUtf16: spacing.map(notice.rangeUtf16), kind: notice.kind)
+            }
+        }
         if let commit = response.commitText, !commit.isEmpty {
             client.insertText(commit)
             // insertText replaces and ends our marked range. Sending another
@@ -125,9 +192,10 @@ public final class SessionCoordinator {
             let previous = presentation
             let response = try engine.handle(.getPreferences)
             presentation.preferences = response.preferences
+            if preferences.candidateOrientation != .vertical { presentation.expandedCandidates = nil }
             presentation.aiSelectionNotice = nil
             if preferences.aiCandidateRankingEnabled { LocalAIWorker.shared.warm() }
-            else { LocalAIWorker.shared.stop(); LocalAIModelManager.shared.cancel() }
+            else { LocalAIWorker.shared.stop() }
             presentation.inputMode = response.inputMode
             presentation.error = response.error
             onPresentationChange?(presentation)
@@ -151,9 +219,10 @@ public final class SessionCoordinator {
     }
 
     private func scheduleAI() {
-        guard active, client.isValid, canUseLocalAI(), preferences.aiCandidateRankingEnabled,
-              presentation.inputMode == .mixed, !presentation.preedit.isEmpty,
-              !presentation.candidatesVisible, LocalAIWorker.shared.isAvailable else { return }
+        guard active, preferences.aiCandidateRankingEnabled, presentation.inputMode == .mixed,
+              !presentation.preedit.isEmpty, !presentation.candidatesVisible,
+              presentation.snippetSuggestion == nil, client.isValid, canUseLocalAI(),
+              LocalAIWorker.shared.isAvailable else { return }
         let generation = aiGeneration
         aiTask = Task { [weak self] in
             guard let self else { return }
