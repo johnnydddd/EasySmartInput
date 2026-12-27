@@ -35,11 +35,9 @@ public final class LocalAIWorker: @unchecked Sendable {
         let runtime = resources.appendingPathComponent("EasySmartInputAI")
         let files = FileManager.default
         return files.isExecutableFile(atPath: runtime.appendingPathComponent("EasySmartInputAI").path)
-            && files.fileExists(atPath: runtime.appendingPathComponent("CKIP.mlmodelc").path)
-            && files.fileExists(atPath: runtime.appendingPathComponent("vocab.txt").path)
     }
 
-    public var isAvailable: Bool { hasRuntime }
+    public var isAvailable: Bool { hasRuntime && (isReady || LocalAIModelStorage.isInstalled()) }
     public var isReady: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -167,7 +165,7 @@ public final class LocalAIWorker: @unchecked Sendable {
         let child = Process()
         let stdin = Pipe(), stdout = Pipe()
         child.executableURL = resources.appendingPathComponent("EasySmartInputAI/EasySmartInputAI")
-        child.arguments = [resources.appendingPathComponent("EasySmartInputAI").path]
+        child.arguments = [LocalAIModelStorage.directory.path]
         child.standardInput = stdin
         child.standardOutput = stdout
         child.standardError = FileHandle.nullDevice

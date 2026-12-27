@@ -56,9 +56,14 @@ public final class SettingsModel: ObservableObject {
     }
     public func setAIEnabled(_ enabled: Bool) {
         editPreferences { $0.aiCandidateRankingEnabled = enabled }
-        guard preferences.aiCandidateRankingEnabled == enabled else { return }
-        if enabled { LocalAIWorker.shared.warm() }
-        else { LocalAIWorker.shared.stop() }
+        if preferences.aiCandidateRankingEnabled == enabled {
+            LocalAIModelManager.shared.setEnabled(enabled)
+        }
+    }
+
+    public func removeAIModel() {
+        setAIEnabled(false)
+        if !preferences.aiCandidateRankingEnabled { LocalAIModelManager.shared.removeModel() }
     }
 
     public func editPreferences(_ edit: (inout InputPreferences) -> Void) {

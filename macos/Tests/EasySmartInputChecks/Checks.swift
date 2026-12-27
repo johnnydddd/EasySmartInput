@@ -669,6 +669,51 @@ struct EasySmartInputChecks {
         }
         try runSettingsSnippetChecks(resources: resources, temporaryDirectory: temp, run: run)
         try runPersonalizationChecks(resources: resources, temporaryDirectory: temp, run: run)
+        if let url = ProcessInfo.processInfo.environment["EASYSMARTINPUT_MODEL_DOWNLOAD_TEST_URL"].flatMap(URL.init(string:)) {
+            let directory = temp.appendingPathComponent("downloaded-model")
+            let manager = LocalAIModelManager(directory: directory, source: url)
+            func waitForDownload() async throws {
+                let deadline = Date().addingTimeInterval(180)
+                var sawProgress = false
+                while Date() < deadline {
+                    switch manager.status {
+                    case .installed:
+                        try expect(sawProgress, "Download never reported progress")
+                        try expect(LocalAIModelStorage.isInstalled(at: directory), "Verified model is missing")
+                        return
+                    case .downloading(let progress):
+                        if progress > 0 { sawProgress = true }
+                    case .failed(let error):
+                        throw EasySmartInputError.engine(error)
+                    default: break
+                    }
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                throw EasySmartInputError.engine("Model download timed out")
+            }
+            try expect(manager.status == .notInstalled, "Model installed before enable")
+            manager.setEnabled(true)
+            try expect(manager.status.isBusy, "First enable did not initiate download")
+            try await waitForDownload()
+            manager.setEnabled(false)
+            try expect(manager.status == .installed, "Disabling removed model")
+            manager.setEnabled(true)
+            try expect(manager.status == .installed, "Existing model was downloaded again")
+            manager.removeModel()
+            try expect(manager.status == .notInstalled && !FileManager.default.fileExists(atPath: directory.path),
+                       "Removing model left weights behind")
+            manager.setEnabled(true)
+            try expect(manager.status.isBusy, "Re-enable after removal did not initiate download")
+            try await waitForDownload()
+            manager.removeModel()
+            manager.setEnabled(true)
+            manager.setEnabled(false)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            try expect(manager.status == .notInstalled && !LocalAIModelStorage.isInstalled(at: directory),
+                       "Cancelled download installed a model")
+            passed += 1
+            print("PASS testModelDownloadRemoveAndRedownload")
+        }
         if ProcessInfo.processInfo.environment["EASYSMARTINPUT_UPDATE_LIVE_CHECK"] == "1" {
             let old = try AppReleaseVersion(version: "0.4.11", build: 38)
             let service = GitHubUpdateService()

@@ -15,6 +15,8 @@ mkdir -p "$HELPER"
 swiftc -O -target arm64-apple-macos13 "$ROOT"/macos/Sources/EasySmartInputCoreML/*.swift -o "$HELPER/EasySmartInputAI"
 codesign --force --sign - "$HELPER/EasySmartInputAI"
 
+if [[ "${1:-}" == --helper-only ]]; then exit 0; fi
+
 # Cache the reproducible model by checkpoint, conversion source and toolchain.
 FINGERPRINT="$(/usr/bin/shasum -a 256 "$CONVERTER" "$PREPARE" "$ROOT/scripts/ai/coreml-comparison/worker.py" | /usr/bin/shasum -a 256 | cut -d ' ' -f 1)-$(sw_vers -buildVersion)"
 if [[ ! -d "$HELPER/CKIP.mlmodelc" || ! -f "$HELPER/vocab.txt" || ! -f "$CACHE/fingerprint" || "$(<"$CACHE/fingerprint")" != "$FINGERPRINT" ]]; then
@@ -40,3 +42,23 @@ if [[ ! -d "$HELPER/CKIP.mlmodelc" || ! -f "$HELPER/vocab.txt" || ! -f "$CACHE/f
 fi
 cp "$ROOT/resources/ai/CKIP-GPL-3.0.txt" "$HELPER/"
 echo "CKIP BERT Core ML inference helper built."
+
+# Produce a separate, checksum-pinned release asset for a new model revision.
+mkdir -p "$ROOT/dist/models"
+python3 - "$HELPER" "$ROOT/dist/models/CKIP-CoreML-v1.zip" <<'PYTHON'
+from pathlib import Path
+import shutil
+import sys
+import zipfile
+
+root = Path(sys.argv[1])
+files = [root / "vocab.txt", root / "CKIP-GPL-3.0.txt"]
+files.extend(path for path in (root / "CKIP.mlmodelc").rglob("*") if path.is_file())
+with zipfile.ZipFile(sys.argv[2], "w") as archive:
+    for path in sorted(files):
+        entry = zipfile.ZipInfo(path.relative_to(root).as_posix())
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        with path.open("rb") as source, archive.open(entry, "w") as target:
+            shutil.copyfileobj(source, target)
+PYTHON
+shasum -a 256 "$ROOT/dist/models/CKIP-CoreML-v1.zip"

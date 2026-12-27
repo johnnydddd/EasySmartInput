@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![Version](https://img.shields.io/badge/version-v0.5.1-2563eb)](version.json)
+[![Version](https://img.shields.io/badge/version-v0.5.2-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -42,7 +42,7 @@ EasySmartInput 是一款以台灣繁體中文與半形英文混合輸入為核�
 - 一般單字改選需 90% 機率，詞語需 85%，且相對於原首選至少 25 個百分點的差距。雙向語境充足時，單字可採 85% 機率與 55 個百分點差距；只有一字後文時需 95% 機率、70 個百分點差距及至少三字前文。句尾維持保守門檻。
 - 保留使用者手動確認、置頂及個人化選字優先順序，AI 自動改選僅使用出現在多字詞庫中的字，並保護已辨識的開發用詞。
 - 可獨立開關 AI 提示視窗；顯示時包含 AI 就緒、判斷中、選字、確認或保留原字，判斷結果約顯示 0.5 秒。
-- 智慧選字採 Core ML FP16，允許使用 CPU 與 Neural Engine。模型隨 App 安裝，啟用後於本機離線執行。
+- 智慧選字採 Core ML FP16，允許使用 CPU 與 Neural Engine。首次啟用時從 GitHub Release 下載並核驗模型，之後可離線使用。
 
 智慧選字目前為可選的實驗功能，預設停用。模型的語意正確率仍需要更廣泛的繁體中文驗收語料。
 
@@ -87,7 +87,7 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 
 ### 安裝體積
 
-完整版 App 內含約 195 MiB 的 Core ML 模型。可用 `EASYSMARTINPUT_BUILD_AI=0` 建置只含基本輸入法的版本。
+Core ML 模型獨立下載，約 189 MB。更新 App 時沿用相同版本的模型，可在「智慧選字」移除。可用 `EASYSMARTINPUT_BUILD_AI=0` 建置只含基本輸入法的版本。
 
 ## 系統需求
 
@@ -143,7 +143,7 @@ v0.4.20 由 `ckiplab/bert-base-chinese` 原始 checkpoint 載入 FP16 Metal 權�
 |---|---|
 | 一般與快捷鍵 | 模式切換、提示時間、自訂快捷鍵 |
 | 候選字 | 字體大小、每頁候選數、垂直或水平排列、管理置頂候選 |
-| 智慧選字 | AI 開關與 Core ML 運算狀態 |
+| 智慧選字 | AI 開關、模型下載進度、移除與 Core ML 運算狀態 |
 | 標點符號 | 半形及中文全形 |
 | 快捷片語 | 新增、編輯與移除代號 |
 | 英文詞庫 | 新增與管理個人英文識別詞 |
@@ -199,7 +199,7 @@ flowchart LR
 
 ### 從原始碼建置
 
-需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。含 AI 的版本另需 `uv` 以建立模型轉換環境。
+需求：Apple Silicon、Xcode Command Line Tools、Swift 6.2、Rust 1.92 以上。一般建置只編譯推論程式。重新製作模型時需安裝 `uv` 並執行 `./scripts/build-ai.sh`，發布新模型時同步更新下載網址、大小與 SHA-256。
 
 ```sh
 git clone https://github.com/johnnydddd/EasySmartInput.git
@@ -221,8 +221,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.5.1",
-  "build": 61
+  "version": "0.5.2",
+  "build": 62
 }
 ```
 

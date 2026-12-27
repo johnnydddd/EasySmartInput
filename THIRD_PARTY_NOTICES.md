@@ -25,12 +25,12 @@ Cargo.lock and the notices packaged by the release process.
 CKIP BERT (ckiplab/bert-base-chinese, revision efe27bb4a9373384e0120ffe1cf327714ceb61bf), GPL-3.0: https://huggingface.co/ckiplab/bert-base-chinese
 
 The AI build converts the SHA-256-verified upstream checkpoint to FP16 Core ML
-format and includes the compiled model and original vocabulary in the helper
-directory. The original checkpoint is available from the pinned revision above
+format and includes the compiled model and original vocabulary in a separate
+model download. The original checkpoint is available from the pinned revision above
 at https://huggingface.co/ckiplab/bert-base-chinese/tree/efe27bb4a9373384e0120ffe1cf327714ceb61bf.
 Model build and conversion sources are in `scripts/build-ai.sh`,
 `scripts/ai/prepare-coreml-checkpoint.py`, and `scripts/ai/coreml-comparison/convert.py`.
-The GPL-3.0 text is included in the helper directory.
+The GPL-3.0 text is included in the model archive.
 
 Traditional Chinese orthography filtering uses OpenCC ver.1.1.9 STCharacters and STPhrases data (Apache-2.0), https://github.com/BYVoid/OpenCC/tree/ver.1.1.9/data/dictionary. License included in dictionaries/opencc/LICENSE.
 

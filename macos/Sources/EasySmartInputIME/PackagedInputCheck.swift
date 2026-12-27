@@ -13,7 +13,7 @@ private final class AILiveCheckClient: TextClient {
 enum PackagedInputCheck {
     static func verifyLiveAI() async throws {
         guard let resources = Bundle.main.resourceURL, LocalAIWorker.shared.isAvailable else {
-            throw EasySmartInputError.engine("Bundled Core ML model required for live check")
+            throw EasySmartInputError.engine("Installed Core ML model required for live check")
         }
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("EasySmartInputLiveAI-" + UUID().uuidString)
         defer {

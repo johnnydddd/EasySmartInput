@@ -31,7 +31,8 @@ public final class SessionCoordinator {
     public var preferences: InputPreferences { presentation.preferences ?? .init() }
     public var aiStatusText: String {
         guard preferences.aiCandidateRankingEnabled else { return "AI 已停用" }
-        guard LocalAIWorker.shared.isAvailable else { return "AI 模型無法使用" }
+        if LocalAIModelManager.shared.status.isBusy { return "AI 模型準備中" }
+        guard LocalAIWorker.shared.isAvailable else { return "AI 模型尚未就緒" }
         if LocalAIWorker.shared.startupFailed { return "AI 運算模式啟動失敗" }
         if aiIsEvaluating { return "AI 判斷中" }
         return LocalAIWorker.shared.isReady ? "AI 就緒" : "AI 載入中"
@@ -194,8 +195,16 @@ public final class SessionCoordinator {
             presentation.preferences = response.preferences
             if preferences.candidateOrientation != .vertical { presentation.expandedCandidates = nil }
             presentation.aiSelectionNotice = nil
-            if preferences.aiCandidateRankingEnabled { LocalAIWorker.shared.warm() }
-            else { LocalAIWorker.shared.stop() }
+            if LocalAIWorker.shared.hasRuntime {
+                let manager = LocalAIModelManager.shared
+                if !preferences.aiCandidateRankingEnabled {
+                    manager.setEnabled(false)
+                } else if manager.status == .notInstalled {
+                    manager.download()
+                } else if manager.status == .installed {
+                    LocalAIWorker.shared.warm()
+                }
+            }
             presentation.inputMode = response.inputMode
             presentation.error = response.error
             onPresentationChange?(presentation)

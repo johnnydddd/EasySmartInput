@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 "$ROOT/scripts/prepare-dictionaries.sh"
 "$ROOT/scripts/build-core.sh"
 if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 ]]; then
-    "$ROOT/scripts/build-ai.sh"
+    "$ROOT/scripts/build-ai.sh" --helper-only
 fi
 # Embed the archive hash in the Mach-O. A different marker path forces a
 # relink even when SwiftPM can reuse all optimized Swift object files.
@@ -45,7 +45,8 @@ for localization in "$ROOT/macos/Resources/"*.lproj; do
 done
 if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 ]]; then
     mkdir -p "$APP/Contents/Resources/LocalAI"
-    ditto "$ROOT/.cache/ai/coreml-runtime/EasySmartInputAI" "$APP/Contents/Resources/LocalAI/EasySmartInputAI"
+    mkdir -p "$APP/Contents/Resources/LocalAI/EasySmartInputAI"
+    cp "$ROOT/.cache/ai/coreml-runtime/EasySmartInputAI/EasySmartInputAI" "$APP/Contents/Resources/LocalAI/EasySmartInputAI/"
 fi
 cp "$ROOT/resources/english-terms.txt" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 cp "$ROOT/resources/dictionaries/manifest.json" "$ROOT/resources/dictionaries/compiler.Cargo.lock" "$ROOT/resources/dictionaries/developer.csv" "$APP/Contents/Resources/dictionaries/"
@@ -70,7 +71,7 @@ if embedded != pathlib.Path(sys.argv[2]).read_bytes():
     raise SystemExit("Packaged executable has the wrong Rust archive fingerprint")
 subprocess.run([sys.argv[1], "--verify-mixed-input"], check=True, timeout=20)
 SMOKE
-if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 ]]; then
+if [[ "${EASYSMARTINPUT_BUILD_AI:-1}" == 1 && "${EASYSMARTINPUT_VERIFY_AI:-0}" == 1 ]]; then
     "$APP/Contents/MacOS/EasySmartInputIME" --verify-ai-live
 fi
 rm -rf "$ROOT/dist/EasySmartInput.app"

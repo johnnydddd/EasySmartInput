@@ -34,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject private var aiModel = LocalAIModelManager.shared
     @State private var selection: SettingsSection?
     @State private var domainSearch = ""
     init(model: SettingsModel, initialSection: SettingsSection = .general) {
@@ -120,19 +121,48 @@ struct SettingsView: View {
                     LabeledContent("模型", value: "CKIP BERT（繁體中文）")
                     LabeledContent("推論框架", value: "Core ML · FP16")
                     LabeledContent("允許的運算裝置", value: "CPU 與 Neural Engine")
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        let state = !LocalAIWorker.shared.hasRuntime ? "此版本未提供 AI 模型"
-                            : !model.preferences.aiCandidateRankingEnabled ? "已停用"
-                            : LocalAIWorker.shared.startupFailed ? "Core ML 啟動失敗"
-                            : LocalAIWorker.shared.isReady ? "已就緒"
-                            : "正在載入"
-                        LabeledContent("狀態", value: state)
+                    LabeledContent("下載大小", value: "約 189 MB")
+                    switch aiModel.status {
+                    case .notInstalled:
+                        LabeledContent("狀態", value: "尚未下載")
+                        if model.preferences.aiCandidateRankingEnabled {
+                            Button("下載模型") { aiModel.download() }
+                        }
+                    case .downloading(let fraction):
+                        LabeledContent("狀態", value: "模型下載中… \(Int(fraction * 100))%")
+                        ProgressView(value: fraction)
+                        Button("取消下載") { model.setAIEnabled(false) }
+                    case .verifying:
+                        LabeledContent("狀態", value: "正在驗證與安裝模型…")
+                        ProgressView().controlSize(.small)
+                        Button("取消安裝") { model.setAIEnabled(false) }
+                    case .installed:
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let state = !model.preferences.aiCandidateRankingEnabled ? "已安裝・已停用"
+                                : LocalAIWorker.shared.startupFailed ? "Core ML 啟動失敗"
+                                : LocalAIWorker.shared.isReady ? "已就緒・Core ML"
+                                : "正在載入・Core ML"
+                            LabeledContent("狀態", value: state)
+                        }
+                        Button("移除模型", role: .destructive) { model.removeAIModel() }
+                    case .failed(let message):
+                        LabeledContent("狀態", value: "模型下載失敗")
+                        Text(message).font(.caption).foregroundStyle(.red)
+                        if model.preferences.aiCandidateRankingEnabled {
+                            Button("重新下載") { aiModel.download() }
+                        }
+                        Button("移除模型", role: .destructive) { model.removeAIModel() }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
-            Text("模型隨 App 安裝，啟用後在本機離線執行。")
+            Text("首次啟用時下載模型，完成後使用 Core ML 於本機離線執行。移除模型後再次啟用將重新下載。")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(24)
+            .onAppear {
+                aiModel.refreshStatus()
+                if model.preferences.aiCandidateRankingEnabled, aiModel.status == .notInstalled,
+                   LocalAIWorker.shared.hasRuntime { aiModel.download() }
+            }
     }
 
     private var punctuation: some View {
