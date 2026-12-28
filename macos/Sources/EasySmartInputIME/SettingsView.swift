@@ -2,7 +2,7 @@ import SwiftUI
 import EasySmartInputBridge
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, candidates, intelligence, punctuation, domains, snippets, englishTerms, backup, about
+    case general, candidates, intelligence, punctuation, domains, snippets, chineseTerms, englishTerms, backup, about
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .punctuation: return "標點符號"
         case .domains: return "專業詞庫"
         case .snippets: return "快捷片語"
+        case .chineseTerms: return "中文詞庫"
         case .englishTerms: return "英文詞庫"
         case .backup: return "備份與還原"
         case .about: return "關於"
@@ -25,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .punctuation: return "character.cursor.ibeam"
         case .domains: return "books.vertical"
         case .snippets: return "text.badge.plus"
+        case .chineseTerms: return "character.textbox"
         case .englishTerms: return "character.book.closed"
         case .backup: return "externaldrive"
         case .about: return "info.circle"
@@ -76,6 +78,7 @@ struct SettingsView: View {
                         case .punctuation: punctuation
                         case .domains: domainSettings
                         case .snippets: snippets
+                        case .chineseTerms: ChineseDictionarySettings(model: model)
                         case .englishTerms: englishTerms
                         case .backup: backupSettings
                         case .about: AboutView()

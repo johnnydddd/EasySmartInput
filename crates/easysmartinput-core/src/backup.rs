@@ -1,4 +1,4 @@
-use crate::{EngineError, InputPreferences, TextSnippet, UserStore};
+use crate::{EngineError, InputPreferences, TextSnippet, UserPhrase, UserStore};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, io::Read, path::Path};
 
@@ -34,6 +34,8 @@ pub struct BackupDocument {
     pub snippets: Vec<TextSnippet>,
     pub pinned_candidates: Vec<PinnedCandidate>,
     pub choices: Vec<LearnedChoice>,
+    #[serde(default)]
+    pub user_phrases: Vec<UserPhrase>,
 }
 impl Default for BackupDocument {
     fn default() -> Self {
@@ -45,6 +47,7 @@ impl Default for BackupDocument {
             snippets: vec![],
             pinned_candidates: vec![],
             choices: vec![],
+            user_phrases: vec![],
         }
     }
 }
@@ -58,6 +61,7 @@ impl BackupDocument {
             self.snippets.len(),
             self.pinned_candidates.len(),
             self.choices.len(),
+            self.user_phrases.len(),
         ]
         .into_iter()
         .any(|count| count > MAX_ENTRIES)
@@ -83,6 +87,13 @@ impl BackupDocument {
         for pin in &self.pinned_candidates {
             pin.validate()?;
             if !pins.insert(pin) {
+                return duplicate();
+            }
+        }
+        let mut phrases = HashSet::new();
+        for phrase in &self.user_phrases {
+            phrase.validate()?;
+            if !phrases.insert(phrase) {
                 return duplicate();
             }
         }

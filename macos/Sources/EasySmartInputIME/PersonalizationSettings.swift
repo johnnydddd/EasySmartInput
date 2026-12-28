@@ -7,6 +7,13 @@ extension SettingsView {
     var generalSettings: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("一般與快捷鍵").font(.title2.weight(.semibold))
+            GroupBox("應用程式模式記憶") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("依應用程式自動記憶中英文模式", isOn: preferenceBinding(\.rememberModePerApp))
+                    Text("切換應用程式時恢復上次使用的中英混打或全英文模式。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
             GroupBox("模式提示") {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle("切換時顯示中英與標點模式", isOn: preferenceBinding(\.showModeHint))
@@ -92,6 +99,7 @@ extension SettingsView {
                 .foregroundStyle(.secondary)
             GroupBox("目前資料") {
                 VStack(alignment: .leading, spacing: 12) {
+                    Text("個人中文詞彙：\(model.userPhrases.count) 個")
                     Text("個人英文詞彙：\(model.terms.count) 個")
                     Text("快捷片語：\(model.snippets.count) 個")
                     Text("置頂候選詞：\(model.pinnedCandidates.count) 個")
@@ -136,7 +144,7 @@ extension SettingsView {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "還原這份備份？"
-            alert.informativeText = "包含 \(document.englishTerms.count) 個英文詞彙、\(document.snippets.count) 個快捷片語、\(document.pinnedCandidates.count) 個置頂詞。\n\n這會取代目前的個人詞庫、快捷片語、置頂詞、選字頻率與偏好設定。"
+            alert.informativeText = "包含 \(document.userPhrases.count) 個中文詞彙、\(document.englishTerms.count) 個英文詞彙、\(document.snippets.count) 個快捷片語、\(document.pinnedCandidates.count) 個置頂詞。\n\n這會取代目前的個人詞庫、快捷片語、置頂詞、選字頻率與偏好設定。"
             alert.addButton(withTitle: "匯入並取代")
             alert.addButton(withTitle: "取消")
             guard alert.runModal() == .alertFirstButtonReturn else { return }

@@ -31,6 +31,12 @@ impl Engine {
         let segment_start = self.literal_segment_start();
         let segment = &active_raw[segment_start..];
         let prefix = self.segment_prefix(segment_start).to_owned();
+        let retained = self.visible_personal_phrases(active_raw, active_end);
+        let previous = if retained.is_empty() {
+            String::new()
+        } else {
+            std::mem::take(&mut self.buffer.state.preedit)
+        };
         self.buffer.state = EngineResponse::default();
         self.buffer.pending_syllable = false;
         self.buffer.last_syllable_keys = 0;
@@ -76,6 +82,7 @@ impl Engine {
         };
         if let Some(mut result) = decoded {
             self.retain_professional_terms(active_raw, &mut result);
+            super::user_dictionary::retain_personal_phrases(&mut result, &previous, &retained);
             self.buffer.pending_syllable = result.syllable_pending;
             self.buffer.last_syllable_keys = result.last_syllable_keys;
             self.buffer.state.preedit = traditional_fallback(&result.preedit);
@@ -99,6 +106,21 @@ impl Engine {
                         kind: CandidateKind::Chinese,
                     })
                     .collect();
+                let personal = if self.token.settings.user_phrases.entries.is_empty() {
+                    Vec::new()
+                } else {
+                    let spans = self.prefix_spans();
+                    if spans.last().is_some_and(|span| span.end == active_end) {
+                        self.personal_candidates(
+                            active_raw,
+                            &self.buffer.state.preedit,
+                            &spans,
+                            spans.len(),
+                        )
+                    } else {
+                        Vec::new()
+                    }
+                };
                 let preferred = self.professional_candidates(active_raw);
                 // A suffix can span two ordinary words. Offer it immediately
                 // after the contextual reading unless the whole segment matches.
@@ -109,10 +131,11 @@ impl Engine {
                             .is_some_and(|head| head != prefix)
                     })
                 });
-                if !preferred.is_empty() {
+                if !preferred.is_empty() || !personal.is_empty() {
                     let mut seen = HashSet::new();
-                    self.buffer.state.candidates = preferred
+                    self.buffer.state.candidates = personal
                         .iter()
+                        .chain(preferred.iter())
                         .cloned()
                         .chain(self.buffer.state.candidates.drain(..))
                         .filter(|candidate| seen.insert(candidate.text.clone()))
@@ -121,6 +144,7 @@ impl Engine {
                 self.buffer.state.candidates.sort_by_cached_key(|c| {
                     (
                         std::cmp::Reverse(c.is_pinned),
+                        !personal.iter().any(|term| term.text == c.text),
                         std::cmp::Reverse(
                             self.token
                                 .choices

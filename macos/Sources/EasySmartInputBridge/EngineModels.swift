@@ -25,6 +25,7 @@ public struct InputPreferences: Codable, Equatable, Sendable {
     public var legalTerms = false
     public var additionalDomains: UInt64 = 0
     public var snippetsEnabled: Bool
+    public var rememberModePerApp = true
     public var showModeHint: Bool
     public var modeHintDurationMs: Int
     public var candidateFontSize: Int
@@ -45,6 +46,7 @@ public struct InputPreferences: Codable, Equatable, Sendable {
     }
     private enum CodingKeys: String, CodingKey {
         case emojiEnabled, softwareTerms, financeTerms, medicalTerms, legalTerms, additionalDomains
+        case rememberModePerApp
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
         case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled, showAiHint
     }
@@ -61,6 +63,7 @@ public struct InputPreferences: Codable, Equatable, Sendable {
         additionalDomains = try values.decodeIfPresent(UInt64.self, forKey: .additionalDomains) ?? 0
         legalTerms = try values.decodeIfPresent(Bool.self, forKey: .legalTerms) ?? defaults.legalTerms
         snippetsEnabled = try values.decodeIfPresent(Bool.self, forKey: .snippetsEnabled) ?? defaults.snippetsEnabled
+        rememberModePerApp = try values.decodeIfPresent(Bool.self, forKey: .rememberModePerApp) ?? true
         showModeHint = try values.decodeIfPresent(Bool.self, forKey: .showModeHint) ?? defaults.showModeHint
         modeHintDurationMs = try values.decodeIfPresent(Int.self, forKey: .modeHintDurationMs) ?? defaults.modeHintDurationMs
         candidateFontSize = try values.decodeIfPresent(Int.self, forKey: .candidateFontSize) ?? defaults.candidateFontSize
@@ -97,6 +100,8 @@ public struct InputEvent: Encodable, Sendable {
     var preferences: InputPreferences?
     var trigger: String?
     var expansion: String?
+    var mode: InputMode?
+    var previous: UserPhrase?
     var reading: String?
     var pinned: Bool?
     var path: String?
@@ -122,12 +127,17 @@ public struct InputEvent: Encodable, Sendable {
     }
     var readOnly: InputEvent? {
         switch type {
-        case "get_preferences", "get_settings", "get_backup", "list_english_terms": return self
+        case "get_preferences", "get_settings", "get_backup", "list_english_terms", "validate_user_phrase": return self
         default: return nil
         }
     }
     public static let commit = Self(type: "commit")
     public static let reset = Self(type: "reset")
+    public static func setInputMode(_ mode: InputMode) -> Self {
+        var event = Self(type: "set_input_mode")
+        event.mode = mode
+        return event
+    }
     public static let toggleInputMode = Self(type: "toggle_input_mode")
     public static let listEnglishTerms = Self(type: "list_english_terms")
     public static let getSettings = Self(type: "get_settings")
@@ -140,6 +150,25 @@ public struct InputEvent: Encodable, Sendable {
     public static func highlightCandidate(_ index: Int) -> Self { var e = Self(type: "highlight_candidate"); e.index = index; return e }
     public static func updatePreferences(_ preferences: InputPreferences) -> Self {
         var e = Self(type: "update_preferences"); e.preferences = preferences; return e
+    }
+    static func validateUserPhrase(_ phrase: UserPhrase) -> Self {
+        var event = Self(type: "validate_user_phrase")
+        event.reading = phrase.reading
+        event.text = phrase.text
+        return event
+    }
+    public static func upsertUserPhrase(_ phrase: UserPhrase, replacing previous: UserPhrase? = nil) -> Self {
+        var event = Self(type: previous == nil ? "upsert_user_phrase" : "replace_user_phrase")
+        event.reading = phrase.reading
+        event.text = phrase.text
+        event.previous = previous
+        return event
+    }
+    public static func removeUserPhrase(_ phrase: UserPhrase) -> Self {
+        var event = Self(type: "remove_user_phrase")
+        event.reading = phrase.reading
+        event.text = phrase.text
+        return event
     }
     public static func upsertSnippet(_ snippet: TextSnippet) -> Self {
         var e = Self(type: "upsert_snippet"); e.trigger = snippet.trigger; e.expansion = snippet.expansion; return e
@@ -224,6 +253,7 @@ public struct EngineResponse: Codable {
     public var snippetSuggestion: TextSnippet?
     public var candidateReading: String?
     public var pinnedCandidates: [PinnedCandidate]?
+    public var userPhrases: [UserPhrase]?
     public var backup: BackupDocument?
     public var error: String?
     public var aiRankingRequest: AiRankingRequest?

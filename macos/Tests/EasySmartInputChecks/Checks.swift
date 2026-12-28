@@ -23,7 +23,8 @@ struct EasySmartInputChecks {
     @MainActor static func main() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let resources = root.appendingPathComponent("resources")
+        let resources = ProcessInfo.processInfo.environment["EASYSMARTINPUT_TEST_RESOURCES"]
+            .map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("resources")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("EasySmartInputChecks-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temp) }

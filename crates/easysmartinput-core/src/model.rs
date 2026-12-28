@@ -1,4 +1,4 @@
-use crate::{BackupDocument, InputPreferences, PinnedCandidate, TextSnippet};
+use crate::{BackupDocument, InputPreferences, PinnedCandidate, TextSnippet, UserPhrase};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -108,6 +108,9 @@ pub enum InputEvent {
     Commit,
     Reset,
     ToggleInputMode,
+    SetInputMode {
+        mode: InputMode,
+    },
     AddEnglishTerm {
         term: String,
     },
@@ -138,6 +141,23 @@ pub enum InputEvent {
     },
     RemoveSnippet {
         trigger: String,
+    },
+    ValidateUserPhrase {
+        reading: String,
+        text: String,
+    },
+    UpsertUserPhrase {
+        reading: String,
+        text: String,
+    },
+    ReplaceUserPhrase {
+        previous: UserPhrase,
+        reading: String,
+        text: String,
+    },
+    RemoveUserPhrase {
+        reading: String,
+        text: String,
     },
     ConfirmSnippet {
         trigger: String,
@@ -215,6 +235,8 @@ pub struct EngineResponse {
     pub snippet_suggestion: Option<TextSnippet>,
     pub candidate_reading: Option<String>,
     pub pinned_candidates: Option<Vec<PinnedCandidate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_phrases: Option<Vec<UserPhrase>>,
     pub backup: Option<BackupDocument>,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +263,7 @@ impl Default for EngineResponse {
             snippet_suggestion: None,
             candidate_reading: None,
             pinned_candidates: None,
+            user_phrases: None,
             backup: None,
             error: None,
             ai_ranking_request: None,

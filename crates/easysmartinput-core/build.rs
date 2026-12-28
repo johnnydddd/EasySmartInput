@@ -14,7 +14,7 @@ fn main() {
         buckets[domain_index::bucket(reading)].push(offset);
         offset = offset.checked_add(line.len() as u32).unwrap();
     }
-    let mut index = Vec::new();
+    let mut index = domain_index::HEADER.to_vec();
     let mut position = 0u32;
     for bucket in &buckets {
         index.extend(position.to_le_bytes());

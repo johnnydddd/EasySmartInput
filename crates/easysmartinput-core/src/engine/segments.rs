@@ -1,7 +1,14 @@
 use super::*;
+pub(super) struct ProfessionalPrefixCheck {
+    pub(super) reading: String,
+    pub(super) text: String,
+    pub(super) matched: bool,
+}
+
 #[derive(Default)]
 pub(super) struct MixedSegmenter {
     pub(super) completed_prefixes: Vec<(usize, String)>,
+    pub(super) professional_prefix_checks: HashMap<usize, ProfessionalPrefixCheck>,
     pub(super) phonetic_boundaries: BTreeSet<usize>,
 }
 

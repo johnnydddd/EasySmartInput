@@ -47,8 +47,7 @@ final class PreviewController: NSObject, NSWindowDelegate {
         let data = try EasySmartInputDataLocation.migratePreview()
         settings = SettingsController(resourceDirectory: resources, userDataDirectory: data)
         let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: data, compact: true)
-        let coordinator = SessionCoordinator(engine: engine, client: textView)
-        coordinator.canUseLocalAI = { true }
+        let coordinator = SessionCoordinator(engine: engine, client: textView, canUseLocalAI: { true })
         self.coordinator = coordinator
         windowLifecycle = WindowSessionLifecycle(window: window, coordinator: coordinator)
         textView.coordinator = coordinator

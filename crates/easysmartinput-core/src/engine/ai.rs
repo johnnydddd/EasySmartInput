@@ -94,6 +94,7 @@ impl Engine {
             ends
         };
         let raw = self.raw_text();
+        let personal = self.visible_personal_phrases(&raw, raw.len());
         let mut remaining_decodes = 8;
         for end in ends {
             // Try a complete dictionary phrase before a single character.
@@ -102,7 +103,10 @@ impl Engine {
             let max_length = if single { 1 } else { end.min(3) };
             for length in (1..=max_length).rev() {
                 let start = end - length;
-                if !chars[start..end].iter().all(|c| is_han(*c))
+                if personal
+                    .iter()
+                    .any(|range| range.start < end && start < range.end)
+                    || !chars[start..end].iter().all(|c| is_han(*c))
                     || spans[start..end]
                         .iter()
                         .any(|span| self.editor.manual_choices.contains_key(&span.start))

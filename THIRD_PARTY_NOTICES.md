@@ -66,3 +66,5 @@ from the least significant bit. The original four packs retain their earlier set
 - 心理學 (11,520) [15167](https://data.gov.tw/dataset/15167)
 - 教育學 (3,216) [15367](https://data.gov.tw/dataset/15367), [15369](https://data.gov.tw/dataset/15369)
 - 新聞傳播 (13,855) [15403](https://data.gov.tw/dataset/15403)
+
+The syllable list in `resources/dictionaries/zhuyin-syllables.txt` is derived from the pinned libchewing-data character dictionary and follows its attribution and license.

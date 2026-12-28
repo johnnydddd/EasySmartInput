@@ -10,6 +10,11 @@ public final class SettingsModel: ObservableObject {
     @Published public var snippets: [TextSnippet] = []
     @Published public var pinnedCandidates: [PinnedCandidate] = []
     @Published public var notice: String?
+    @Published public private(set) var userPhrases: [UserPhrase] = []
+    @Published public var userPhraseText = "" { didSet { validateUserPhrase() } }
+    @Published public var userPhraseReading = "" { didSet { validateUserPhrase() } }
+    @Published public private(set) var userPhraseValidation: String?
+    @Published public private(set) var editingUserPhrase: UserPhrase?
     @Published public var snippetTrigger = ""
     @Published public var snippetExpansion = ""
     @Published public private(set) var editingTrigger: String?
@@ -22,6 +27,7 @@ public final class SettingsModel: ObservableObject {
             preferences = response.preferences ?? .init()
             snippets = response.snippets ?? []
             pinnedCandidates = response.pinnedCandidates ?? []
+            userPhrases = response.userPhrases ?? []
             error = response.error
         } catch { self.error = error.localizedDescription }
     }
@@ -80,6 +86,58 @@ public final class SettingsModel: ObservableObject {
             }
         } catch { self.error = error.localizedDescription }
     }
+    private func validateUserPhrase() {
+        guard !userPhraseText.isEmpty, !userPhraseReading.isEmpty else {
+            userPhraseValidation = nil
+            return
+        }
+        let phrase = UserPhrase(reading: userPhraseReading, text: userPhraseText)
+        do {
+            userPhraseValidation = try engine.handle(.validateUserPhrase(phrase)).error
+        } catch {
+            userPhraseValidation = error.localizedDescription
+        }
+    }
+
+    public func editUserPhrase(_ phrase: UserPhrase) {
+        editingUserPhrase = phrase
+        userPhraseText = phrase.text
+        userPhraseReading = phrase.reading
+        error = nil
+    }
+
+    public func clearUserPhraseEditor() {
+        editingUserPhrase = nil
+        userPhraseText = ""
+        userPhraseReading = ""
+    }
+
+    public func saveUserPhrase() {
+        do {
+            let phrase = UserPhrase(reading: userPhraseReading, text: userPhraseText)
+            let response = try engine.handle(.upsertUserPhrase(phrase, replacing: editingUserPhrase))
+            guard let saved = response.userPhrases else {
+                error = response.error ?? "無法儲存中文詞彙"
+                return
+            }
+            userPhrases = saved
+            error = response.error
+            clearUserPhraseEditor()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    public func removeUserPhrase(_ phrase: UserPhrase) {
+        do {
+            let response = try engine.handle(.removeUserPhrase(phrase))
+            guard let saved = response.userPhrases else {
+                error = response.error ?? "無法刪除中文詞彙"
+                return
+            }
+            userPhrases = saved
+            error = response.error
+            if editingUserPhrase == phrase { clearUserPhraseEditor() }
+        } catch { self.error = error.localizedDescription }
+    }
     public func editSnippet(_ snippet: TextSnippet) {
         editingTrigger = snippet.trigger
         snippetTrigger = snippet.trigger; snippetExpansion = snippet.expansion
@@ -135,6 +193,8 @@ public final class SettingsModel: ObservableObject {
             }
             self.preferences = prefs; self.terms = terms; self.snippets = snippets; pinnedCandidates = pins
             error = response.error
+            userPhrases = response.userPhrases ?? []
+            clearUserPhraseEditor()
             clearSnippetEditor()
             notice = "已還原備份：" + url.lastPathComponent
             NotificationCenter.default.post(name: .easySmartInputPreferencesDidChange, object: nil)

@@ -27,8 +27,7 @@ enum PackagedInputCheck {
         prefs.aiCandidateRankingEnabled = true
         _ = try engine.handle(.updatePreferences(prefs))
         let client = AILiveCheckClient()
-        let coordinator = SessionCoordinator(engine: engine, client: client)
-        coordinator.canUseLocalAI = { true }
+        let coordinator = SessionCoordinator(engine: engine, client: client, canUseLocalAI: { true })
         let deadline = Date().addingTimeInterval(30)
         while !LocalAIWorker.shared.isReady, Date() < deadline {
             try await Task.sleep(nanoseconds: 30_000_000)
@@ -116,6 +115,13 @@ enum PackagedInputCheck {
         guard try engine.handle(.key(.down)).candidates.first?.menuTitle == "股利" else {
             throw EasySmartInputError.engine("Bundled domain dictionary unavailable")
         }
+        _ = try engine.handle(.reset)
+        _ = try engine.handle(.upsertUserPhrase(UserPhrase(reading: "ㄋㄧˇ-ㄏㄠˇ", text: "星河")))
+        for key in "su3cl3" { _ = try engine.handle(.key(.character, text: String(key))) }
+        guard try engine.handle(.key(.enter)).commitText == "星河" else {
+            throw EasySmartInputError.engine("Packaged custom Chinese phrase failed")
+        }
+        _ = try engine.handle(.removeUserPhrase(UserPhrase(reading: "ㄋㄧˇ ㄏㄠˇ", text: "星河")))
         settings.financeTerms = false
         _ = try engine.handle(.updatePreferences(settings))
         for (keys, expected) in [

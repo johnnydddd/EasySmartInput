@@ -25,6 +25,13 @@ impl Engine {
         else {
             return;
         };
+        let raw = self.raw_text();
+        let personal =
+            self.personal_candidates(&raw, &self.buffer.state.preedit, &spans, target + 1);
+        self.buffer
+            .state
+            .candidates
+            .extend(personal.iter().cloned());
         let right: String = text[target + 1..].iter().collect();
         for label in decoded.candidate_labels {
             let length = label.chars().count();
@@ -69,7 +76,6 @@ impl Engine {
                 },
             );
         }
-        let raw = self.raw_text();
         self.buffer
             .state
             .candidates
@@ -92,6 +98,8 @@ impl Engine {
                     0
                 };
                 (
+                    !personal.is_empty() && !candidate.is_pinned,
+                    !personal.iter().any(|term| term.text == candidate.text),
                     candidate.text != self.buffer.state.preedit,
                     !candidate.is_pinned,
                     std::cmp::Reverse(count),
@@ -349,7 +357,7 @@ impl Engine {
     }
 
     // Preserve an already ranked term when Chewing resegments a longer sentence.
-    pub(super) fn retain_professional_terms(&self, raw: &str, result: &mut ZhuyinResult) {
+    pub(super) fn retain_professional_terms(&mut self, raw: &str, result: &mut ZhuyinResult) {
         let mask = self.token.settings.preferences.domain_mask();
         if mask == 0 {
             return;
@@ -359,15 +367,32 @@ impl Engine {
         };
         // Only standalone terms can override sentence segmentation. Reuse the
         // longest confirmed prefix and avoid rescanning the entire paragraph.
-        let Some((_, term)) = self
+        let checks = &mut self.segments.professional_prefix_checks;
+        let Some(term) = self
             .segments
             .completed_prefixes
             .iter()
             .take_while(|(end, _)| *end < raw.len() && *end <= 48)
-            .filter(|(end, prefix)| {
-                domains
-                    .matches(&raw[..*end], mask)
-                    .any(|word| word == prefix)
+            .filter_map(|(end, prefix)| {
+                let reading = &raw[..*end];
+                let matched = match checks.get(end) {
+                    Some(check) if check.reading == reading && check.text == *prefix => {
+                        check.matched
+                    }
+                    _ => {
+                        let matched = domains.matches(reading, mask).any(|word| word == prefix);
+                        checks.insert(
+                            *end,
+                            super::segments::ProfessionalPrefixCheck {
+                                reading: reading.to_owned(),
+                                text: prefix.clone(),
+                                matched,
+                            },
+                        );
+                        matched
+                    }
+                };
+                matched.then_some(prefix)
             })
             .last()
         else {

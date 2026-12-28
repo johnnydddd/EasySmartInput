@@ -6,13 +6,15 @@ public final class SessionCoordinator {
     private let engine: EngineSession
     private let aiWorker: any CandidateRanker
     private let client: any TextClient
+    private let modeMemory: AppInputModeMemory
+    private var currentBundleID: String?
     private var active = true
     private var ownsMarkedText = false
     private var capsLockOn = NSEvent.modifierFlags.contains(.capsLock)
     private var aiTask: Task<Void, Never>?
     private var aiGeneration: UInt64 = 0
     private var aiIsEvaluating = false
-    public var canUseLocalAI: () -> Bool = { false }
+    public var canUseLocalAI: () -> Bool
     private var preferencesObserver: NSObjectProtocol?
     public private(set) var presentation = EngineResponse.empty
     public var onPresentationChange: ((EngineResponse) -> Void)?
@@ -21,8 +23,12 @@ public final class SessionCoordinator {
     public var onSessionEnd: (() -> Void)?
 
     public init(engine: EngineSession, client: any TextClient,
-                aiWorker: any CandidateRanker = LocalAIWorker.shared) {
+                aiWorker: any CandidateRanker = LocalAIWorker.shared,
+                canUseLocalAI: @escaping () -> Bool = { false },
+                modeMemory: AppInputModeMemory = .shared) {
         self.aiWorker = aiWorker
+        self.canUseLocalAI = canUseLocalAI
+        self.modeMemory = modeMemory
         self.engine = engine; self.client = client
         refreshPreferences()
         preferencesObserver = NotificationCenter.default.addObserver(forName: .easySmartInputPreferencesDidChange,
@@ -41,11 +47,16 @@ public final class SessionCoordinator {
         if aiWorker.isIdle { return "AI 待命" }
         return aiWorker.isReady ? "AI 就緒" : "AI 載入中"
     }
-    public func activate() {
+    public func activate(bundleID: String? = nil) {
         synchronizeKeyboardModifiers()
         cancel()
         active = true
+        currentBundleID = bundleID
         refreshPreferences()
+        if preferences.rememberModePerApp, let bundleID,
+           let mode = modeMemory.mode(for: bundleID), mode != presentation.inputMode {
+            _ = handle(.setInputMode(mode))
+        }
     }
     @discardableResult
     public func handle(_ event: NSEvent) -> Bool {
@@ -96,6 +107,10 @@ public final class SessionCoordinator {
                 response.commitText = spacedCommit(commit, event: event)
             }
             apply(response)
+            if response.handled, routedEvent.type == "toggle_input_mode",
+               preferences.rememberModePerApp, let currentBundleID {
+                modeMemory.remember(response.inputMode, for: currentBundleID)
+            }
             scheduleAI()
             return response.handled
         } catch {
@@ -205,7 +220,10 @@ public final class SessionCoordinator {
             presentation.preferences = response.preferences
             if preferences.candidateOrientation != .vertical { presentation.expandedCandidates = nil }
             presentation.aiSelectionNotice = nil
-            aiWorker.configure(enabled: preferences.aiCandidateRankingEnabled)
+            let aiEnabled = preferences.aiCandidateRankingEnabled
+            if !aiEnabled || (active && canUseLocalAI()) {
+                aiWorker.configure(enabled: aiEnabled)
+            }
             presentation.inputMode = response.inputMode
             presentation.error = response.error
             onPresentationChange?(presentation)
@@ -318,6 +336,7 @@ public final class SessionCoordinator {
         commitComposition()
         cancel()
         active = false
+        currentBundleID = nil
     }
     public func cancel() {
         invalidateAI()

@@ -1,8 +1,9 @@
 use crate::{
     backup::{validate_choice, MAX_ENTRIES},
     settings::validate_trigger,
+    user_phrases::UserPhrases,
     BackupDocument, EngineError, InputPreferences, LearnedChoice, PinnedCandidate,
-    PunctuationWidth, TextSnippet,
+    PunctuationWidth, TextSnippet, UserPhrase,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
@@ -25,12 +26,14 @@ struct Cache {
     preferences: InputPreferences,
     snippets: Arc<BTreeMap<String, String>>,
     pins: Arc<BTreeSet<PinnedCandidate>>,
+    user_phrases: Arc<UserPhrases>,
 }
 #[derive(Default)]
 pub(crate) struct TokenSettings {
     pub preferences: InputPreferences,
     pub terms: Arc<HashMap<String, String>>,
     pub snippets: Arc<BTreeMap<String, String>>,
+    pub user_phrases: Arc<UserPhrases>,
 }
 
 enum Write {
@@ -40,6 +43,9 @@ enum Write {
     Preferences(InputPreferences),
     Snippet(TextSnippet),
     RemoveSnippet(String),
+    UpsertUserPhrase(UserPhrase),
+    ReplaceUserPhrase(UserPhrase, UserPhrase),
+    RemoveUserPhrase(UserPhrase),
     Pin(PinnedCandidate, bool, mpsc::Sender<Result<(), StoreError>>),
     Restore(Box<BackupDocument>, mpsc::Sender<Result<(), StoreError>>),
     Flush(mpsc::Sender<Result<(), StoreError>>),
@@ -134,6 +140,8 @@ impl UserStore {
                 punctuation_width TEXT NOT NULL, snippets_enabled INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS snippets(trigger TEXT PRIMARY KEY, expansion TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS extended_preferences(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS user_phrases(
+                reading TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(reading, text));
             CREATE TABLE IF NOT EXISTS pinned_candidates(reading TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(reading,text));").map_err(db_error)?;
         let mut cache = Cache::default();
         let preferences = db
@@ -253,6 +261,30 @@ impl UserStore {
                     continue;
                 }
                 Arc::make_mut(&mut cache.choices).insert((reading, text), count.max(0) as u64);
+            }
+        }
+        {
+            let mut statement = db
+                .prepare("SELECT reading,text FROM user_phrases ORDER BY reading,text")
+                .map_err(db_error)?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok(UserPhrase {
+                        reading: row.get(0)?,
+                        text: row.get(1)?,
+                    })
+                })
+                .map_err(db_error)?;
+            let phrases = Arc::make_mut(&mut cache.user_phrases);
+            for row in rows {
+                if phrases.entries.len() >= MAX_ENTRIES {
+                    break;
+                }
+                if let Some(phrase) = decode_row(row)? {
+                    if phrase.validate().is_ok() {
+                        phrases.insert(phrase);
+                    }
+                }
             }
         }
         let (tx, rx) = mpsc::channel();
@@ -387,6 +419,7 @@ impl UserStore {
             preferences: cache.preferences,
             terms: Arc::clone(&cache.terms),
             snippets: Arc::clone(&cache.snippets),
+            user_phrases: cache.user_phrases.clone(),
         }
     }
     pub fn settings_snapshot(&self) -> (InputPreferences, Vec<TextSnippet>) {
@@ -572,6 +605,71 @@ impl UserStore {
         }
         Ok(())
     }
+    pub fn user_phrases(&self) -> Vec<UserPhrase> {
+        self.inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .user_phrases
+            .entries
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    pub fn upsert_user_phrase(&self, phrase: UserPhrase) -> Result<(), StoreError> {
+        self.save_user_phrase(None, phrase)
+    }
+
+    pub fn save_user_phrase(
+        &self,
+        previous: Option<UserPhrase>,
+        phrase: UserPhrase,
+    ) -> Result<(), StoreError> {
+        let phrase = UserPhrase::new(&phrase.reading, phrase.text)?;
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(previous) = previous {
+            let previous = UserPhrase::new(&previous.reading, previous.text)?;
+            if !cache.user_phrases.entries.contains(&previous) {
+                return Err(EngineError("原詞彙已不存在，請重新載入詞庫".into()));
+            }
+            if previous == phrase {
+                return Ok(());
+            }
+            if cache.user_phrases.entries.contains(&phrase) {
+                return Err(EngineError("這組中文詞彙與讀音已存在".into()));
+            }
+            self.enqueue(Write::ReplaceUserPhrase(previous.clone(), phrase.clone()))?;
+            Arc::make_mut(&mut cache.user_phrases).remove(&previous);
+        } else {
+            if cache.user_phrases.entries.contains(&phrase) {
+                return Ok(());
+            }
+            if cache.user_phrases.entries.len() >= MAX_ENTRIES {
+                return Err(EngineError("個人中文詞庫已達筆數上限".into()));
+            }
+            self.enqueue(Write::UpsertUserPhrase(phrase.clone()))?;
+        }
+        Arc::make_mut(&mut cache.user_phrases).insert(phrase);
+        Ok(())
+    }
+
+    pub fn remove_user_phrase(&self, phrase: UserPhrase) -> Result<(), StoreError> {
+        let phrase = UserPhrase::new(&phrase.reading, phrase.text)?;
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.enqueue(Write::RemoveUserPhrase(phrase.clone()))?;
+        Arc::make_mut(&mut cache.user_phrases).remove(&phrase);
+        Ok(())
+    }
+
     pub fn backup(&self) -> Result<BackupDocument, StoreError> {
         let cache = self
             .inner
@@ -590,6 +688,7 @@ impl UserStore {
                 })
                 .collect(),
             pinned_candidates: cache.pins.iter().cloned().collect(),
+            user_phrases: cache.user_phrases.entries.iter().cloned().collect(),
             choices: cache
                 .choices
                 .iter()
@@ -612,7 +711,12 @@ impl UserStore {
     }
     pub fn restore(&self, document: BackupDocument) -> Result<(), StoreError> {
         document.validate()?;
+        let mut phrases = UserPhrases::default();
+        for phrase in &document.user_phrases {
+            phrases.insert(phrase.clone());
+        }
         let replacement = Cache {
+            user_phrases: Arc::new(phrases),
             terms: Arc::new(
                 document
                     .english_terms
@@ -701,6 +805,14 @@ fn drain_pending(
                         "INSERT INTO snippets VALUES(?1,?2) ON CONFLICT(trigger) DO UPDATE SET expansion=excluded.expansion",
                         params![snippet.trigger,snippet.expansion]),
                     Write::RemoveSnippet(trigger) => db.execute("DELETE FROM snippets WHERE trigger=?1",[trigger]),
+            Write::UpsertUserPhrase(phrase) => insert_phrase(db, phrase),
+            Write::RemoveUserPhrase(phrase) => delete_phrase(db, phrase),
+            Write::ReplaceUserPhrase(previous, phrase) => db.transaction().and_then(|transaction| {
+                delete_phrase(&transaction, previous)?;
+                insert_phrase(&transaction, phrase)?;
+                transaction.commit()?;
+                Ok(0)
+            }),
             Write::Pin(..) | Write::Restore(..) | Write::Flush(..) => unreachable!(),
         };
         if let Err(e) = result {
@@ -725,15 +837,32 @@ fn save_preferences(db: &Connection, preferences: &InputPreferences) -> rusqlite
     Ok(())
 }
 
+fn insert_phrase(db: &Connection, phrase: &UserPhrase) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO user_phrases (reading,text) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+        params![phrase.reading, phrase.text],
+    )
+}
+
+fn delete_phrase(db: &Connection, phrase: &UserPhrase) -> rusqlite::Result<usize> {
+    db.execute(
+        "DELETE FROM user_phrases WHERE reading=?1 AND text=?2",
+        params![phrase.reading, phrase.text],
+    )
+}
+
 fn restore_database(db: &mut Connection, document: &BackupDocument) -> rusqlite::Result<()> {
     let transaction = db.transaction()?;
-    transaction.execute_batch("DELETE FROM english_terms; DELETE FROM snippets; DELETE FROM choices; DELETE FROM pinned_candidates;")?;
+    transaction.execute_batch("DELETE FROM english_terms; DELETE FROM snippets; DELETE FROM choices; DELETE FROM pinned_candidates; DELETE FROM user_phrases;")?;
     save_preferences(&transaction, &document.preferences)?;
     for term in &document.english_terms {
         transaction.execute(
             "INSERT INTO english_terms VALUES(?1,?2)",
             params![term, term.to_ascii_lowercase()],
         )?;
+    }
+    for phrase in &document.user_phrases {
+        insert_phrase(&transaction, phrase)?;
     }
     for snippet in &document.snippets {
         transaction.execute(

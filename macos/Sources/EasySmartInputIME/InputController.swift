@@ -5,6 +5,29 @@ import EasySmartInputBridge
 import os
 
 @MainActor
+struct WindowPresentations {
+    enum Kind { case composition, modeStatus }
+
+    private var composition: (() -> Void)?
+    private var modeStatus: (() -> Void)?
+
+    mutating func schedule(_ kind: Kind, _ update: @escaping () -> Void) {
+        switch kind {
+        case .composition: composition = update
+        case .modeStatus: modeStatus = update
+        }
+    }
+
+    mutating func cancelComposition() { composition = nil }
+
+    mutating func take() -> [() -> Void] {
+        let callbacks = [modeStatus, composition].compactMap { $0 }
+        self = Self()
+        return callbacks
+    }
+}
+
+@MainActor
 final class NativeTextClient: TextClient {
     private var object: AnyObject?
     private var lastTextAnchor: NSRect?
@@ -13,7 +36,7 @@ final class NativeTextClient: TextClient {
     private var windowLookup: Task<Void, Never>?
     private var windowPID: pid_t?
     private var windowExpiry = Date.distantPast
-    private var pendingPresentation: (() -> Void)?
+    private var pendingPresentations = WindowPresentations()
     init(_ client: AnyObject) { object = client }
     private var input: (any IMKTextInput)? { object as? any IMKTextInput }
     var isValid: Bool { input != nil }
@@ -33,7 +56,7 @@ final class NativeTextClient: TextClient {
         windowLookup?.cancel()
         windowLookup = nil
         windowPID = nil
-        pendingPresentation = nil
+        pendingPresentations = WindowPresentations()
         windowExpiry = .distantPast
         anchorWindow = nil
     }
@@ -53,16 +76,17 @@ final class NativeTextClient: TextClient {
         if text.isEmpty { lastTextAnchor = nil }
         input?.setMarkedText(styledMarkedText(text, selection: selection), selectionRange: markedCaretRange(text, selection: selection), replacementRange: NSRange(location: NSNotFound, length: 0))
     }
-    func cancelPresentation() { pendingPresentation = nil }
+    func cancelPresentation() { pendingPresentations.cancelComposition() }
+    func cancelPresentations() { pendingPresentations = WindowPresentations() }
 
-    func withFocusedWindow(_ update: @escaping () -> Void) {
+    func withFocusedWindow(_ kind: WindowPresentations.Kind = .composition, _ update: @escaping () -> Void) {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               let primaryTop = NSScreen.screens.first?.frame.maxY else { return }
         if windowPID != pid {
             resetAnchors()
             windowPID = pid
         }
-        pendingPresentation = update
+        pendingPresentations.schedule(kind, update)
         guard windowLookup == nil else { return }
         windowLookup = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
@@ -79,11 +103,10 @@ final class NativeTextClient: TextClient {
                 self.windowExpiry = Date().addingTimeInterval(0.12)
             }
             self.windowLookup = nil
-            let latest = self.pendingPresentation
-            self.pendingPresentation = nil
+            let latest = self.pendingPresentations.take()
             guard self.isValid, !IsSecureEventInputEnabled(),
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
-            latest?()
+            for update in latest { update() }
         }
     }
 
@@ -177,6 +200,7 @@ final class InputController: IMKInputController {
     var coordinator: SessionCoordinator?
     var nativeClient: NativeTextClient?
     var panels: CompositionPanels?
+    private var secureInputActive = false
     private let logger = Logger(subsystem: "dev.easysmartinput.inputmethod.EasySmartInput", category: "InputMethod")
 
     override init!(server: IMKServer!, delegate: Any!, client inputClient: Any!) {
@@ -190,8 +214,8 @@ final class InputController: IMKInputController {
                 let native = NativeTextClient(inputClient)
                 let session = try EngineSession(resourceDirectory: resources, userDataDirectory: data, compact: true)
                 controller.nativeClient = native
-                let c = SessionCoordinator(engine: session, client: native)
-                c.canUseLocalAI = { [weak native] in native?.isValid == true && !IsSecureEventInputEnabled() }
+                let c = SessionCoordinator(engine: session, client: native,
+                    canUseLocalAI: { [weak native] in native?.isValid == true && !IsSecureEventInputEnabled() })
                 let panel = CompositionPanels()
                 panel.onSelectCandidate = { [weak c] index in _ = c?.handle(.selectCandidate(index)) }
                 panel.onConfirmSnippet = { [weak c] trigger in _ = c?.handle(.confirmSnippet(trigger)) }
@@ -200,11 +224,11 @@ final class InputController: IMKInputController {
                     guard let c, c.handle(.setPinnedCandidate(pin, pinned: pinned)) else { return "候選視窗已失去焦點" }
                     return c.presentation.error
                 }
-                c.onSessionEnd = { [weak native] in native?.cancelPresentation(); panel.hide() }
+                c.onSessionEnd = { [weak native] in native?.cancelPresentations(); panel.hide() }
                 c.onOpenSettings = { [weak controller] in controller?.showSettings() }
                 c.onModeStatusChange = { [weak native] mode, preferences in
                     guard let native, native.isValid else { panel.hide(); return }
-                    native.withFocusedWindow { [weak native] in
+                    native.withFocusedWindow(.modeStatus) { [weak native] in
                         let caret = native?.rectForMarkedRange(NSRange(location: 0, length: 0))
                         let screen = caret.flatMap { rect in
                             NSScreen.screens.first { $0.frame.contains(NSPoint(x: rect.midX, y: rect.midY)) }
@@ -263,11 +287,27 @@ final class InputController: IMKInputController {
         onIMKMainThread((self, event, sender)) { controller, event, sender in
             guard let event, let coordinator = controller.coordinator else { return false }
             controller.nativeClient?.bind(sender)
-            if event.type == .leftMouseDown { controller.nativeClient?.recordInputClick() }
+            let secureInput = SecureInputNotifier.shared
             if IsSecureEventInputEnabled() {
-                coordinator.cancel()
+                // Clear composition on entry. Subsequent keys belong to the
+                // system and must not dismiss a warning that is already visible.
+                if !controller.secureInputActive {
+                    coordinator.cancel()
+                    controller.secureInputActive = true
+                }
+                if let screen = NSScreen.main,
+                   let warning = secureInput.warning(for: event,
+                       frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
+                    controller.panels?.showSecureInputWarning(warning, visibleFrame: screen.visibleFrame)
+                }
                 return false
             }
+            secureInput.reset()
+            if controller.secureInputActive {
+                controller.secureInputActive = false
+                controller.panels?.hideSecureInputWarning()
+            }
+            if event.type == .leftMouseDown { controller.nativeClient?.recordInputClick() }
             return coordinator.handle(event)
         }
     }
@@ -281,7 +321,10 @@ final class InputController: IMKInputController {
             controller.nativeClient?.bind(sender)
             controller.nativeClient?.resetAnchors()
             controller.nativeClient?.useQWERTYKeyboard()
-            controller.coordinator?.activate()
+            let clientBundle = (sender as? any IMKTextInput)?.bundleIdentifier()
+            let bundleID = clientBundle.flatMap { $0.isEmpty ? nil : $0 }
+                ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            controller.coordinator?.activate(bundleID: bundleID)
         }
     }
     override func commitComposition(_ sender: Any!) {
@@ -301,6 +344,14 @@ final class InputController: IMKInputController {
         onIMKMainThread(self) { controller in
             let coordinator = controller.coordinator
             let menu = NSMenu(title: "EasySmartInput")
+            let statusLines = SecureInputNotifier.shared.menuLines(
+                frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            for line in statusLines {
+                let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                menu.addItem(item)
+            }
+            if !statusLines.isEmpty { menu.addItem(.separator()) }
             let english = coordinator?.presentation.inputMode == .english
             let mode = NSMenuItem(title: english ? "切換為中英混打" : "切換為全英文輸入",
                 action: #selector(toggleInputMode(_:)), keyEquivalent: "")

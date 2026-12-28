@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.9](https://img.shields.io/badge/source-v0.5.9-2563eb)](version.json)
+[![原始碼版本 v0.5.10](https://img.shields.io/badge/source-v0.5.10-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -18,11 +18,13 @@
 
 EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸入「使用 Python 開發後端 API」或「共 12.5 公斤」，按方向鍵回頭改字，最後按 Enter 送出整句。英文保留原始大小寫，接在中文後方時會自動補上空格。
 
-## v0.5.9 更新重點
+## v0.5.10 原始碼更新
 
-- **智慧標點**　選用「智慧」模式後，按 Enter 確認組字時會依句型補上標點。Shift＋Enter 可直接送出原文。
-- **AI 前文回查**　完成新字後會回查前 16 個位置，利用新增的後文重新判斷同音字。當次手動選字與置頂詞優先。
-- **句中選字**　移到句中後，按 ↑ 或 ↓ 都會從原始鍵碼開啟候選窗。
+- **個人中文詞庫**　在「中文詞庫」新增 1–10 個漢字及對應注音，也可搜尋、編輯和刪除。新增後從下次組字生效，個人置頂優先於自訂詞。JSON 備份會包含中文詞庫。
+- **專業詞庫多音字**　「角色」「酵素」「調變」等術語支援多組注音讀音。詞庫使用與鍵盤配置無關的注音格式。
+- **依 App 記憶模式**　預設在本次輸入法執行期間，為每個 App 記住上次使用的混打或全英文。可在「一般與快捷鍵」關閉。
+- **智慧標點**　擴充常見問句、職場陳述與複句，例如「如果測試通過我就合併」會送出「如果測試通過，我就合併。」
+- **安全輸入提示**　若能辨識背景 App 持有安全輸入，會在選單顯示來源及排除方式。正常的密碼輸入不會彈出警告。
 
 ## 系統需求
 
@@ -86,12 +88,13 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 | 分頁 | 可調整內容 |
 |---|---|
-| 一般與快捷鍵 | 模式切換、提示時間、自訂快捷鍵 |
+| 一般與快捷鍵 | 每個 App 的中英文模式記憶、提示時間、自訂快捷鍵 |
 | 候選字 | 字體大小、每頁候選數、垂直或水平排列、Emoji 快選、管理置頂候選 |
 | 智慧選字 | AI 開關、模型下載進度、移除與 Core ML 運算狀態 |
 | 標點符號 | 半形、全形或智慧補標點 |
 | 專業詞庫 | 搜尋領域與範例詞，分別啟用各套詞庫 |
 | 快捷片語 | 新增、編輯與移除代號 |
+| 中文詞庫 | 新增、搜尋與編輯帶有注音的個人中文詞彙 |
 | 英文詞庫 | 新增與管理個人英文識別詞 |
 | 備份與還原 | 匯出及匯入 JSON 個人資料 |
 | 關於 | 版本及組建資訊 |
@@ -111,7 +114,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 在「設定 → 專業詞庫」搜尋領域或範例詞，可同時開啟多套，從下次組字生效。單獨輸入完整讀音時，符合的術語會優先顯示。遇到句中同音詞，引擎會保留上下文的首選，並把術語放到候選前排。個人置頂和選字紀錄優先。
 
-20 套詞庫合計 **571,418 個不重複詞條**。跨領域用語會分別計入各套數量。讀音由字典自動配對，部分多音字可能需要手動選字。[詞庫來源與授權](THIRD_PARTY_NOTICES.md#professional-dictionaries)
+20 套詞庫合計 **571,418 個不重複詞條**。跨領域用語會分別計入各套數量。讀音採用標準注音，一詞可收錄多種讀音。[詞庫來源與授權](THIRD_PARTY_NOTICES.md#professional-dictionaries)
 
 <details>
 <summary>查看 20 套詞庫的詞條數與範例</summary>
@@ -217,6 +220,10 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ### 維護詞庫與推論後端
 
+可用 `python3 scripts/dictionaries/migrate-domains.py --check` 驗證抽象注音、同詞領域遮罩與詞庫目錄。多音字修正規則收錄在 `resources/dictionaries/polyphone-overrides.tsv`。
+
+App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sandbox ADR](docs/adr/app-sandbox-evaluation.md)
+
 - [詞庫目錄](resources/dictionaries/domains.json) 的 `id` 對應 `domains.tsv` 的位元位置，範圍為 0–63。新增詞庫請使用新的 ID，保留舊 ID，並更新範例和詞數。目錄順序只影響設定頁的顯示順序。
 - [Rust 引擎](crates/easysmartinput-core/src/engine/) 分別管理按鍵、組字、句中編輯、分段、候選、智慧標點、詞庫快照和 AI 排序。
 - 舊版 Candle／Metal 程式是獨立的[對照測試](scripts/ai/coreml-comparison/README.md)，有自己的 Cargo.lock，主工作區只建置輸入引擎和 FFI。
@@ -227,8 +234,8 @@ DMG 位於 `dist/dmg/`，映像內含單一圖形化安裝 App，檔案旁附有
 
 ```json
 {
-  "version": "0.5.9",
-  "build": 69
+  "version": "0.5.10",
+  "build": 70
 }
 ```
 

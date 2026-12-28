@@ -50,7 +50,10 @@ pub(crate) fn emoji_suffix(text: &str) -> Option<(&str, &'static str)> {
     })
 }
 
-use crate::domain_index::{bucket, BUCKETS};
+use crate::{
+    domain_index::{bucket, BUCKETS, HEADER},
+    phonetics::emit_dachen_reading,
+};
 
 use memmap2::Mmap;
 use std::{fs::File, path::Path};
@@ -67,24 +70,22 @@ fn offset(bytes: &[u8], i: usize) -> Option<usize> {
 
 impl Domains {
     pub(crate) fn open(root: &Path) -> Option<Self> {
-        let path = root.join("dictionaries/domains.bin");
-        let file = if root == Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")
-            || root
-                == Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .parent()?
-                    .parent()?
-                    .join("resources")
-        {
-            File::open(Path::new(env!("OUT_DIR")).join("domains.bin")).ok()?
-        } else {
-            File::open(path).ok()?
-        };
+        let file = File::open(root.join("dictionaries/domains.bin"));
+        #[cfg(test)]
+        let file = file.or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                File::open(Path::new(env!("OUT_DIR")).join("domains.bin"))
+            } else {
+                Err(error)
+            }
+        });
+        let file = file.ok()?;
         // SAFETY: the signed bundle is immutable. Updates replace the bundle,
         // never truncate a mapped file. Build outputs are also replaced atomically.
         let data = unsafe { Mmap::map(&file).ok()? };
-        let count = offset(&data, BUCKETS)?;
+        let count = offset(data.strip_prefix(HEADER)?, BUCKETS)?;
         let text_start = (BUCKETS + 1 + count).checked_mul(4)?;
-        (text_start < data.len()).then_some(Self { data, text_start })
+        (HEADER.len() + text_start < data.len()).then_some(Self { data, text_start })
     }
 
     pub(crate) fn matches<'a>(
@@ -92,18 +93,37 @@ impl Domains {
         reading: &'a str,
         mask: u64,
     ) -> impl Iterator<Item = &'a str> {
-        let slot = bucket(reading);
-        let start = offset(&self.data, slot).unwrap_or(0);
-        let end = offset(&self.data, slot + 1)
-            .unwrap_or(0)
-            .min(self.text_start / 4 - BUCKETS - 1);
+        // A professional candidate covers at most twelve syllables. Four
+        // UTF-8 symbols (up to three bytes each) and a separator fit each.
+        let mut canonical = [0u8; 12 * 13];
+        let mut length = 0;
+        let valid = emit_dachen_reading(reading, |symbol| {
+            let end = length + symbol.len_utf8();
+            symbol.encode_utf8(canonical.get_mut(length..end)?);
+            length = end;
+            Some(())
+        })
+        .is_some();
+        let slot = bucket(std::str::from_utf8(&canonical[..length]).unwrap_or_default());
+        let data = &self.data[HEADER.len()..];
+        let start = if valid {
+            offset(data, slot).unwrap_or(0)
+        } else {
+            0
+        };
+        let end = if valid {
+            offset(data, slot + 1).unwrap_or(0)
+        } else {
+            0
+        }
+        .min(self.text_start / 4 - BUCKETS - 1);
         (start..end).filter_map(move |i| {
-            let pos = offset(&self.data, BUCKETS + 1 + i)?;
-            let rest = self.data.get(self.text_start + pos..)?;
-            let length = rest.iter().position(|&byte| byte == b'\n')?;
-            let line = std::str::from_utf8(&rest[..length]).ok()?;
+            let pos = offset(data, BUCKETS + 1 + i)?;
+            let rest = data.get(self.text_start.checked_add(pos)?..)?;
+            let end = rest.iter().position(|&byte| byte == b'\n')?;
+            let line = std::str::from_utf8(&rest[..end]).ok()?;
             let (keys, fields) = line.split_once('\t')?;
-            if keys != reading {
+            if keys.as_bytes() != &canonical[..length] {
                 return None;
             }
             let (bits, word) = fields.split_once('\t')?;
@@ -227,7 +247,7 @@ mod tests {
 #[cfg(test)]
 mod index_tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn all_domain_entries_are_reachable_and_scoped() {
@@ -235,6 +255,7 @@ mod index_tests {
         let catalog: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../../../resources/dictionaries/domains.json"))
                 .unwrap();
+        let mut masks = HashMap::new();
         let mut counts = [0usize; 64];
         let domains =
             Domains::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")).unwrap();
@@ -243,21 +264,28 @@ mod index_tests {
         )
         .unwrap();
         for line in source.lines() {
-            let (keys, rest) = line.split_once('\t').unwrap();
+            let (reading, rest) = line.split_once('\t').unwrap();
+            let keys = crate::phonetics::zhuyin_to_dachen_keys(reading).unwrap();
             let (bits, word) = rest.split_once('\t').unwrap();
             let mask: u64 = bits.parse().unwrap();
             assert_ne!(mask, 0);
-            assert!(seen.insert(word), "{word}");
-            assert!(crate::recognizer::phonetic_sequence(keys), "{line}");
+            assert!(seen.insert((reading, word)), "{line}");
+            assert_eq!(
+                crate::phonetics::normalize_zhuyin(reading).as_deref(),
+                Some(reading)
+            );
+            let first = masks.insert(word, mask);
+            assert!(first.is_none_or(|previous| previous == mask), "{word}");
+            assert!(crate::recognizer::phonetic_sequence(&keys), "{line}");
             assert_eq!(
                 keys.matches(['3', '4', '6', '7', ' ']).count(),
                 word.chars().count(),
                 "{line}"
             );
-            assert!(domains.matches(keys, mask).any(|w| w == word), "{line}");
-            assert!(!domains.matches(keys, !mask).any(|w| w == word), "{line}");
+            assert!(domains.matches(&keys, mask).any(|w| w == word), "{line}");
+            assert!(!domains.matches(&keys, !mask).any(|w| w == word), "{line}");
             for (index, count) in counts.iter_mut().enumerate() {
-                if mask & (1 << index) != 0 {
+                if first.is_none() && mask & (1 << index) != 0 {
                     *count += 1;
                 }
             }
@@ -271,7 +299,7 @@ mod index_tests {
         assert_eq!(counts, [0; 64]);
         println!(
             "Verified {} distinct terms in {} packs",
-            seen.len(),
+            masks.len(),
             catalog.len()
         );
     }

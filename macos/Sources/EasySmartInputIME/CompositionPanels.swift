@@ -23,6 +23,10 @@ final class CompositionPanels {
     func showStatus(mode: InputMode, preferences: InputPreferences, visibleFrame: NSRect) {
         status.show(mode: mode, preferences: preferences, visibleFrame: visibleFrame)
     }
+    func showSecureInputWarning(_ text: String, visibleFrame: NSRect) {
+        status.showWarning(text, visibleFrame: visibleFrame, durationMs: 3500)
+    }
+    func hideSecureInputWarning() { status.hideWarning() }
     func hideAIStatus() { aiHint.hide() }
     func showAIStatus(_ text: String, anchor: NSRect, visibleFrame: NSRect) {
         aiHint.updateStatus(text, anchor: anchor, screen: visibleFrame)
@@ -32,7 +36,7 @@ final class CompositionPanels {
     }
     func update(_ response: EngineResponse, caretRect: NSRect, visibleFrame: NSRect) {
         aiHint.retainIfValid(response)
-        if response.preferences?.showModeHint == false { status.hide() }
+        if response.preferences?.showModeHint == false { status.hideModeHint() }
         if let suggestion = response.snippetSuggestion {
             candidates.hide()
             snippet.update(suggestion, caretRect: caretRect, visibleFrame: visibleFrame)

@@ -19,6 +19,7 @@ mod keys;
 mod punctuation;
 mod segments;
 mod token;
+mod user_dictionary;
 use segments::system_english_words;
 struct SharedResources {
     root: PathBuf,
@@ -126,12 +127,16 @@ impl Engine {
 
     pub fn handle_request(&mut self, event: InputEvent, compact: bool) -> EngineResponse {
         self.compact_response = compact;
+        if matches!(&event, InputEvent::SetInputMode { mode } if *mode == self.input_mode) {
+            return self.response(true, None);
+        }
         if !matches!(
             &event,
             InputEvent::GetSettings
                 | InputEvent::GetPreferences
                 | InputEvent::GetBackup
                 | InputEvent::ListEnglishTerms
+                | InputEvent::ValidateUserPhrase { .. }
                 | InputEvent::GetAiRequest
                 | InputEvent::GetAiTailRequest
                 | InputEvent::GetAiBackwardRequest { .. }
@@ -165,18 +170,13 @@ impl Engine {
                 response
             }
             InputEvent::ToggleInputMode => {
-                self.punctuation.closing.clear();
-                let mut result = self.commit(false, true);
-                self.token.snippet_start_allowed = true;
-                self.context.clear();
-                self.input_mode = match self.input_mode {
+                let mode = match self.input_mode {
                     InputMode::Mixed => InputMode::English,
                     InputMode::English => InputMode::Mixed,
                 };
-                result.input_mode = self.input_mode;
-                result.handled = true;
-                result
+                self.set_input_mode(mode)
             }
+            InputEvent::SetInputMode { mode } => self.set_input_mode(mode),
             InputEvent::SelectCandidate { index } => {
                 if index >= self.buffer.state.candidates.len() {
                     let mut r = self.response(true, None);
@@ -222,6 +222,31 @@ impl Engine {
             }
             InputEvent::UpdatePreferences { preferences } => {
                 let result = self.store.update_preferences(preferences);
+                self.settings_response(result.err())
+            }
+            InputEvent::ValidateUserPhrase { reading, text } => {
+                let mut result = self.response(true, None);
+                result.error = UserPhrase::new(&reading, text)
+                    .err()
+                    .map(|error| error.to_string());
+                result
+            }
+            InputEvent::UpsertUserPhrase { reading, text } => {
+                let result = self.store.upsert_user_phrase(UserPhrase { reading, text });
+                self.settings_response(result.err())
+            }
+            InputEvent::ReplaceUserPhrase {
+                previous,
+                reading,
+                text,
+            } => {
+                let result = self
+                    .store
+                    .save_user_phrase(Some(previous), UserPhrase { reading, text });
+                self.settings_response(result.err())
+            }
+            InputEvent::RemoveUserPhrase { reading, text } => {
+                let result = self.store.remove_user_phrase(UserPhrase { reading, text });
                 self.settings_response(result.err())
             }
             InputEvent::UpsertSnippet { trigger, expansion } => {
@@ -320,6 +345,17 @@ impl Engine {
         }
         response
     }
+    fn set_input_mode(&mut self, mode: InputMode) -> EngineResponse {
+        self.punctuation.closing.clear();
+        let mut result = self.commit(false, true);
+        self.token.snippet_start_allowed = true;
+        self.context.clear();
+        self.input_mode = mode;
+        result.input_mode = mode;
+        result.handled = true;
+        result
+    }
+
     fn settings_response(&self, error: Option<EngineError>) -> EngineResponse {
         let mut r = self.response(true, None);
         if let Some(error) = error {
@@ -330,6 +366,7 @@ impl Engine {
             r.snippets = Some(snippets);
             r.english_terms = self.store.english_terms().ok();
             r.pinned_candidates = Some(self.store.pinned_candidates());
+            r.user_phrases = Some(self.store.user_phrases());
         }
         r
     }
@@ -381,6 +418,7 @@ impl Engine {
     fn clear(&mut self) {
         self.buffer.raw.clear();
         self.segments.completed_prefixes.clear();
+        self.segments.professional_prefix_checks.clear();
         self.segments.phonetic_boundaries.clear();
         self.buffer.learnable_candidates = false;
         self.token.pins = Arc::default();

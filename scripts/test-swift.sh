@@ -13,4 +13,13 @@ if [[ -d "$FRAMEWORKS/Testing.framework" && ! -d "$DEVELOPER/Platforms" ]]; then
            -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays
            -Xlinker -rpath -Xlinker "$FRAMEWORKS")
 fi
+TEST_RESOURCES="$(mktemp -d)"
+trap 'rm -rf "$TEST_RESOURCES"' EXIT
+mkdir -p "$TEST_RESOURCES/dictionaries"
+ln -s "$ROOT/resources/english-terms.txt" "$TEST_RESOURCES/english-terms.txt"
+for resource in developer.csv domains.json generated; do
+    ln -s "$ROOT/resources/dictionaries/$resource" "$TEST_RESOURCES/dictionaries/$resource"
+done
+ln -s "$ROOT/target/release/domains.bin" "$TEST_RESOURCES/dictionaries/domains.bin"
+export EASYSMARTINPUT_TEST_RESOURCES="$TEST_RESOURCES"
 swift test "${ARGS[@]}"

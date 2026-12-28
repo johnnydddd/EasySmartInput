@@ -16,6 +16,17 @@ public struct PinnedCandidate: Codable, Equatable, Identifiable {
         "0":"ㄢ", "p":"ㄣ", ";":"ㄤ", "/":"ㄥ", "-":"ㄦ", "6":"ˊ", "3":"ˇ", "4":"ˋ", "7":"˙"
     ]
 }
+public struct UserPhrase: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let reading: String
+    public let text: String
+    public var id: Self { self }
+
+    public init(reading: String, text: String) {
+        self.reading = reading
+        self.text = text
+    }
+}
+
 public struct LearnedChoice: Codable, Equatable {
     public var reading: String, text: String
     public var count: UInt64
@@ -29,6 +40,23 @@ public struct BackupDocument: Codable, Equatable {
     public var snippets: [TextSnippet]
     public var pinnedCandidates: [PinnedCandidate]
     public var choices: [LearnedChoice]
+    public var userPhrases: [UserPhrase]
+
+    private enum CodingKeys: String, CodingKey {
+        case format, version, preferences, englishTerms, snippets, pinnedCandidates, choices, userPhrases
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        format = try values.decode(String.self, forKey: .format)
+        version = try values.decode(Int.self, forKey: .version)
+        preferences = try values.decode(InputPreferences.self, forKey: .preferences)
+        englishTerms = try values.decode([String].self, forKey: .englishTerms)
+        snippets = try values.decode([TextSnippet].self, forKey: .snippets)
+        pinnedCandidates = try values.decode([PinnedCandidate].self, forKey: .pinnedCandidates)
+        choices = try values.decode([LearnedChoice].self, forKey: .choices)
+        userPhrases = try values.decodeIfPresent([UserPhrase].self, forKey: .userPhrases) ?? []
+    }
 
     public static func read(from url: URL) throws -> Self {
         guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

@@ -442,3 +442,36 @@ fn each_domain_supplies_candidates_and_respects_sentence_boundaries() {
         .iter()
         .any(|c| c.display_text.as_deref() == Some("自供能")));
 }
+
+#[test]
+fn professional_terms_accept_curated_alternate_readings() {
+    let (mut e, _temp) = engine();
+    let preferences = InputPreferences {
+        software_terms: true,
+        finance_terms: true,
+        medical_terms: true,
+        legal_terms: true,
+        additional_domains: u64::from(u16::MAX),
+        ..InputPreferences::default()
+    };
+    e.handle(InputEvent::UpdatePreferences { preferences });
+    for (word, readings) in [
+        ("角色", ["ㄐㄩㄝˊ ㄙㄜˋ", "ㄐㄧㄠˇ ㄙㄜˋ"]),
+        ("酵素", ["ㄐㄧㄠˋ ㄙㄨˋ", "ㄒㄧㄠˋ ㄙㄨˋ"]),
+        ("調變", ["ㄊㄧㄠˊ ㄅㄧㄢˋ", "ㄉㄧㄠˋ ㄅㄧㄢˋ"]),
+        ("液體", ["ㄧˋ ㄊㄧˇ", "ㄧㄝˋ ㄊㄧˇ"]),
+    ] {
+        for reading in readings {
+            let keys = easysmartinput_core::phonetics::zhuyin_to_dachen_keys(reading).unwrap();
+            let result = type_text(&mut e, &keys);
+            assert!(
+                result
+                    .candidates
+                    .iter()
+                    .any(|candidate| candidate.text == word),
+                "{word} {reading}: {:?}",
+                result.candidates
+            );
+        }
+    }
+}

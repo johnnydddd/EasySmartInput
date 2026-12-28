@@ -11,4 +11,7 @@
 .DS_Store
 
 __pycache__/
-/docs/
+/docs/*
+!/docs/adr/
+/docs/adr/*
+!/docs/adr/app-sandbox-evaluation.md
