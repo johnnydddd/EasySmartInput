@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**[下載最新已發布的安裝檔 v0.5.2（24.3 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.2/EasySmartInput-0.5.2-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.2)
+**[下載 v0.5.9 安裝檔（16.7 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.9/EasySmartInput-0.5.9-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.9)
 
 [安裝](#安裝) · [使用方式](#使用方式) · [專業詞庫](#專業詞庫) · [智慧選字](#智慧選字) · [資料與隱私](#資料與隱私) · [開發與建置](#開發與建置)
 
@@ -18,9 +18,7 @@
 
 EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸入「使用 Python 開發後端 API」或「共 12.5 公斤」，按方向鍵回頭改字，最後按 Enter 送出整句。英文保留原始大小寫，接在中文後方時會自動補上空格。
 
-## v0.5.9 原始碼更新
-
-下列功能已納入 `master`，可依[建置說明](#開發與建置)從原始碼安裝。
+## v0.5.9 更新重點
 
 - **智慧標點**　選用「智慧」模式後，按 Enter 確認組字時會依句型補上標點。Shift＋Enter 可直接送出原文。
 - **AI 前文回查**　完成新字後會回查前 16 個位置，利用新增的後文重新判斷同音字。當次手動選字與置頂詞優先。
