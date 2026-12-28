@@ -419,3 +419,102 @@ fn read_only_queries_preserve_pending_ranking() {
     });
     assert!(result.ai_selection_notice.is_some());
 }
+
+#[test]
+fn new_context_rechecks_individual_syllables_inside_phrases() {
+    let (mut engine, _temp) = engine();
+    enable(&mut engine);
+    type_text(&mut engine, "gj bj45j/ jo4fm,4bp42k7jp6");
+    let earlier = engine
+        .handle(InputEvent::GetAiBackwardRequest { index: 4 })
+        .ai_ranking_request
+        .unwrap();
+    assert_eq!(earlier.options[0], "衛");
+    engine.handle(InputEvent::ApplyAiRanking {
+        revision: earlier.revision,
+        choice: 0,
+        probability: 0.99,
+        margin: 0.0,
+    });
+    for c in "y4".chars() {
+        engine.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    let request = engine
+        .handle(InputEvent::GetAiBackwardRequest { index: 5 })
+        .ai_ranking_request
+        .unwrap();
+    assert_eq!(request.left, "輸入中");
+    assert_eq!(request.right, "確認的文字");
+    let choice = request.options.iter().position(|s| s == "未").unwrap();
+    let result = engine.handle(InputEvent::ApplyAiRanking {
+        revision: request.revision,
+        choice,
+        probability: 0.96,
+        margin: 0.95,
+    });
+    assert_eq!(result.preedit, "輸入中未確認的文字");
+    assert!(result.commit_text.is_none());
+    assert_eq!(
+        press(&mut engine, Key::Enter).commit_text.as_deref(),
+        Some("輸入中未確認的文字")
+    );
+}
+
+#[test]
+fn backward_review_respects_pins_and_local_edits() {
+    let (mut e, _temp) = engine();
+    enable(&mut e);
+    e.handle(InputEvent::SetPinnedCandidate {
+        reading: "jo4".into(),
+        text: "衛".into(),
+        pinned: true,
+    });
+    type_text(&mut e, "gj bj45j/ jo4fm,4bp42k7jp6y4");
+    assert!(e
+        .handle(InputEvent::GetAiBackwardRequest { index: 5 })
+        .ai_ranking_request
+        .is_none());
+    type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Left);
+    let menu = press(&mut e, Key::Down);
+    let index = menu
+        .candidates
+        .iter()
+        .position(|c| c.text == "妳好")
+        .unwrap();
+    e.handle(InputEvent::SelectCandidate { index });
+    assert!(e
+        .handle(InputEvent::GetAiBackwardRequest { index: 1 })
+        .ai_ranking_request
+        .is_none());
+}
+
+#[test]
+fn backward_review_with_learned_homophones_and_long_context() {
+    let (mut e, temp) = engine();
+    enable(&mut e);
+    let store = UserStore::open(&temp.path().join("user.sqlite3")).unwrap();
+    for word in ["衛", "未", "未"] {
+        store.record_choice("jo4", word).unwrap();
+    }
+    let before = type_text(&mut e, "gj bj45j/ jo4fm,4bp42k7jp6y4cjo4y42j/4q042j04");
+    assert_eq!(before.preedit, "輸入中衛確認的文字會自動判斷");
+    let request = e
+        .handle(InputEvent::GetAiBackwardRequest { index: 10 })
+        .ai_ranking_request
+        .unwrap();
+    assert_eq!(request.left, "輸入中");
+    assert_eq!(request.right, "確認的文字會自動判斷");
+    let choice = request.options.iter().position(|s| s == "未").unwrap();
+    let corrected = e.handle(InputEvent::ApplyAiRanking {
+        revision: request.revision,
+        choice,
+        probability: 0.99,
+        margin: 0.98,
+    });
+    assert_eq!(corrected.preedit, "輸入中未確認的文字會自動判斷");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some(corrected.preedit.as_str())
+    );
+}

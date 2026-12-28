@@ -4,9 +4,17 @@ pub(super) struct AiRankingState {
     pub(super) choices: HashMap<usize, char>,
     pub(super) request: Option<AiRankingRequest>,
     pub(super) target: Option<(usize, usize)>,
+    learned_target: bool,
     pub(super) reviewed: HashMap<usize, AiReview>,
     pub(super) revision: u64,
 }
+pub(super) enum Review {
+    Tail,
+    Context,
+    // Distance from the last character of the current composition.
+    Backward(usize),
+}
+
 const AI_REVIEW_CONFIDENCE: f64 = 0.90;
 
 pub(super) struct AiReview {
@@ -17,7 +25,7 @@ pub(super) struct AiReview {
 }
 
 impl Engine {
-    pub(super) fn prepare_ai_request(&mut self, tail_only: bool) -> EngineResponse {
+    pub(super) fn prepare_ai_request(&mut self, review: Review) -> EngineResponse {
         if !self.store.preferences().ai_candidate_ranking_enabled
             || self.input_mode != InputMode::Mixed
             || self.editor.insertion.is_some()
@@ -31,56 +39,68 @@ impl Engine {
             return self.response(true, None);
         };
         let chars: Vec<_> = self.buffer.state.preedit.chars().collect();
-        // Review the latest syllable first. For contextual follow-up, reuse
-        // confident decisions while their displayed character remains the same.
-        let review_at = |end: usize| {
-            self.ai
-                .reviewed
-                .get(&spans[end - 1].end)
-                .filter(|review| review.character == chars[end - 1])
+        let tail_only = matches!(review, Review::Tail);
+        let single = matches!(review, Review::Backward(_));
+        // A phrase score is not evidence for each of its characters. Use the
+        // original syllable even if the segmenter grouped it with a neighbor.
+        let ends = if let Review::Backward(distance) = review {
+            if distance == 0 || distance >= chars.len() || !chars.last().is_some_and(|c| is_han(*c))
+            {
+                return self.response(true, None);
+            }
+            vec![chars.len() - distance]
+        } else {
+            let review_at = |end: usize| {
+                self.ai
+                    .reviewed
+                    .get(&spans[end - 1].end)
+                    .filter(|review| review.character == chars[end - 1])
+            };
+            let mut ends: Vec<usize> = (1..=chars.len())
+                .filter(|&end| {
+                    if (tail_only && end != chars.len())
+                        || !is_han(chars[end - 1])
+                        || self
+                            .editor
+                            .manual_choices
+                            .contains_key(&spans[end - 1].start)
+                    {
+                        return false;
+                    }
+                    let Some(review) = review_at(end) else {
+                        return true;
+                    };
+                    if review.raw_len == self.buffer.raw.len() {
+                        return false;
+                    }
+                    if tail_only {
+                        return true;
+                    }
+                    let right_count = chars.len() - end;
+                    review.confidence < AI_REVIEW_CONFIDENCE
+                        && (right_count >= 2 || (right_count == 1 && end >= 4))
+                        && right_count > review.right_count
+                        && review.right_count < 2
+                })
+                .collect();
+            ends.sort_by_key(|&end| {
+                (
+                    end == chars.len(),
+                    review_at(end).is_none(),
+                    chars.len() - end < 2,
+                    std::cmp::Reverse(end),
+                )
+            });
+            ends
         };
-        let mut ends: Vec<usize> = (1..=chars.len())
-            .filter(|&end| {
-                if (tail_only && end != chars.len())
-                    || !is_han(chars[end - 1])
-                    || self
-                        .editor
-                        .manual_choices
-                        .contains_key(&spans[end - 1].start)
-                {
-                    return false;
-                }
-                let Some(review) = review_at(end) else {
-                    return true;
-                };
-                if review.raw_len == self.buffer.raw.len() {
-                    return false;
-                }
-                if tail_only {
-                    return true;
-                }
-                let right_count = chars.len() - end;
-                review.confidence < AI_REVIEW_CONFIDENCE
-                    && (right_count >= 2 || (right_count == 1 && end >= 4))
-                    && right_count > review.right_count
-                    && review.right_count < 2
-            })
-            .collect();
-        ends.sort_by_key(|&end| {
-            (
-                end == chars.len(),
-                review_at(end).is_none(),
-                chars.len() - end < 2,
-                std::cmp::Reverse(end),
-            )
-        });
         let raw = self.raw_text();
         let mut remaining_decodes = 8;
         for end in ends {
             // Try a complete dictionary phrase before a single character.
             // Phrase labels must cover the entire proposed span; suffix-only
             // candidates never become arbitrary multi-character combinations.
-            for length in (1..=end.min(3)).rev() {
+            let max_length = if single { 1 } else { end.min(3) };
+            for length in (1..=max_length).rev() {
                 let start = end - length;
                 if !chars[start..end].iter().all(|c| is_han(*c))
                     || spans[start..end]
@@ -100,15 +120,14 @@ impl Engine {
                     continue;
                 }
                 let current: String = chars[start..end].iter().collect();
-                if !is_traditional_candidate(&current)
-                    || self
-                        .token
-                        .choices
-                        .get(&(reading.to_owned(), current.clone()))
-                        .copied()
-                        .unwrap_or(0)
-                        > 0
-                {
+                // Past frequency is a preference, not a manual selection in
+                // this composition. Reconsider it only with new right context.
+                let contextual = single && chars.len() - end >= 2;
+                let learned = self
+                    .token
+                    .choices
+                    .contains_key(&(reading.to_owned(), current.clone()));
+                if !is_traditional_candidate(&current) || (learned && !contextual) {
                     continue;
                 }
                 if remaining_decodes == 0 {
@@ -135,13 +154,11 @@ impl Engine {
                             self.resources.ai_phrase_characters.contains(&character)
                         })
                         && !options.contains(&label)
-                        && self
-                            .token
-                            .choices
-                            .get(&(reading.to_owned(), label.clone()))
-                            .copied()
-                            .unwrap_or(0)
-                            == 0
+                        && (contextual
+                            || !self
+                                .token
+                                .choices
+                                .contains_key(&(reading.to_owned(), label.clone())))
                     {
                         options.push(label);
                         if options.len() == 6 {
@@ -171,6 +188,7 @@ impl Engine {
                 };
                 self.ai.request = Some(request.clone());
                 self.ai.target = Some((start, end));
+                self.ai.learned_target = learned;
                 let mut response = self.response(true, None);
                 response.ai_ranking_request = Some(request);
                 return response;
@@ -243,6 +261,7 @@ impl Engine {
                 })
         });
         let kind = if choice != 0
+            && (!self.ai.learned_target || (probability >= 0.95 && margin >= 0.70))
             && sufficient_ai_confidence(
                 label.chars().count(),
                 request.left.chars().count(),

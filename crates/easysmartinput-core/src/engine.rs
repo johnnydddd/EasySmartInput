@@ -134,14 +134,18 @@ impl Engine {
                 | InputEvent::ListEnglishTerms
                 | InputEvent::GetAiRequest
                 | InputEvent::GetAiTailRequest
+                | InputEvent::GetAiBackwardRequest { .. }
                 | InputEvent::ApplyAiRanking { .. }
         ) {
             self.ai.revision = self.ai.revision.wrapping_add(1);
             self.ai.request = None;
         }
         match event {
-            InputEvent::GetAiRequest => self.prepare_ai_request(false),
-            InputEvent::GetAiTailRequest => self.prepare_ai_request(true),
+            InputEvent::GetAiRequest => self.prepare_ai_request(ai::Review::Context),
+            InputEvent::GetAiTailRequest => self.prepare_ai_request(ai::Review::Tail),
+            InputEvent::GetAiBackwardRequest { index } => {
+                self.prepare_ai_request(ai::Review::Backward(index))
+            }
             InputEvent::ApplyAiRanking {
                 revision,
                 choice,

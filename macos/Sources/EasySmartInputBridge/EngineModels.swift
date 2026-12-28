@@ -108,6 +108,11 @@ public struct InputEvent: Encodable, Sendable {
         var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
     }
     public static let getAiRequest = Self(type: "get_ai_request")
+    static func backwardReview(distance: Int) -> Self {
+        var event = Self(type: "get_ai_backward_request")
+        event.index = distance
+        return event
+    }
     public static let getAiTailRequest = Self(type: "get_ai_tail_request")
     public static func applyAiRanking(_ result: AiRankingResult) -> Self {
         var event = Self(type: "apply_ai_ranking")

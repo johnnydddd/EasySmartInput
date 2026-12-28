@@ -212,7 +212,7 @@ impl Engine {
                         return self.choose_candidate(index);
                     }
                 }
-                self.commit(false, true)
+                self.confirm_sentence(key.modifiers.shift)
             }
             Key::Tab if !key.modifiers.shift && self.buffer.state.snippet_suggestion.is_some() => {
                 let trigger = self
@@ -330,8 +330,12 @@ impl Engine {
                 self.buffer.state.snippet_suggestion = None;
                 let count = self.buffer.state.candidates.len();
                 if count > 0 {
+                    let in_middle = self
+                        .editor
+                        .cursor
+                        .is_some_and(|cursor| cursor < self.buffer.state.preedit.chars().count());
                     let selected = match (self.buffer.state.selected_index, key.key) {
-                        (None, Key::Down) => 0,
+                        (None, Key::Down) if !in_middle => 0,
                         (None, _) => count - 1,
                         (Some(index), Key::Down) => (index + 1) % count,
                         (Some(index), _) => (index + count - 1) % count,

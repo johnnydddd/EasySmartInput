@@ -177,7 +177,9 @@ struct SettingsView: View {
             Text("Shift／Option 送出的標點依這個設定輸出。全英文模式始終使用半形。")
                 .foregroundStyle(.secondary)
             if model.preferences.punctuationWidth == .smart {
-                Text("中文後用全形，英文與數字後用半形。例如「你好！」和「Hello!」。")
+                Text("按 Enter 確認時，會依句型補上標點。Shift＋Enter 可直接送出原文。")
+                Text("手動輸入標點時，中文後用全形，英文與數字後用半形。")
+                    .foregroundStyle(.secondary)
             }
             GroupBox("中文標點對照") {
                 VStack(alignment: .leading, spacing: 12) {

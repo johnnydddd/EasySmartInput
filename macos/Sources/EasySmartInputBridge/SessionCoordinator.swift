@@ -242,16 +242,28 @@ public final class SessionCoordinator {
             await self.evaluateAI(.getAiTailRequest, generation: generation)
             guard !Task.isCancelled, self.aiGeneration == generation else { return }
             try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled, self.aiGeneration == generation else { return }
             await self.evaluateAI(.getAiRequest, generation: generation)
+            // Revisit recent syllables even when a previous phrase decision
+            // was confident. Stop immediately when the composition changes.
+            guard let last = self.presentation.preedit.unicodeScalars.last,
+                  last.properties.isIdeographic else { return }
+            let limit = min(16, self.presentation.preedit.unicodeScalars.count - 1)
+            guard limit > 0 else { return }
+            for distance in 1...limit {
+                guard !Task.isCancelled, self.aiGeneration == generation else { return }
+                await self.evaluateAI(.backwardReview(distance: distance), generation: generation,
+                                      correctionsOnly: true)
+            }
         }
     }
 
-    private func evaluateAI(_ event: InputEvent, generation: UInt64) async {
+    private func evaluateAI(_ event: InputEvent, generation: UInt64, correctionsOnly: Bool = false) async {
         guard !Task.isCancelled, aiGeneration == generation, active, client.isValid,
               canUseLocalAI(), preferences.aiCandidateRankingEnabled,
               let snapshot = try? engine.handle(event).aiRankingRequest else { return }
         aiIsEvaluating = true
-        publishAIStatus()
+        if !correctionsOnly { publishAIStatus() }
         let started = DispatchTime.now()
         var result = await aiWorker.rank(snapshot)
         // A just-cancelled previous inference may still occupy the single CPU
@@ -268,10 +280,10 @@ public final class SessionCoordinator {
         guard let result, preferences.aiCandidateRankingEnabled,
               DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds <= 100_000_000,
               let response = try? engine.handle(.applyAiRanking(result)) else {
-            publishAIStatus()
+            if !correctionsOnly { publishAIStatus() }
             return
         }
-        apply(response)
+        if !correctionsOnly || response.aiSelectionNotice?.kind == .selected { apply(response) }
     }
     private func notifyModeStatus(previous: EngineResponse) {
         let oldWidth = previous.inputMode == .english ? PunctuationWidth.half : (previous.preferences ?? .init()).punctuationWidth

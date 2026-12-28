@@ -57,6 +57,42 @@ enum PackagedInputCheck {
         guard sawEvaluation, sawTailDecision, let notice, notice.matches(client.marked) else {
             throw EasySmartInputError.engine("No visible AI decision event from live session")
         }
+        coordinator.cancel()
+        for key in "gj bj45j/ jo4fm,4bp42k7jp6y4" {
+            _ = coordinator.handle(key == " " ? .key(.space) : .key(.character, text: String(key)))
+        }
+        let correctionDeadline = Date().addingTimeInterval(3)
+        while client.marked != "輸入中未確認的文字", Date() < correctionDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard client.marked == "輸入中未確認的文字" else {
+            throw EasySmartInputError.engine("Backward review failed: " + client.marked)
+        }
+        print("Core ML backward review passed: " + client.marked)
+        // Recreate a returning user's history in the disposable profile.
+        coordinator.cancel()
+        for word in ["衛", "未", "未"] {
+            for key in "jo4" { _ = try engine.handle(.key(.character, text: String(key))) }
+            let menu = try engine.handle(.key(.down))
+            guard let index = menu.candidates.firstIndex(where: { $0.text == word }) else {
+                throw EasySmartInputError.engine("Missing homophone " + word)
+            }
+            _ = try engine.handle(.selectCandidate(index))
+            _ = try engine.handle(.reset)
+        }
+        for key in "gj bj45j/ jo4fm,4bp42k7jp6y4cjo4y42j/4q042j04" {
+            _ = coordinator.handle(key == " " ? .key(.space) : .key(.character, text: String(key)))
+        }
+        let expected = "輸入中未確認的文字會自動判斷"
+        let deadlineForSentence = Date().addingTimeInterval(3)
+        while client.marked != expected, Date() < deadlineForSentence {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        guard client.marked == expected else {
+            throw EasySmartInputError.engine("Learned homophone review failed: " + client.marked)
+        }
+        print("Core ML learned homophones passed: " + client.marked)
         print("Live Core ML status: ready → evaluating → " + notice.kind.rawValue + " (tail checked)")
     }
 

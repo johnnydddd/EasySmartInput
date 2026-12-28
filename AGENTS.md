@@ -8,5 +8,6 @@
 2. 執行與改動相關的測試，再執行 `./scripts/build-app.sh` 重新建置並驗證 App。
 3. 執行 `./scripts/install-dev.sh`，將新版安裝到目前使用者的 `~/Library/Input Methods/EasySmartInput.app`。
 4. 讀取已安裝 App 的 `Info.plist` 核對版本和組建號，並驗證簽章。在交付時回報已安裝的版本與任何未完成項目。
+5. 若 EasySmartInput 已在執行，核對常駐程序載入的執行檔與安裝檔的裝置號及 inode。若仍使用舊檔，先記錄目前輸入來源，必要時暫切 ABC，正常結束舊程序並恢復原輸入來源。重新核對程序與輸入來源，若仍未載入新版，明確回報。
 
 純文件或獨立測試調整若沒有改動 App，沿用目前的 App 版本。

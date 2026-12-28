@@ -43,6 +43,23 @@ private struct OfflineRanker: CandidateRanker {
         #expect(tokenizer.encode("A\u{2B91F}B") == [1, 0, 2])
     }
 
+    @Test func smartPunctuationOnConfirmation() throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: profile, compact: true)
+        _ = try engine.handle(.updatePreferences(InputPreferences(punctuationWidth: .smart)))
+        let client = RecordingClient()
+        let coordinator = SessionCoordinator(engine: engine, client: client, aiWorker: OfflineRanker())
+        for key in "su3cl3a87" { _ = coordinator.handle(.key(.character, text: String(key))) }
+        #expect(client.marked == "你好嗎")
+        #expect(client.inserted.isEmpty)
+        _ = coordinator.handle(.key(.enter))
+        #expect(client.inserted == ["你好嗎？"])
+        for key in "su3cl3" { _ = coordinator.handle(.key(.character, text: String(key))) }
+        _ = coordinator.handle(.key(.enter, modifiers: .init(shift: true)))
+        #expect(client.inserted == ["你好嗎？", "你好"])
+    }
+
     @Test func catalogAndFutureDomainRoundTrip() throws {
         let packs = DomainPack.load(from: resources)
         #expect(packs.count >= 20)

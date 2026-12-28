@@ -125,3 +125,61 @@ fn smart_brackets_match_across_language_changes() {
         Some("API）")
     );
 }
+
+#[test]
+fn smart_mode_adds_punctuation_when_enter_confirms_complete_text() {
+    let (mut e, _temp) = engine();
+    e.handle(InputEvent::UpdatePreferences {
+        preferences: InputPreferences {
+            punctuation_width: PunctuationWidth::Smart,
+            ..Default::default()
+        },
+    });
+    for (keys, original, expected) in [
+        ("su3cl3", "你好", "你好。"),
+        ("su3cl3a87", "你好嗎", "你好嗎？"),
+        (
+            "ji3y94hk4g454cjo4gj bj4y42j/4vm03y4ej/ s/6",
+            "我在測試智慧輸入自動選字功能",
+            "我在測試智慧輸入自動選字功能。",
+        ),
+    ] {
+        let composing = type_text(&mut e, keys);
+        assert_eq!(composing.preedit, original);
+        assert!(composing.commit_text.is_none());
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(expected)
+        );
+    }
+
+    for (keys, original) in [("API", "API"), ("123", "123"), ("gj bj4", "輸入")] {
+        assert_eq!(type_text(&mut e, keys).preedit, original);
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(original)
+        );
+    }
+
+    type_text(&mut e, "su3cl3");
+    let mut enter = KeyStroke::named(Key::Enter);
+    enter.modifiers.shift = true;
+    assert_eq!(
+        e.handle(InputEvent::Key(enter)).commit_text.as_deref(),
+        Some("你好")
+    );
+
+    type_text(&mut e, "su3cl3");
+    assert_eq!(
+        e.handle(InputEvent::Commit).commit_text.as_deref(),
+        Some("你好")
+    );
+
+    type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Down);
+    assert!(press(&mut e, Key::Enter).commit_text.is_none());
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你好。")
+    );
+}

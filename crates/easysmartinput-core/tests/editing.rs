@@ -636,3 +636,25 @@ fn emoji_is_explicit_and_replaces_only_the_trigger() {
     assert_eq!(press(&mut e, Key::Enter).commit_text.as_deref(), Some("😊"));
     assert!(e.handle(InputEvent::Commit).commit_text.is_none());
 }
+
+#[test]
+fn middle_down_opens_at_the_same_candidate_as_up() {
+    let (mut engine, _temp) = engine();
+    for raw in ["su3cl3", "g3m/4APIsu3cl3", "su3cl3su3cl3"] {
+        let original = type_text(&mut engine, raw).preedit;
+        press(&mut engine, Key::Left);
+        let up = press(&mut engine, Key::Up);
+        press(&mut engine, Key::Escape);
+        let down = press(&mut engine, Key::Down);
+        assert!(down.candidates_visible && down.commit_text.is_none());
+        assert_eq!(down.preedit, original);
+        assert_eq!(down.selected_index, up.selected_index);
+        let selected = down.selected_index.unwrap();
+        assert_eq!(down.candidates[selected].kind, CandidateKind::Raw);
+        assert_eq!(down.candidates[selected].text, up.candidates[selected].text);
+        assert_eq!(press(&mut engine, Key::Down).selected_index, Some(0));
+        assert_eq!(press(&mut engine, Key::Up).selected_index, Some(selected));
+    }
+    type_text(&mut engine, "su3cl3");
+    assert_eq!(press(&mut engine, Key::Down).selected_index, Some(0));
+}

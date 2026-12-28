@@ -96,6 +96,9 @@ pub enum InputEvent {
     },
     GetAiRequest,
     GetAiTailRequest,
+    GetAiBackwardRequest {
+        index: usize,
+    },
     ApplyAiRanking {
         revision: u64,
         choice: usize,
