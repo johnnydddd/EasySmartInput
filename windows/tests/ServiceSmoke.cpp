@@ -66,7 +66,7 @@ int main(int argc, char** argv) try {
             if (eaten) check(keys->KeyDown(vk, 1, &eaten), "key");
         }
         if (!!eaten != expected) {
-            std::cerr << "Unexpected key handling " << vk << ", text length " << store->text.size() << std::endl;
+            std::cerr << "Unexpected key handling " << vk << ", expected " << expected << ", text length " << store->text.size() << std::endl;
             throw std::runtime_error("keystroke");
         }
     };
@@ -96,13 +96,27 @@ int main(int argc, char** argv) try {
     if (store->text != selected) throw std::runtime_error("selected text lost on cancel");
     store->selection.acpStart = store->selection.acpEnd;
     press('S');
-    check(manager->SetFocus(nullptr), "blur");
-    check(manager->SetFocus(document.Get()), "focus");
-    press(VK_RETURN, false);
+    std::cout << "Composition, commit, mixed input, first tone and cancellation passed" << std::endl;
+    ComPtr<ITfDocumentMgr> passwordDocument;
+    check(manager->CreateDocumentMgr(&passwordDocument), "password document");
+    auto password = Microsoft::WRL::Make<TextStore>();
+    password->scope = IS_PASSWORD;
+    ComPtr<ITfContext> passwordContext;
+    check(passwordDocument->CreateContext(client, 0, static_cast<ITextStoreACP*>(password.Get()),
+                                          &passwordContext, &cookie), "password context");
+    check(passwordDocument->Push(passwordContext.Get()), "push password");
+    if (headless) check(host->sink->OnSetFocus(FALSE), "keyboard blur");
+    check(manager->SetFocus(passwordDocument.Get()), "focus password");
+    context.Swap(passwordContext);
+    if (headless) check(host->sink->OnSetFocus(TRUE), "keyboard focus");
     const auto before = store->text;
-    store->scope = IS_PASSWORD;
+    press(VK_RETURN, false);
     press('S', false);
-    if (store->text != before) throw std::runtime_error("password changed");
+    if (!password->text.empty() || store->text != before) throw std::runtime_error("password changed");
+    check(manager->SetFocus(document.Get()), "restore document");
+    context.Swap(passwordContext);
+    press(VK_RETURN, false);
+    check(passwordDocument->Pop(TF_POPF_ALL), "pop password");
     if (headless) check(service->Deactivate(), "deactivate");
     else check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
                                         profileId, nullptr, flags), "deactivate profile");
