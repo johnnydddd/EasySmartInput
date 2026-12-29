@@ -1,5 +1,13 @@
 # EasySmartInput 專案指引
 
+## 注意事項
+
+- Use `agent-browser` for browser automation. Before the first use, run `agent-browser skills get core` and follow it.
+- Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
+- 儘量減少使用 `useEffect`。
+- 更改或開發完成後，自我檢視是否有 slop code，如果有就進行優化。
+- 請以 UX 可用性專家的角度，運用雅各布定律（Jakob's Law）來設計系統。
+
 ## 小改版與本機安裝
 
 每次完成一批會改變 EasySmartInput App 的小改版或修正，都要在交付前完成下列步驟。使用者若指定版本號或要求暫緩安裝，依當次指示處理。
