@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+project(EasySmartInput LANGUAGES CXX)
+if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Use the x64 Visual Studio toolchain")
+endif()
+set(CMAKE_CXX_STANDARD 17)
+add_compile_options(/W4 /utf-8 /EHsc)
+add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+set(engine "${CMAKE_CURRENT_SOURCE_DIR}/../target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib")
+add_library(EasySmartInput SHARED tsf/Server.cpp tsf/TextService.cpp tsf/Service.def)
+target_link_libraries(EasySmartInput PRIVATE "${engine}" windowsapp ole32 oleaut32 uuid
+  ws2_32 userenv bcrypt ntdll advapi32 kernel32 shell32 synchronization)

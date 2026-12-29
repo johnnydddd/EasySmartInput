@@ -23,3 +23,6 @@ Copy-Item resources/dictionaries/domains.json,resources/dictionaries/developer.c
 Copy-Item -Recurse -Force resources/dictionaries/generated "$resources/dictionaries"
 cl.exe /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /MD windows/tests/EngineSmoke.cpp "/Fe:$out/EngineSmoke.exe" "/Fo:$out/EngineSmoke.obj" "$out/easysmartinput_ffi.lib" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib ole32.lib shell32.lib synchronization.lib
 python windows/tests/engine_smoke.py "$out/EngineSmoke.exe" $resources
+cmake -S windows -B target/windows -A x64
+cmake --build target/windows --config Release
+Copy-Item target/windows/Release/EasySmartInput.dll $out
