@@ -2,6 +2,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct InlineEditor {
     pub(super) cursor: Option<usize>,
+    pub(super) highlight_at_end: bool,
     pub(super) insertion: Option<InlineInsertion>,
     pub(super) manual_choices: HashMap<usize, char>,
 }
@@ -66,18 +67,50 @@ impl Engine {
         }
     }
 
+    pub(super) fn highlighted_characters(&self) -> Option<std::ops::Range<usize>> {
+        let cursor = self.editor.cursor?;
+        let state = &self.buffer.state;
+        let count = state.preedit.chars().count();
+        if self.editor.insertion.is_some()
+            || cursor == 0
+            || count == 0
+            || (cursor >= count && !self.editor.highlight_at_end && !state.candidates_visible)
+        {
+            return None;
+        }
+        let end = cursor.min(count);
+        let length = if state.candidates_visible {
+            state
+                .selected_index
+                .and_then(|index| state.candidates.get(index))
+                .filter(|candidate| candidate.kind != CandidateKind::Raw)
+                .and_then(|candidate| candidate.display_text.as_ref())
+                .map_or(1, |label| label.chars().count().max(1))
+        } else {
+            1
+        };
+        Some(end.saturating_sub(length)..end)
+    }
+
     pub(super) fn move_edit_cursor(&mut self, left: bool) {
         let count = self.buffer.state.preedit.chars().count();
         let cursor = self.editor.cursor.unwrap_or(count);
-        self.set_edit_cursor(if left {
-            cursor.saturating_sub(1)
+        let (next, highlight_at_end) = if left {
+            if cursor == count && !self.editor.highlight_at_end {
+                (count, true)
+            } else {
+                (cursor.saturating_sub(1), false)
+            }
         } else {
-            (cursor + 1).min(count)
-        });
+            let next = (cursor + 1).min(count);
+            (next, cursor < count && next == count)
+        };
+        self.set_edit_cursor(next, highlight_at_end);
     }
 
-    pub(super) fn set_edit_cursor(&mut self, cursor: usize) {
+    pub(super) fn set_edit_cursor(&mut self, cursor: usize, highlight_at_end: bool) {
         self.editor.cursor = Some(cursor);
+        self.editor.highlight_at_end = highlight_at_end;
         self.buffer.state.candidates_visible = false;
         self.buffer.state.selected_index = None;
         self.buffer.state.candidates.clear();
@@ -92,16 +125,24 @@ impl Engine {
         let Some(cursor) = self.editor.cursor else {
             return;
         };
-        if cursor == 0 {
+        let boundary = self
+            .highlighted_characters()
+            .map_or(cursor, |range| range.start);
+        let Some(index) = boundary.checked_sub(1) else {
             return;
-        }
+        };
         let Some(spans) = self.character_spans() else {
             return;
         };
-        self.delete_character(&spans, cursor - 1);
+        self.delete_character(&spans, index, cursor - 1);
     }
 
-    pub(super) fn delete_character(&mut self, spans: &[std::ops::Range<usize>], index: usize) {
+    pub(super) fn delete_character(
+        &mut self,
+        spans: &[std::ops::Range<usize>],
+        index: usize,
+        cursor_after_delete: usize,
+    ) {
         self.remove_composition_keys(spans[index].clone());
         let mut characters: Vec<char> = self.buffer.state.preedit.chars().collect();
         characters.remove(index);
@@ -112,7 +153,7 @@ impl Engine {
         self.buffer.state.preedit = characters.into_iter().collect();
         self.buffer.default_commit = self.buffer.state.preedit.clone();
         self.rebuild_composition_checkpoints();
-        self.set_edit_cursor(index);
+        self.set_edit_cursor(cursor_after_delete, self.editor.highlight_at_end);
         self.buffer.state.candidate_reading = Some(self.raw_text());
     }
 
@@ -187,6 +228,7 @@ impl Engine {
         let Some(cursor) = self.editor.cursor.take() else {
             return;
         };
+        self.editor.highlight_at_end = false;
         self.buffer.state.candidates_visible = false;
         self.buffer.state.selected_index = None;
         let Some(spans) = self.character_spans() else {
@@ -355,7 +397,7 @@ impl Engine {
                             text: text.clone(),
                             display_text: text.chars().last().map(|c| c.to_string()),
                             kind: CandidateKind::Chinese,
-                            is_pinned: false,
+                            is_pinned: self.is_pinned(&self.raw_text(), &text),
                         },
                     );
                     self.buffer.learnable_candidates = false;

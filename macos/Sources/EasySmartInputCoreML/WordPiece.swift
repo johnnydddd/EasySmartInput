@@ -1,6 +1,12 @@
 import Foundation
 
 struct WordPiece {
+    struct EncodedToken: Equatable {
+        let id: Int32
+        /// 此 token 對應回原始字串的 Character 結尾索引（1-based）。
+        let endIndex: Int
+    }
+
     private let vocabulary: [Data: Int32]
     let vocabularySize: Int
     let unknown: Int32
@@ -61,6 +67,77 @@ struct WordPiece {
         }
         output.append(contentsOf: pieces(token))
         return output
+    }
+
+    /// 將字串編碼為 WordPiece token，並記錄每個 token 在原始字串中的 Character 結尾位置。
+    func encodeWithCharacterEnds(_ text: String) -> [EncodedToken] {
+        let chars = Array(text)
+        var result: [EncodedToken] = []
+        var asciiBuffer: [(scalar: Unicode.Scalar, charEnd: Int)] = []
+
+        func flushBuffer() {
+            guard !asciiBuffer.isEmpty else { return }
+            let scalars = asciiBuffer.map(\.scalar)
+            let ends = asciiBuffer.map(\.charEnd)
+            asciiBuffer.removeAll(keepingCapacity: true)
+            guard scalars.count <= 100 else {
+                result.append(EncodedToken(id: unknown, endIndex: ends.last!))
+                return
+            }
+            var start = 0
+            while start < scalars.count {
+                var matched: (end: Int, id: Int32)?
+                for end in stride(from: scalars.count, to: start, by: -1) {
+                    let piece = String(String.UnicodeScalarView(scalars[start..<end]))
+                    if let tokenID = id(start == 0 ? piece : "##" + piece) {
+                        matched = (end, tokenID)
+                        break
+                    }
+                }
+                guard let matched else {
+                    result.append(EncodedToken(id: unknown, endIndex: ends.last!))
+                    return
+                }
+                result.append(EncodedToken(id: matched.id, endIndex: ends[matched.end - 1]))
+                start = matched.end
+            }
+        }
+
+        for (index, character) in chars.enumerated() {
+            let charEnd = index + 1
+            let scalars = Array(character.unicodeScalars)
+            if scalars.allSatisfy({ $0.properties.isWhitespace || $0.value == 9 || $0.value == 10 || $0.value == 13 }) {
+                flushBuffer()
+                continue
+            }
+            if scalars.count == 1, Self.isChinese(scalars[0].value) {
+                flushBuffer()
+                result.append(EncodedToken(id: id(String(character)) ?? unknown, endIndex: charEnd))
+                continue
+            }
+            let normalized = String(character).lowercased().decomposedStringWithCanonicalMapping
+            for scalar in normalized.unicodeScalars {
+                if scalar.properties.generalCategory == .nonspacingMark || scalar.value == 0xFFFD { continue }
+                switch scalar.properties.generalCategory {
+                case .control, .format, .unassigned, .privateUse: continue
+                default: break
+                }
+                if scalar == " " || Self.isPunctuation(scalar) {
+                    flushBuffer()
+                    if scalar != " " {
+                        result.append(EncodedToken(id: id(String(scalar)) ?? unknown, endIndex: charEnd))
+                    }
+                } else {
+                    asciiBuffer.append((scalar, charEnd))
+                }
+            }
+        }
+        flushBuffer()
+        return result
+    }
+
+    static func isChineseScalar(_ value: UInt32) -> Bool {
+        isChinese(value)
     }
 
     private func pieces(_ token: [Unicode.Scalar]) -> [Int32] {

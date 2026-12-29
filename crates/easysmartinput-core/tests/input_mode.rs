@@ -31,6 +31,7 @@ fn english_mode_sends_even_ambiguous_zhuyin_keys_immediately() {
 fn toggling_commits_selected_text_once_and_restores_mixed_input() {
     let (mut e, _temp) = engine();
     type_text(&mut e, "su3");
+    press(&mut e, Key::Down);
     press(&mut e, Key::Up); // Select the raw fallback.
     let r = toggle(&mut e);
     assert_eq!(r.commit_text.as_deref(), Some("su3"));

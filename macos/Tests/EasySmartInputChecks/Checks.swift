@@ -228,10 +228,46 @@ struct EasySmartInputChecks {
             try expect(client.inserted == ["用 API你好"], "Editing keys committed more than once")
             try expect(!key(117, "\u{F728}"), "Empty composition swallowed Delete")
         }
+        try run("testPhysicalArrowsAndBackspaceEditHighlightedText") {
+            let client = RecordingClient()
+            let session = try engine()
+            var prefs = InputPreferences()
+            prefs.candidatePageSize = 3
+            _ = try session.handle(.updatePreferences(prefs))
+            let coordinator = SessionCoordinator(engine: session, client: client)
+            @MainActor func key(_ code: UInt16, _ symbol: String) -> Bool {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: symbol,
+                    charactersIgnoringModifiers: symbol, isARepeat: false, keyCode: code)!
+                return coordinator.handle(event)
+            }
+            type("g3m/4APIsu3cl3", into: coordinator)
+            try expect(key(123, "\u{F702}") && client.selection == NSRange(location: 7, length: 1),
+                "First Left did not highlight 好")
+            let openingKeys: [(UInt16, String)] = [(126, "\u{F700}"), (125, "\u{F701}")]
+            for (code, symbol) in openingKeys {
+                try expect(key(code, symbol) && coordinator.presentation.candidatesVisible
+                    && coordinator.presentation.candidates.count > prefs.candidatePageSize
+                    && coordinator.presentation.selectedIndex == 0, "Candidates did not open on the first page")
+                try expect(key(53, "\u{1B}") && client.selection == NSRange(location: 7, length: 1),
+                    "Closing candidates did not restore 好")
+            }
+            try expect(key(124, "\u{F703}") && client.selection == NSRange(location: 8, length: 0),
+                "Right arrow did not move to the end caret")
+            try expect(key(123, "\u{F702}") && client.selection == NSRange(location: 7, length: 1),
+                "Left arrow did not return to 好")
+            try expect(key(123, "\u{F702}") && client.selection == NSRange(location: 6, length: 1),
+                "Left arrow did not highlight 你")
+            try expect(key(51, "\u{7F}") && client.marked == "使用 AP你好"
+                && client.selection == NSRange(location: 5, length: 1) && client.inserted.isEmpty,
+                "Backspace did not delete I and keep 你 highlighted")
+            try expect(key(36, "\r") && client.inserted == ["使用 AP你好"], "Edited text did not commit once")
+        }
         try run("testMiddleCandidateSelectionPreservesMarkedSentence") {
             let client = RecordingClient()
             let coordinator = SessionCoordinator(engine: try engine(), client: client)
             type("g3m/4APIsu3cl3", into: coordinator)
+            _ = coordinator.handle(.key(.left))
             _ = coordinator.handle(.key(.left))
             try expect(client.marked == "使用 API你好" && client.selection == NSRange(location: 6, length: 1),
                 "Middle caret did not move within marked text")
@@ -253,7 +289,7 @@ struct EasySmartInputChecks {
                 _ = coordinator.handle(character == " " ? .key(.space) : .key(.character, text: String(character)))
             }
             try expect(client.marked == "我增加一段文字", "Initial sentence did not compose")
-            for _ in 0..<6 { _ = coordinator.handle(.key(.left)) }
+            for _ in 0..<7 { _ = coordinator.handle(.key(.left)) }
             try expect(client.selection == NSRange(location: 0, length: 1), "Cursor did not select 我")
             type("vu;3", into: coordinator)
             try expect(client.marked == "我想增加一段文字" && client.inserted.isEmpty,

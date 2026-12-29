@@ -1,6 +1,49 @@
 use super::*;
 
 impl Engine {
+    pub(super) fn is_pinned(&self, reading: &str, text: &str) -> bool {
+        !self.token.pins.is_empty()
+            && self.token.pins.contains(&PinnedCandidate {
+                reading: reading.to_owned(),
+                text: text.to_owned(),
+            })
+    }
+
+    fn word_pin(
+        raw: &str,
+        spans: &[std::ops::Range<usize>],
+        end: usize,
+        candidate: &Candidate,
+    ) -> Option<PinnedCandidate> {
+        let label = candidate.display_text.as_deref()?;
+        if label.is_empty() || !label.chars().all(is_han) {
+            return None;
+        }
+        let start = end.checked_sub(label.chars().count())?;
+        let reading = raw.get(spans.get(start)?.start..spans.get(end - 1)?.end)?;
+        Some(PinnedCandidate {
+            reading: reading.to_owned(),
+            text: label.to_owned(),
+        })
+    }
+
+    pub(super) fn mark_word_pins(
+        &mut self,
+        raw: &str,
+        spans: &[std::ops::Range<usize>],
+        end: usize,
+    ) {
+        if self.token.pins.is_empty() {
+            return;
+        }
+        for candidate in &mut self.buffer.state.candidates {
+            if candidate.kind == CandidateKind::Chinese && !candidate.is_pinned {
+                candidate.is_pinned = Self::word_pin(raw, spans, end, candidate)
+                    .is_some_and(|pin| self.token.pins.contains(&pin));
+            }
+        }
+    }
+
     pub(super) fn middle_candidates(&mut self) {
         self.buffer.state.candidates.clear();
         let Some(cursor) = self.editor.cursor else {
@@ -72,10 +115,11 @@ impl Engine {
                     text: self.buffer.state.preedit.clone(),
                     display_text: Some(text[target].to_string()),
                     kind: CandidateKind::Chinese,
-                    is_pinned: false,
+                    is_pinned: self.is_pinned(&raw, &self.buffer.state.preedit),
                 },
             );
         }
+        self.mark_word_pins(&raw, &spans, target + 1);
         self.buffer
             .state
             .candidates
@@ -98,10 +142,9 @@ impl Engine {
                     0
                 };
                 (
-                    !personal.is_empty() && !candidate.is_pinned,
+                    !candidate.is_pinned,
                     !personal.iter().any(|term| term.text == candidate.text),
                     candidate.text != self.buffer.state.preedit,
-                    !candidate.is_pinned,
                     std::cmp::Reverse(count),
                 )
             });
@@ -300,9 +343,20 @@ impl Engine {
             .map(|candidate| candidate.text.clone())
             .unwrap_or_else(|| self.buffer.default_commit.clone());
         let visible = self.buffer.state.candidates_visible;
-        let result = self
-            .store
-            .set_pinned_candidate(PinnedCandidate { reading, text }, pinned);
+        let mut pin = PinnedCandidate { reading, text };
+        // Older versions saved the full composition. Keep those entries removable.
+        if visible && is_current && (pinned || !self.token.pins.contains(&pin)) {
+            if let Some(candidate) = self.buffer.state.candidates.iter().find(|candidate| {
+                candidate.kind == CandidateKind::Chinese && candidate.text == pin.text
+            }) {
+                let spans = self.prefix_spans();
+                let end = self.editor.cursor.unwrap_or(spans.len()).max(1);
+                if let Some(word) = Self::word_pin(&pin.reading, &spans, end, candidate) {
+                    pin = word;
+                }
+            }
+        }
+        let result = self.store.set_pinned_candidate(pin, pinned);
         if let Err(error) = result {
             let mut response = self.response(true, None);
             response.error = Some(error.to_string());

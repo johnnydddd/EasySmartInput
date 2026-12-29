@@ -14,9 +14,45 @@ public enum PunctuationWidth: String, Codable, Sendable {
 public enum CandidateOrientation: String, Codable, Sendable {
     case vertical, horizontal
 }
+
+/// 本機 Core ML 模型的規模分級設定。
+public enum AiModelTier: String, Codable, CaseIterable, Sendable {
+    case standard
+    case advanced
+
+    public var displayName: String {
+        switch self {
+        case .standard: return "標準版 102M"
+        case .advanced: return "進階版 325M"
+        }
+    }
+
+    public var modelSummary: String {
+        switch self {
+        case .standard: return "CKIP BERT（繁體中文 · 102M）"
+        case .advanced: return "MacBERT Large（繁中適應＋雙任務標點 · 325M）"
+        }
+    }
+
+    public var frameworkSummary: String {
+        switch self {
+        case .standard: return "Core ML · FP16（選字＋智慧標點）"
+        case .advanced: return "Core ML · INT8 雙任務（選字＋智慧標點）"
+        }
+    }
+
+    public var downloadSizeSummary: String {
+        switch self {
+        case .standard: return "約 189 MB"
+        case .advanced: return "約 292 MB"
+        }
+    }
+}
+
 public struct InputPreferences: Codable, Equatable, Sendable {
     public var punctuationWidth: PunctuationWidth
     public var aiCandidateRankingEnabled: Bool
+    public var aiModelTier: AiModelTier
     public var showAiHint: Bool
     public var emojiEnabled = true
     public var softwareTerms = false
@@ -36,9 +72,11 @@ public struct InputPreferences: Codable, Equatable, Sendable {
                 showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
                 candidateFontSize: Int = 15, candidatePageSize: Int = 8,
                 candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(),
-                aiCandidateRankingEnabled: Bool = false, showAiHint: Bool = true) {
+                aiCandidateRankingEnabled: Bool = false, aiModelTier: AiModelTier = .standard,
+                showAiHint: Bool = true) {
         self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
         self.aiCandidateRankingEnabled = aiCandidateRankingEnabled
+        self.aiModelTier = aiModelTier
         self.showAiHint = showAiHint
         self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
         self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
@@ -48,13 +86,15 @@ public struct InputPreferences: Codable, Equatable, Sendable {
         case emojiEnabled, softwareTerms, financeTerms, medicalTerms, legalTerms, additionalDomains
         case rememberModePerApp
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
-        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts, aiCandidateRankingEnabled, showAiHint
+        case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts
+        case aiCandidateRankingEnabled, aiModelTier, showAiHint
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Self()
         punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
         aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
+        aiModelTier = try values.decodeIfPresent(AiModelTier.self, forKey: .aiModelTier) ?? .standard
         showAiHint = try values.decodeIfPresent(Bool.self, forKey: .showAiHint) ?? defaults.showAiHint
         emojiEnabled = try values.decodeIfPresent(Bool.self, forKey: .emojiEnabled) ?? defaults.emojiEnabled
         softwareTerms = try values.decodeIfPresent(Bool.self, forKey: .softwareTerms) ?? defaults.softwareTerms
@@ -109,10 +149,12 @@ public struct InputEvent: Encodable, Sendable {
     var choice: Int?
     var probability: Double?
     var margin: Double?
+    var punctuated: String?
     public static func key(_ key: InputKey, text: String = "", modifiers: Modifiers = .init()) -> Self {
         var e = Self(type: "key"); e.key = key; e.text = text; e.modifiers = modifiers; return e
     }
     public static let getAiRequest = Self(type: "get_ai_request")
+    public static let getAiPunctuationRequest = Self(type: "get_ai_punctuation_request")
     static func backwardReview(distance: Int) -> Self {
         var event = Self(type: "get_ai_backward_request")
         event.index = distance
@@ -123,6 +165,12 @@ public struct InputEvent: Encodable, Sendable {
         var event = Self(type: "apply_ai_ranking")
         event.revision = result.revision; event.choice = result.choice
         event.probability = result.probability; event.margin = result.margin
+        return event
+    }
+    public static func applyAiPunctuation(revision: UInt64, punctuated: String) -> Self {
+        var event = Self(type: "apply_ai_punctuation")
+        event.revision = revision
+        event.punctuated = punctuated
         return event
     }
     var readOnly: InputEvent? {
@@ -257,6 +305,7 @@ public struct EngineResponse: Codable {
     public var backup: BackupDocument?
     public var error: String?
     public var aiRankingRequest: AiRankingRequest?
+    public var aiPunctuationRequest: AiPunctuationRequest?
     public var aiSelectionNotice: AiSelectionNotice?
     public var shouldShowAiHint: Bool {
         preferences?.aiCandidateRankingEnabled == true && preferences?.showAiHint == true
@@ -286,5 +335,54 @@ public enum EasySmartInputError: LocalizedError {
     case engine(String)
     public var errorDescription: String? {
         switch self { case .engine(let message): return message }
+    }
+}
+
+/// 在 Swift 端二次驗證 AI 智慧標點結果，確保絕不竄改、增刪任何使用者輸入的字元。
+public enum PunctuationSafety {
+    private static func isHan(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x323AF: return true
+            default: return false
+            }
+        }
+    }
+
+    public static func isValidRestoration(original: String, punctuated: String) -> Bool {
+        guard original != punctuated, original.count >= 4,
+              let terminal = punctuated.last,
+              ["。", "？", "！"].contains(terminal) else {
+            return false
+        }
+        let body = String(punctuated.dropLast())
+        if body == original { return true }
+        let origChars = Array(original)
+        let bodyChars = Array(body)
+        var origIndex = 0
+        var prevHan = false
+        var inserted = 0
+        var clauseLength = 0
+        for ch in bodyChars {
+            if origIndex < origChars.count, ch == origChars[origIndex] {
+                prevHan = isHan(ch)
+                origIndex += 1
+                clauseLength += 1
+                continue
+            }
+            if (ch == "，" || ch == "、"),
+               prevHan,
+               origIndex < origChars.count,
+               isHan(origChars[origIndex]),
+               clauseLength >= 2 {
+                inserted += 1
+                if inserted > 2 { return false }
+                clauseLength = 0
+                prevHan = false
+                continue
+            }
+            return false
+        }
+        return origIndex == origChars.count && clauseLength >= 2
     }
 }

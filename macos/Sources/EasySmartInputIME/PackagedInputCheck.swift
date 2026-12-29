@@ -5,16 +5,26 @@ import EasySmartInputBridge
 private final class AILiveCheckClient: TextClient {
     var isValid = true
     var marked = ""
-    func insertText(_ text: String) { marked = "" }
+    var inserted: [String] = []
+    func insertText(_ text: String) { inserted.append(text); marked = "" }
     func setMarkedText(_ text: String, selection: NSRange) { marked = text }
 }
 
 @MainActor
 enum PackagedInputCheck {
     static func verifyLiveAI() async throws {
-        guard let resources = Bundle.main.resourceURL, LocalAIWorker.shared.isAvailable else {
+        let installedTier: AiModelTier
+        if LocalAIModelStorage.isInstalled(tier: .advanced) {
+            installedTier = .advanced
+        } else if LocalAIModelStorage.isInstalled(tier: .standard) {
+            installedTier = .standard
+        } else {
             throw EasySmartInputError.engine("Installed Core ML model required for live check")
         }
+        guard let resources = Bundle.main.resourceURL, LocalAIWorker.shared.hasRuntime else {
+            throw EasySmartInputError.engine("Core ML runtime required for live check")
+        }
+        LocalAIWorker.shared.selectTier(installedTier)
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("EasySmartInputLiveAI-" + UUID().uuidString)
         defer {
             LocalAIWorker.shared.stop()
@@ -25,6 +35,7 @@ enum PackagedInputCheck {
             throw EasySmartInputError.engine("Missing AI preferences")
         }
         prefs.aiCandidateRankingEnabled = true
+        prefs.aiModelTier = installedTier
         _ = try engine.handle(.updatePreferences(prefs))
         let client = AILiveCheckClient()
         let coordinator = SessionCoordinator(engine: engine, client: client, canUseLocalAI: { true })
@@ -33,7 +44,7 @@ enum PackagedInputCheck {
             try await Task.sleep(nanoseconds: 30_000_000)
         }
         guard coordinator.aiStatusText == "AI 就緒" else {
-            throw EasySmartInputError.engine("Core ML worker did not become ready")
+            throw EasySmartInputError.engine("Core ML worker did not become ready for tier " + installedTier.rawValue)
         }
         var sawEvaluation = false
         var notice: AiSelectionNotice?
@@ -92,6 +103,26 @@ enum PackagedInputCheck {
             throw EasySmartInputError.engine("Learned homophone review failed: " + client.marked)
         }
         print("Core ML learned homophones passed: " + client.marked)
+        // 驗證智慧標點＋Core ML 雙任務：無連接詞複句自動補逗號與句號，名詞標題保持原文不誤補
+        coordinator.cancel()
+        prefs.punctuationWidth = .smart
+        _ = coordinator.handle(.updatePreferences(prefs))
+        for key in "ji3rup wu0 cp3a;6j032u03y94cjo6su3" {
+            _ = coordinator.handle(key == " " ? .key(.space) : .key(.character, text: String(key)))
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        _ = coordinator.handle(.key(.enter))
+        guard client.inserted.last == "我今天很忙，晚點再回你。" else {
+            throw EasySmartInputError.engine("AI smart punctuation failed: " + (client.inserted.last ?? "<nil>"))
+        }
+        for key in "vu4wj/3hk4g4ru4cj84" {
+            _ = coordinator.handle(key == " " ? .key(.space) : .key(.character, text: String(key)))
+        }
+        _ = coordinator.handle(.key(.enter))
+        guard client.inserted.last == "系統測試計畫" else {
+            throw EasySmartInputError.engine("Noun phrase falsely punctuated: " + (client.inserted.last ?? "<nil>"))
+        }
+        print("Core ML smart punctuation (\(installedTier.displayName)) passed: " + client.inserted.suffix(2).joined(separator: " / "))
         print("Live Core ML status: ready → evaluating → " + notice.kind.rawValue + " (tail checked)")
     }
 
@@ -176,6 +207,17 @@ enum PackagedInputCheck {
         _ = try engine.handle(.reset)
         for key in "g3m/4APIsu3cl3" {
             _ = try engine.handle(.key(.character, text: String(key)))
+        }
+        let tail = try engine.handle(.key(.left))
+        guard tail.commitText == nil, tail.selectionUtf16.location == 6, tail.selectionUtf16.length == 1 else {
+            throw EasySmartInputError.engine("First Left did not highlight the last character")
+        }
+        for key in [InputKey.up, .down] {
+            let menu = try engine.handle(.key(key))
+            guard menu.candidatesVisible, menu.selectedIndex == 0 else {
+                throw EasySmartInputError.engine("Candidate menu did not open on the first page")
+            }
+            _ = try engine.handle(.key(.escape))
         }
         let moved = try engine.handle(.key(.left))
         guard moved.commitText == nil, moved.selectionUtf16.location == 5, moved.selectionUtf16.length == 1 else {

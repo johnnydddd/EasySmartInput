@@ -140,7 +140,7 @@ fn multiple_manual_choices_and_final_commit_with_ai_enabled() {
     let first = engine.handle(InputEvent::SelectCandidate { index });
     assert_eq!(first.preedit, "你好妳好");
     assert!(first.commit_text.is_none());
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(&mut engine, Key::Left);
     }
     let options = press(&mut engine, Key::Down);
@@ -475,6 +475,7 @@ fn backward_review_respects_pins_and_local_edits() {
         .ai_ranking_request
         .is_none());
     type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Left);
     press(&mut e, Key::Left);
     let menu = press(&mut e, Key::Down);
     let index = menu

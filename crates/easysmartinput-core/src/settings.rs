@@ -11,6 +11,17 @@ pub enum PunctuationWidth {
     Smart,
 }
 
+/// 本機 AI 模型的規模分級設定。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiModelTier {
+    /// 標準版（102M 參數，輕量低延遲）
+    #[default]
+    Standard,
+    /// 進階版（325M 參數，強化繁中語境選字與雙任務智慧標點）
+    Advanced,
+}
+
 impl PunctuationWidth {
     pub(crate) fn convert(self, c: char) -> char {
         if self == Self::Half || !c.is_ascii_punctuation() {
@@ -41,6 +52,7 @@ pub struct InputPreferences {
     pub additional_domains: u64,
     pub snippets_enabled: bool,
     pub ai_candidate_ranking_enabled: bool,
+    pub ai_model_tier: AiModelTier,
     pub show_ai_hint: bool,
     pub show_mode_hint: bool,
     pub remember_mode_per_app: bool,
@@ -62,6 +74,7 @@ impl Default for InputPreferences {
             additional_domains: 0,
             snippets_enabled: true,
             ai_candidate_ranking_enabled: false,
+            ai_model_tier: AiModelTier::Standard,
             show_ai_hint: true,
             show_mode_hint: true,
             remember_mode_per_app: true,

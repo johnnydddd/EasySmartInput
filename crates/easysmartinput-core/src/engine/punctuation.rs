@@ -1,4 +1,4 @@
-use super::{is_han, Engine, EngineResponse, InputMode, PunctuationWidth};
+use super::{is_han, AiPunctuationRequest, Engine, EngineResponse, InputMode, PunctuationWidth};
 
 #[derive(Default)]
 pub(super) struct SmartPunctuation {
@@ -38,10 +38,27 @@ impl Engine {
             && self.input_mode == InputMode::Mixed
             && self.token.settings.preferences.punctuation_width == PunctuationWidth::Smart
             && !self.buffer.pending_syllable;
+        let ai_enabled = self.store.preferences().ai_candidate_ranking_enabled;
+        let cached_ai = self.ai.punctuated.take();
         let mut response = self.commit(false, true);
         if auto_punctuate {
             if let Some(text) = &mut response.commit_text {
+                let original = text.clone();
                 complete_sentence(text);
+                // 靜態規則未命中時，優先使用已預判的快取標點；若尚未快取則附上請求供已暖機的模型補齊
+                if *text == original && ai_enabled && accepts_ai_punctuation(&original) {
+                    if let Some((_, punctuated)) = cached_ai.filter(|(cached_orig, punct)| {
+                        cached_orig == &original && is_valid_ai_punctuation(&original, punct)
+                    }) {
+                        *text = punctuated;
+                    } else {
+                        self.ai.punctuation_revision = self.ai.punctuation_revision.wrapping_add(1);
+                        response.ai_punctuation_request = Some(AiPunctuationRequest {
+                            revision: self.ai.punctuation_revision,
+                            text: original,
+                        });
+                    }
+                }
             }
         }
         response
@@ -173,14 +190,14 @@ fn accepts_automatic_punctuation(text: &str) -> bool {
     if text.trim() != text || !text.chars().any(is_han) || text.chars().nth(1).is_none() {
         return false;
     }
-    // Only allow an existing period between two ASCII alphanumerics.
+    // 僅允許夾在兩個 ASCII 英數字之間的小數點與連字號（如 Node.js、UTF-8）。
     let mut previous = None;
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if !(is_han(ch)
             || ch.is_ascii_alphanumeric()
             || ch == ' '
-            || (ch == '.'
+            || (matches!(ch, '.' | '-')
                 && previous.is_some_and(|c: char| c.is_ascii_alphanumeric())
                 && chars.peek().is_some_and(char::is_ascii_alphanumeric)))
         {
@@ -189,6 +206,70 @@ fn accepts_automatic_punctuation(text: &str) -> bool {
         previous = Some(ch);
     }
     !incomplete_phrase(text)
+}
+
+/// 判斷句子是否適合交由本機 AI 模型判斷標點（排除短詞、懸掛從屬子句與規則已涵蓋句）。
+pub(super) fn accepts_ai_punctuation(text: &str) -> bool {
+    if !accepts_automatic_punctuation(text) || text.chars().nth(3).is_none() {
+        return false;
+    }
+    if (starts_with_any(text, CONDITIONS)
+        || starts_with_any(text, &["因為", "雖然", "只要", "為了"]))
+        && clause_boundary(text).is_none()
+    {
+        return false;
+    }
+    let mut probed = text.to_owned();
+    complete_sentence(&mut probed);
+    probed == text
+}
+
+/// 嚴格驗證 AI 模型回傳的標點文字，保證零原文竄改、零幻覺字元，且分句邊界合理。
+pub(super) fn is_valid_ai_punctuation(original: &str, punctuated: &str) -> bool {
+    if original == punctuated || !accepts_ai_punctuation(original) {
+        return false;
+    }
+    let Some(terminal) = punctuated.chars().last() else {
+        return false;
+    };
+    if !matches!(terminal, '。' | '？' | '！') {
+        return false;
+    }
+    let body = &punctuated[..punctuated.len() - terminal.len_utf8()];
+    if body == original {
+        return true;
+    }
+    let mut orig_chars = original.chars().peekable();
+    let mut prev_han = false;
+    let mut inserted = 0usize;
+    let mut clause_start = 0usize;
+    for (byte_idx, ch) in body.char_indices() {
+        if orig_chars.peek() == Some(&ch) {
+            orig_chars.next();
+            prev_han = is_han(ch);
+            continue;
+        }
+        if matches!(ch, '，' | '、') && prev_han && orig_chars.peek().copied().is_some_and(is_han)
+        {
+            inserted += 1;
+            if inserted > 2 {
+                return false;
+            }
+            let clause = &body[clause_start..byte_idx];
+            if clause.chars().nth(1).is_none() || incomplete_phrase(clause) {
+                return false;
+            }
+            clause_start = byte_idx + ch.len_utf8();
+            prev_han = false;
+            continue;
+        }
+        return false;
+    }
+    if orig_chars.next().is_some() {
+        return false;
+    }
+    let tail_clause = &body[clause_start..];
+    tail_clause.chars().nth(1).is_some() && !incomplete_phrase(tail_clause)
 }
 
 fn complete_sentence(text: &mut String) {
@@ -374,7 +455,8 @@ fn is_question(text: &str) -> bool {
                 && !contains_embedded_question(before)
                 && (starts_with_any(before, SUBJECTS)
                     || starts_with_any(before, &["會議", "今天", "明天", "現在"])
-                    || matches!(*word, "在哪裡" | "多久" | "幾點" | "怎麼"))
+                    || (matches!(*word, "哪裡" | "哪邊") && before.ends_with('在'))
+                    || matches!(*word, "多久" | "幾點" | "怎麼"))
         })
     })
 }
@@ -821,6 +903,28 @@ mod tests {
         for input in UNCHANGED {
             check(input, input);
         }
+        check("檔案在哪裡", "檔案在哪裡？");
+        check("設定檔在哪邊", "設定檔在哪邊？");
+        check("我已經修好 UTF-8 問題了", "我已經修好 UTF-8 問題了。");
+        check("UTF-8", "UTF-8");
+    }
+
+    #[test]
+    fn validates_ai_punctuation_invariants() {
+        use super::{accepts_ai_punctuation, is_valid_ai_punctuation};
+        assert!(accepts_ai_punctuation("今天天氣真好"));
+        assert!(!accepts_ai_punctuation("你好嗎"));
+        assert!(!accepts_ai_punctuation("輸入"));
+        assert!(!accepts_ai_punctuation("如果下雨了"));
+        assert!(is_valid_ai_punctuation("今天天氣真好", "今天天氣真好！"));
+        assert!(is_valid_ai_punctuation(
+            "我今天很忙晚點再回你",
+            "我今天很忙，晚點再回你。"
+        ));
+        assert!(!is_valid_ai_punctuation("今天天氣真好", "今天心情真好。"));
+        assert!(!is_valid_ai_punctuation("今天天氣真好", "今天天氣真好，"));
+        assert!(!is_valid_ai_punctuation("今天天氣真好", "今，天天氣真好。"));
+        assert!(!is_valid_ai_punctuation("如果下雨了", "如果下雨了。"));
     }
 
     #[test]

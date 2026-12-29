@@ -26,6 +26,7 @@ fn custom_phrases_rank_at_the_start_middle_and_end_of_composition() {
             assert_eq!(type_text(&mut e, &raw).preedit, expected);
             if raw.ends_with("a87") {
                 press(&mut e, Key::Left);
+                press(&mut e, Key::Left);
                 assert_eq!(press(&mut e, Key::Down).candidates[0].text, expected);
             } else {
                 assert_eq!(press(&mut e, Key::Down).candidates[0].text, expected);

@@ -32,6 +32,12 @@ Model build and conversion sources are in `scripts/build-ai.sh`,
 `scripts/ai/prepare-coreml-checkpoint.py`, and `scripts/ai/coreml-comparison/convert.py`.
 The GPL-3.0 text is included in the model archive.
 
+MacBERT Large (hfl/chinese-macbert-large, revision 1cf2677c782975600ce58e2961656b1b29eddbae), Apache-2.0: https://huggingface.co/hfl/chinese-macbert-large
+
+The optional advanced 325M model attaches a 6-class punctuation classification head
+and converts the weights to INT8 Core ML format via `scripts/build-ai.sh --tier advanced`
+and `scripts/ai/build-coreml-model.py`.
+
 Traditional Chinese orthography filtering uses OpenCC ver.1.1.9 STCharacters and STPhrases data (Apache-2.0), https://github.com/BYVoid/OpenCC/tree/ver.1.1.9/data/dictionary. License included in dictionaries/opencc/LICENSE.
 
 

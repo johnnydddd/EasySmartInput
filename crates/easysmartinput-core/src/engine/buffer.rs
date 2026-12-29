@@ -141,6 +141,12 @@ impl Engine {
                         .filter(|candidate| seen.insert(candidate.text.clone()))
                         .collect();
                 }
+                if !self.token.pins.is_empty() {
+                    let spans = self.prefix_spans();
+                    if spans.last().is_some_and(|span| span.end == active_end) {
+                        self.mark_word_pins(active_raw, &spans, spans.len());
+                    }
+                }
                 self.buffer.state.candidates.sort_by_cached_key(|c| {
                     (
                         std::cmp::Reverse(c.is_pinned),
@@ -176,7 +182,7 @@ impl Engine {
                             .last()
                             .map(|character| character.to_string()),
                         kind: CandidateKind::Chinese,
-                        is_pinned: false,
+                        is_pinned: self.is_pinned(&raw, &self.buffer.state.preedit),
                     });
                 }
                 if contains_han(&self.buffer.state.preedit) {
@@ -212,7 +218,7 @@ impl Engine {
                                 text: preserved,
                                 display_text: Some(active_raw[*length..].to_owned()),
                                 kind: CandidateKind::Chinese,
-                                is_pinned: false,
+                                is_pinned: self.is_pinned(&raw, &self.buffer.state.preedit),
                             });
                         }
                     }
@@ -288,7 +294,7 @@ impl Engine {
                         text: text.clone(),
                         display_text: text.chars().last().map(|c| c.to_string()),
                         kind: CandidateKind::Chinese,
-                        is_pinned: false,
+                        is_pinned: self.is_pinned(&self.raw_text(), &text),
                     },
                 );
             }

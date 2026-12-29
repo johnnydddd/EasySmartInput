@@ -105,6 +105,11 @@ pub enum InputEvent {
         probability: f64,
         margin: f64,
     },
+    GetAiPunctuationRequest,
+    ApplyAiPunctuation {
+        revision: u64,
+        punctuated: String,
+    },
     Commit,
     Reset,
     ToggleInputMode,
@@ -203,6 +208,13 @@ pub struct AiRankingRequest {
     pub options: Vec<String>,
 }
 
+/// 傳送給本機 Core ML 模型進行智慧標點推論的請求。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiPunctuationRequest {
+    pub revision: u64,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiSelectionKind {
@@ -242,6 +254,8 @@ pub struct EngineResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_ranking_request: Option<AiRankingRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_punctuation_request: Option<AiPunctuationRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_selection_notice: Option<AiSelectionNotice>,
 }
 
@@ -267,6 +281,7 @@ impl Default for EngineResponse {
             backup: None,
             error: None,
             ai_ranking_request: None,
+            ai_punctuation_request: None,
             ai_selection_notice: None,
         }
     }

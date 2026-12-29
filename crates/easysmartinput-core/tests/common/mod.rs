@@ -2,7 +2,7 @@
 use easysmartinput_core::*;
 use std::path::PathBuf;
 
-fn test_resources() -> &'static std::path::Path {
+pub fn test_resources() -> &'static std::path::Path {
     use std::{fs, os::unix::fs::symlink, path::Path, sync::OnceLock};
     static RESOURCES: OnceLock<PathBuf> = OnceLock::new();
     RESOURCES.get_or_init(|| {

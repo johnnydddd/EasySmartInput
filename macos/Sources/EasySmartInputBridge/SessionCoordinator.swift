@@ -103,6 +103,17 @@ public final class SessionCoordinator {
             invalidateAI()
             let routedEvent = candidateNavigation(event)
             var response = try engine.handle(routedEvent)
+            if presentation.inputMode == .mixed,
+               let punctReq = response.aiPunctuationRequest,
+               preferences.aiCandidateRankingEnabled,
+               preferences.punctuationWidth == .smart,
+               canUseLocalAI(),
+               aiWorker.isReady,
+               let punctResult = aiWorker.punctuateSynchronously(punctReq, timeoutMs: 85),
+               punctResult.changed,
+               PunctuationSafety.isValidRestoration(original: punctReq.text, punctuated: punctResult.punctuated) {
+                response.commitText = punctResult.punctuated
+            }
             if presentation.inputMode == .mixed, let commit = response.commitText {
                 response.commitText = spacedCommit(commit, event: event)
             }
@@ -214,6 +225,7 @@ public final class SessionCoordinator {
             let previous = presentation
             let response = try engine.handle(.getPreferences)
             if response.preferences?.aiCandidateRankingEnabled != previous.preferences?.aiCandidateRankingEnabled
+                || response.preferences?.aiModelTier != previous.preferences?.aiModelTier
                 || response.inputMode != previous.inputMode {
                 invalidateAI()
             }
@@ -222,7 +234,7 @@ public final class SessionCoordinator {
             presentation.aiSelectionNotice = nil
             let aiEnabled = preferences.aiCandidateRankingEnabled
             if !aiEnabled || (active && canUseLocalAI()) {
-                aiWorker.configure(enabled: aiEnabled)
+                aiWorker.configure(enabled: aiEnabled, tier: preferences.aiModelTier)
             }
             presentation.inputMode = response.inputMode
             presentation.error = response.error
@@ -262,18 +274,46 @@ public final class SessionCoordinator {
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard !Task.isCancelled, self.aiGeneration == generation else { return }
             await self.evaluateAI(.getAiRequest, generation: generation)
+            if self.preferences.punctuationWidth == .smart {
+                await self.evaluatePunctuation(generation: generation)
+            }
             // Revisit recent syllables even when a previous phrase decision
             // was confident. Stop immediately when the composition changes.
             guard let last = self.presentation.preedit.unicodeScalars.last,
                   last.properties.isIdeographic else { return }
             let limit = min(16, self.presentation.preedit.unicodeScalars.count - 1)
             guard limit > 0 else { return }
+            var modifiedByBackward = false
             for distance in 1...limit {
                 guard !Task.isCancelled, self.aiGeneration == generation else { return }
+                let before = self.presentation.preedit
                 await self.evaluateAI(.backwardReview(distance: distance), generation: generation,
                                       correctionsOnly: true)
+                if self.presentation.preedit != before { modifiedByBackward = true }
+            }
+            if modifiedByBackward, self.preferences.punctuationWidth == .smart,
+               !Task.isCancelled, self.aiGeneration == generation {
+                await self.evaluatePunctuation(generation: generation)
             }
         }
+    }
+
+    /// 在組字停頓期間於背景預先計算智慧標點並快取至 Rust 引擎，讓後續按 Enter 零延遲送出。
+    private func evaluatePunctuation(generation: UInt64) async {
+        guard !Task.isCancelled, aiGeneration == generation, active, client.isValid,
+              canUseLocalAI(), preferences.aiCandidateRankingEnabled,
+              preferences.punctuationWidth == .smart,
+              let request = try? engine.handle(.getAiPunctuationRequest).aiPunctuationRequest else { return }
+        let started = DispatchTime.now()
+        let result = await aiWorker.punctuate(request)
+        guard !Task.isCancelled, aiGeneration == generation, active, client.isValid,
+              canUseLocalAI(), preferences.aiCandidateRankingEnabled,
+              DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds <= 100_000_000,
+              let result, result.changed,
+              PunctuationSafety.isValidRestoration(original: request.text, punctuated: result.punctuated) else {
+            return
+        }
+        _ = try? engine.handle(.applyAiPunctuation(revision: result.revision, punctuated: result.punctuated))
     }
 
     private func evaluateAI(_ event: InputEvent, generation: UInt64, correctionsOnly: Bool = false) async {

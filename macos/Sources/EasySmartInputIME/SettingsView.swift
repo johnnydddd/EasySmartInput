@@ -108,40 +108,51 @@ struct SettingsView: View {
     }
 
     private var intelligence: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("AI 智慧選字").font(.title2.weight(.semibold))
-            Toggle("啟用 AI 智慧選字", isOn: Binding(
+        let tier = model.preferences.aiModelTier
+        let tierStatus = aiModel.status(for: tier)
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("AI 智慧選字與標點").font(.title2.weight(.semibold))
+            Toggle("啟用 AI 智慧選字與標點輔助", isOn: Binding(
                 get: { model.preferences.aiCandidateRankingEnabled },
                 set: { model.setAIEnabled($0) }))
                 .disabled(!LocalAIWorker.shared.hasRuntime)
-            Text("依輸入句子的前後文判斷同音字詞，例如「在」與「再」。手動選字優先。")
+            Text("依前後文判斷同音字詞（如「在／再」），並在「標點符號 → 智慧」模式下為一般日常語句與複句自動補上標點。手動選字優先。")
                 .foregroundStyle(.secondary)
+            Picker("模型等級", selection: Binding(
+                get: { model.preferences.aiModelTier },
+                set: { model.setAIModelTier($0) }
+            )) {
+                ForEach(AiModelTier.allCases, id: \.self) { option in
+                    Text(option.displayName).tag(option)
+                }
+            }.pickerStyle(.segmented)
             Toggle("顯示 AI 提示視窗", isOn: preferenceBinding(\.showAiHint))
-            Text("關閉提示後，智慧選字仍可在背景運作。")
+            Text("關閉提示後，智慧選字與標點仍可在背景運作。")
                 .font(.caption).foregroundStyle(.secondary)
-            GroupBox("本機模型") {
+            GroupBox("本機模型（\(tier.displayName)）") {
                 VStack(alignment: .leading, spacing: 10) {
-                    LabeledContent("模型", value: "CKIP BERT（繁體中文）")
-                    LabeledContent("推論框架", value: "Core ML · FP16")
+                    LabeledContent("模型", value: tier.modelSummary)
+                    LabeledContent("支援任務", value: "同音選字重排＋Enter 智慧補標點")
+                    LabeledContent("推論框架", value: tier.frameworkSummary)
                     LabeledContent("允許的運算裝置", value: "CPU 與 Neural Engine")
-                    LabeledContent("下載大小", value: "約 189 MB")
-                    switch aiModel.status {
+                    LabeledContent("下載大小", value: tier.downloadSizeSummary)
+                    switch tierStatus {
                     case .notInstalled:
                         LabeledContent("狀態", value: "尚未下載")
-                        if model.preferences.aiCandidateRankingEnabled {
-                            Button("下載模型") { aiModel.download() }
-                        }
+                        Button("下載模型") { model.downloadAIModel() }
                     case .downloading(let fraction):
                         LabeledContent("狀態", value: "模型下載中… \(Int(fraction * 100))%")
                         ProgressView(value: fraction)
-                        Button("取消下載") { model.setAIEnabled(false) }
+                        Button("取消下載") { aiModel.cancel(for: tier) }
                     case .verifying:
                         LabeledContent("狀態", value: "正在驗證與安裝模型…")
                         ProgressView().controlSize(.small)
-                        Button("取消安裝") { model.setAIEnabled(false) }
+                        Button("取消安裝") { aiModel.cancel(for: tier) }
                     case .installed:
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let isCurrent = LocalAIWorker.shared.activeTier == tier
                             let state = !model.preferences.aiCandidateRankingEnabled ? "已安裝・已停用"
+                                : !isCurrent ? "已安裝・未選用"
                                 : LocalAIWorker.shared.startupFailed ? "Core ML 啟動失敗"
                                 : LocalAIWorker.shared.isIdle ? "待命・輸入時自動載入"
                                 : LocalAIWorker.shared.isReady ? "已就緒・Core ML"
@@ -152,20 +163,20 @@ struct SettingsView: View {
                     case .failed(let message):
                         LabeledContent("狀態", value: "模型下載失敗")
                         Text(message).font(.caption).foregroundStyle(.red)
-                        if model.preferences.aiCandidateRankingEnabled {
-                            Button("重新下載") { aiModel.download() }
+                        HStack(spacing: 10) {
+                            Button("重新下載") { model.downloadAIModel() }
+                            Button("移除模型", role: .destructive) { model.removeAIModel() }
                         }
-                        Button("移除模型", role: .destructive) { model.removeAIModel() }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
-            Text("首次啟用時下載模型，完成後使用 Core ML 於本機離線執行。移除模型後再次啟用將重新下載。")
+            Text("標準版 102M 輕量低延遲，適合所有機型；進階版 325M 提供更深層的語境選字與雙任務標點頭。各等級模型獨立保存，切換時不需重新下載。")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(24)
             .onAppear {
-                aiModel.refreshStatus()
-                if model.preferences.aiCandidateRankingEnabled, aiModel.status == .notInstalled,
-                   LocalAIWorker.shared.hasRuntime { aiModel.download() }
+                aiModel.selectTier(model.preferences.aiModelTier,
+                                   enabled: model.preferences.aiCandidateRankingEnabled && LocalAIWorker.shared.hasRuntime,
+                                   autoDownload: false)
             }
     }
 
@@ -180,7 +191,7 @@ struct SettingsView: View {
             Text("Shift／Option 送出的標點依這個設定輸出。全英文模式始終使用半形。")
                 .foregroundStyle(.secondary)
             if model.preferences.punctuationWidth == .smart {
-                Text("按 Enter 確認時，會依句型補上標點。Shift＋Enter 可直接送出原文。")
+                Text("按 Enter 確認時，先由本機句型規則快速補上標點；若已啟用 AI 且模型就緒，也會自動為一般口語句與無連接詞複句補上逗號或句尾標點。Shift＋Enter 可直接送出原文。")
                 Text("手動輸入標點時，中文後用全形，英文與數字後用半形。")
                     .foregroundStyle(.secondary)
             }

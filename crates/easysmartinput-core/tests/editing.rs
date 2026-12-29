@@ -90,6 +90,7 @@ fn literal_spaces_allow_repeated_spaces_and_chinese_after_english() {
 fn space_on_highlighted_raw_candidate_does_not_submit() {
     let (mut e, _temp) = engine();
     assert_eq!(type_text(&mut e, "su3").preedit, "你");
+    press(&mut e, Key::Down);
     let response = press(&mut e, Key::Up);
     assert_eq!(
         response.candidates[response.selected_index.unwrap()].kind,
@@ -112,6 +113,7 @@ fn middle_deletion_keeps_later_literal_space_checkpoint() {
         press(&mut e, Key::Left);
     }
     assert_eq!(press(&mut e, Key::Backspace).preedit, "你好Python 你好");
+    press(&mut e, Key::Left);
     for c in "su3cl3".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(c)));
     }
@@ -128,7 +130,7 @@ fn typing_at_middle_cursor_inserts_after_the_highlighted_word() {
         type_text(&mut e, "ji3y/ ru8 u 2j04jp6y4").preedit,
         "我增加一段文字"
     );
-    for _ in 0..6 {
+    for _ in 0..7 {
         press(&mut e, Key::Left);
     }
     let position = e.handle(InputEvent::GetPreferences);
@@ -159,6 +161,7 @@ fn middle_insertion_completes_first_tone_and_can_be_deleted() {
     let (mut e, _temp) = engine();
     type_text(&mut e, "su3cl3");
     press(&mut e, Key::Left);
+    press(&mut e, Key::Left);
     for key in "d9".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(key)));
     }
@@ -180,6 +183,7 @@ fn middle_insertion_completes_first_tone_and_can_be_deleted() {
 fn middle_insertion_can_continue_with_a_word_and_move_to_another_position() {
     let (mut e, _temp) = engine();
     type_text(&mut e, "su3cl3");
+    press(&mut e, Key::Left);
     press(&mut e, Key::Left);
     for c in "g3m/4".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(c)));
@@ -360,6 +364,7 @@ fn raw_candidate_in_middle_shows_and_replaces_only_the_target() {
     let (mut e, _temp) = engine();
     assert_eq!(type_text(&mut e, "g3m/4APIsu3cl3").preedit, "使用API你好");
     press(&mut e, Key::Left);
+    press(&mut e, Key::Left);
     let response = press(&mut e, Key::Down);
     let raw = response
         .candidates
@@ -471,7 +476,7 @@ fn middle_sentence_candidate_selection_keeps_both_sides_editable() {
         type_text(&mut e, "su3cl3su3cl3su3cl3").preedit,
         "你好你好你好"
     );
-    for location in [4, 3, 2] {
+    for location in [5, 4, 3, 2] {
         let r = press(&mut e, Key::Left);
         assert!(r.commit_text.is_none());
         assert_eq!(r.selection_utf16.location, location);
@@ -515,6 +520,7 @@ fn middle_sentence_candidate_selection_keeps_both_sides_editable() {
 fn middle_selection_in_mixed_text_uses_correct_raw_reading() {
     let (mut e, _temp) = engine();
     assert_eq!(type_text(&mut e, "g3m/4APIsu3cl3").preedit, "使用API你好");
+    press(&mut e, Key::Left);
     let r = press(&mut e, Key::Left);
     assert_eq!(r.selection_utf16.location, 5);
     assert_eq!(r.selection_utf16.length, 1);
@@ -543,6 +549,7 @@ fn middle_word_highlight_matches_candidate_length() {
     );
     press(&mut e, Key::Left);
     press(&mut e, Key::Left);
+    press(&mut e, Key::Left);
     let r = press(&mut e, Key::Down);
     let index = r
         .candidates
@@ -558,6 +565,32 @@ fn middle_word_highlight_matches_candidate_length() {
     assert_eq!(
         (r.selection_utf16.location, r.selection_utf16.length),
         (3, 1)
+    );
+}
+
+#[test]
+fn backspace_deletes_before_the_entire_highlighted_word() {
+    let (mut e, _temp) = engine();
+    type_text(&mut e, "su3cl3su3cl3su3cl3");
+    press(&mut e, Key::Left);
+    press(&mut e, Key::Left);
+    press(&mut e, Key::Left);
+    let candidates = press(&mut e, Key::Down);
+    let index = candidates
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("妳好"))
+        .unwrap();
+    e.handle(InputEvent::HighlightCandidate { index });
+    let result = press(&mut e, Key::Backspace);
+    assert_eq!(result.preedit, "你你好你好");
+    assert!(!result.candidates_visible && result.commit_text.is_none());
+    assert_eq!(
+        (
+            result.selection_utf16.location,
+            result.selection_utf16.length
+        ),
+        (2, 1)
     );
 }
 
@@ -590,7 +623,7 @@ fn edit_every_boundary_without_sending_text_to_the_host() {
                 }
                 let mut expected: Vec<_> = original.chars().collect();
                 let index = if key == Key::Backspace {
-                    position.checked_sub(1)
+                    position.checked_sub(2)
                 } else {
                     (position < count).then_some(position)
                 };
@@ -638,23 +671,52 @@ fn emoji_is_explicit_and_replaces_only_the_trigger() {
 }
 
 #[test]
-fn middle_down_opens_at_the_same_candidate_as_up() {
+fn both_arrows_open_first_page_for_the_last_character_or_a_middle_character() {
     let (mut engine, _temp) = engine();
-    for raw in ["su3cl3", "g3m/4APIsu3cl3", "su3cl3su3cl3"] {
+    assert!(engine
+        .handle(InputEvent::UpsertUserPhrase {
+            reading: "ㄍㄜˋ ㄗˋ".into(),
+            text: "個字".into(),
+        })
+        .error
+        .is_none());
+    for (raw, expected, moves, target) in [
+        ("u/ e9 g4yjo4c.4u6ek4y4", "應該是最後一個字", 1, "y4"),
+        ("g3m/4APIsu3cl3", "使用API你好", 2, "su3"),
+    ] {
         let original = type_text(&mut engine, raw).preedit;
-        press(&mut engine, Key::Left);
+        assert_eq!(original, expected);
+        let mut left = press(&mut engine, Key::Left);
+        for _ in 1..moves {
+            left = press(&mut engine, Key::Left);
+        }
+        let expected_location = original.chars().count() - moves;
+        assert!(!left.candidates_visible && left.commit_text.is_none());
+        assert_eq!(
+            (left.selection_utf16.location, left.selection_utf16.length),
+            (expected_location, 1)
+        );
         let up = press(&mut engine, Key::Up);
         press(&mut engine, Key::Escape);
         let down = press(&mut engine, Key::Down);
-        assert!(down.candidates_visible && down.commit_text.is_none());
+        assert!(up.candidates_visible && down.candidates_visible && down.commit_text.is_none());
         assert_eq!(down.preedit, original);
-        assert_eq!(down.selected_index, up.selected_index);
-        let selected = down.selected_index.unwrap();
-        assert_eq!(down.candidates[selected].kind, CandidateKind::Raw);
-        assert_eq!(down.candidates[selected].text, up.candidates[selected].text);
-        assert_eq!(press(&mut engine, Key::Down).selected_index, Some(0));
-        assert_eq!(press(&mut engine, Key::Up).selected_index, Some(selected));
+        assert_eq!(up.selected_index, Some(0));
+        assert_eq!(down.selected_index, Some(0));
+        assert!(down.candidates.iter().any(|candidate| {
+            candidate.kind == CandidateKind::Raw
+                && candidate.display_text.as_deref() == Some(target)
+        }));
+        assert_eq!(press(&mut engine, Key::Down).selected_index, Some(1));
+        assert_eq!(press(&mut engine, Key::Up).selected_index, Some(0));
     }
-    type_text(&mut engine, "su3cl3");
-    assert_eq!(press(&mut engine, Key::Down).selected_index, Some(0));
+    type_text(&mut engine, "g4");
+    for key in [Key::Up, Key::Down] {
+        let opened = press(&mut engine, key);
+        assert!(opened.candidates_visible && opened.candidates.len() > 12);
+        assert_eq!(opened.selected_index, Some(0));
+        let last = press(&mut engine, Key::Up);
+        assert_eq!(last.selected_index, Some(opened.candidates.len() - 1));
+        press(&mut engine, Key::Escape);
+    }
 }

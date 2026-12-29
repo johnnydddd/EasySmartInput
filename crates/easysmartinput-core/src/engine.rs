@@ -141,9 +141,12 @@ impl Engine {
                 | InputEvent::GetAiTailRequest
                 | InputEvent::GetAiBackwardRequest { .. }
                 | InputEvent::ApplyAiRanking { .. }
+                | InputEvent::GetAiPunctuationRequest
+                | InputEvent::ApplyAiPunctuation { .. }
         ) {
             self.ai.revision = self.ai.revision.wrapping_add(1);
             self.ai.request = None;
+            self.ai.punctuation_request = None;
         }
         match event {
             InputEvent::GetAiRequest => self.prepare_ai_request(ai::Review::Context),
@@ -157,6 +160,11 @@ impl Engine {
                 probability,
                 margin,
             } => self.apply_ai_choice(revision, choice, probability, margin),
+            InputEvent::GetAiPunctuationRequest => self.prepare_ai_punctuation_request(),
+            InputEvent::ApplyAiPunctuation {
+                revision,
+                punctuated,
+            } => self.apply_ai_punctuation(revision, punctuated),
             InputEvent::Reset => {
                 self.punctuation.closing.clear();
                 self.context.clear();
@@ -308,40 +316,20 @@ impl Engine {
         };
         // Mark the actual character or candidate word instead of sending a
         // zero-width caret, which many IMK clients hide during composition.
-        if let Some(cursor) = self
-            .editor
-            .cursor
-            .filter(|_| self.editor.insertion.is_none())
-        {
-            let count = response.preedit.chars().count();
-            if count > 0 && cursor > 0 {
-                let end = (cursor.saturating_sub(1) + 1).min(count);
-                let length = if response.candidates_visible {
-                    response
-                        .selected_index
-                        .and_then(|index| response.candidates.get(index))
-                        .filter(|candidate| candidate.kind != CandidateKind::Raw)
-                        .and_then(|candidate| candidate.display_text.as_ref())
-                        .map(|label| label.chars().count())
-                        .unwrap_or(1)
-                } else {
-                    1
-                };
-                let start = end.saturating_sub(length.max(1));
-                response.selection_utf16.location = response
-                    .preedit
-                    .chars()
-                    .take(start)
-                    .map(char::len_utf16)
-                    .sum();
-                response.selection_utf16.length = response
-                    .preedit
-                    .chars()
-                    .skip(start)
-                    .take(end - start)
-                    .map(char::len_utf16)
-                    .sum();
-            }
+        if let Some(range) = self.highlighted_characters() {
+            response.selection_utf16.location = response
+                .preedit
+                .chars()
+                .take(range.start)
+                .map(char::len_utf16)
+                .sum();
+            response.selection_utf16.length = response
+                .preedit
+                .chars()
+                .skip(range.start)
+                .take(range.len())
+                .map(char::len_utf16)
+                .sum();
         }
         response
     }
@@ -427,10 +415,13 @@ impl Engine {
         self.buffer.pending_syllable = false;
         self.buffer.last_syllable_keys = 0;
         self.editor.cursor = None;
+        self.editor.highlight_at_end = false;
         self.editor.insertion = None;
         self.editor.manual_choices.clear();
         self.ai.choices.clear();
         self.ai.request = None;
+        self.ai.punctuation_request = None;
+        self.ai.punctuated = None;
         self.ai.target = None;
         self.ai.reviewed.clear();
         self.buffer.default_commit.clear();

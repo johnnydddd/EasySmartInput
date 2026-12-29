@@ -266,12 +266,12 @@ impl Engine {
                 };
                 self.finish_inline_insertion();
                 match key.key {
-                    Key::Home => self.set_edit_cursor(0),
-                    Key::End => self.set_edit_cursor(spans.len()),
+                    Key::Home => self.set_edit_cursor(0, false),
+                    Key::End => self.set_edit_cursor(spans.len(), false),
                     Key::ForwardDelete => {
                         let cursor = self.editor.cursor.unwrap_or(spans.len());
                         if cursor < spans.len() {
-                            self.delete_character(&spans, cursor);
+                            self.delete_character(&spans, cursor, cursor);
                         }
                     }
                     _ => unreachable!(),
@@ -330,15 +330,15 @@ impl Engine {
                 self.buffer.state.snippet_suggestion = None;
                 let count = self.buffer.state.candidates.len();
                 if count > 0 {
-                    let in_middle = self
-                        .editor
-                        .cursor
-                        .is_some_and(|cursor| cursor < self.buffer.state.preedit.chars().count());
-                    let selected = match (self.buffer.state.selected_index, key.key) {
-                        (None, Key::Down) if !in_middle => 0,
-                        (None, _) => count - 1,
-                        (Some(index), Key::Down) => (index + 1) % count,
-                        (Some(index), _) => (index + count - 1) % count,
+                    let selected = if self.buffer.state.candidates_visible {
+                        let index = self.buffer.state.selected_index.unwrap_or(0);
+                        if key.key == Key::Down {
+                            (index + 1) % count
+                        } else {
+                            (index + count - 1) % count
+                        }
+                    } else {
+                        0
                     };
                     self.buffer.state.candidates_visible = true;
                     self.buffer.state.selected_index = Some(selected);

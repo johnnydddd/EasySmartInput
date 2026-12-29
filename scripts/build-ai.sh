@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="$ROOT/.cache/ai/coreml-runtime"
 HELPER="$CACHE/EasySmartInputAI"
 CONVERTER="$ROOT/scripts/ai/coreml-comparison/convert.py"
+BUILDER="$ROOT/scripts/ai/build-coreml-model.py"
 PREPARE="$ROOT/scripts/ai/prepare-coreml-checkpoint.py"
 
 if [[ "$(uname -m)" != arm64 ]]; then
@@ -17,23 +18,72 @@ codesign --force --sign - "$HELPER/EasySmartInputAI"
 
 if [[ "${1:-}" == --helper-only ]]; then exit 0; fi
 
-# Cache the reproducible model by checkpoint, conversion source and toolchain.
+TIER="standard"
+INSTALL_LOCAL=0
+CORPUS_ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --tier)
+            TIER="${2:-}"
+            shift 2
+            ;;
+        --install)
+            INSTALL_LOCAL=1
+            shift
+            ;;
+        --corpus)
+            CORPUS_ARGS=(--corpus "${2:-}")
+            shift 2
+            ;;
+        *)
+            echo "Usage: $0 [--helper-only] [--tier standard|advanced] [--corpus FILE] [--install]" >&2
+            exit 1
+            ;;
+    esac
+done
+
+UV="$(command -v uv || true)"
+if [[ -z "$UV" && -x "$HOME/.local/bin/uv" ]]; then UV="$HOME/.local/bin/uv"; fi
+if [[ -z "$UV" ]]; then
+    echo "Install uv to build the Core ML model, or set EASYSMARTINPUT_BUILD_AI=0." >&2
+    exit 1
+fi
+
+"$UV" venv --allow-existing --python 3.11 "$CACHE/venv"
+"$UV" pip install --python "$CACHE/venv/bin/python" \
+    coremltools==9.0 torch==2.7.0 transformers==4.52.4 tokenizers==0.21.4 numpy==2.2.6
+
+mkdir -p "$ROOT/dist/models"
+
+if [[ "$TIER" == "advanced" ]]; then
+    ADV_OUT="$CACHE/macbert-large-coreml-v1"
+    ADV_ZIP="$ROOT/dist/models/MacBERT-Large-CoreML-v1.zip"
+    "$UV" run --python "$CACHE/venv/bin/python" python "$BUILDER" \
+        --tier advanced \
+        --steps 240 \
+        --helper "$HELPER/EasySmartInputAI" \
+        --output-dir "$ADV_OUT" \
+        --archive "$ADV_ZIP" \
+        --license-file "$ROOT/LICENSE" \
+        "${CORPUS_ARGS[@]+"${CORPUS_ARGS[@]}"}"
+    if [[ "$INSTALL_LOCAL" == 1 ]]; then
+        DEST="$HOME/Library/Application Support/EasySmartInput/Models/macbert-large-coreml-v1"
+        mkdir -p "$(dirname "$DEST")"
+        rm -rf "$DEST"
+        ditto "$ADV_OUT" "$DEST"
+        echo "已安裝進階版 325M 雙任務模型至：$DEST"
+    fi
+    exit 0
+fi
+
+# 標準版 102M：快取可重現的 CKIP Core ML 模型
 FINGERPRINT="$(/usr/bin/shasum -a 256 "$CONVERTER" "$PREPARE" "$ROOT/scripts/ai/coreml-comparison/worker.py" | /usr/bin/shasum -a 256 | cut -d ' ' -f 1)-$(sw_vers -buildVersion)"
 if [[ ! -d "$HELPER/CKIP.mlmodelc" || ! -f "$HELPER/vocab.txt" || ! -f "$CACHE/fingerprint" || "$(<"$CACHE/fingerprint")" != "$FINGERPRINT" ]]; then
-    UV="$(command -v uv || true)"
-    if [[ -z "$UV" && -x "$HOME/.local/bin/uv" ]]; then UV="$HOME/.local/bin/uv"; fi
-    if [[ -z "$UV" ]]; then
-        echo "Install uv to build the Core ML model, or set EASYSMARTINPUT_BUILD_AI=0." >&2
-        exit 1
-    fi
     STAGING="$(mktemp -d "$CACHE/.model-build.XXXXXX")"
     trap 'rm -rf "$STAGING"' EXIT
-    python3 "$PREPARE" "$CACHE/checkpoint" \
+    "$UV" run --python "$CACHE/venv/bin/python" python "$PREPARE" "$CACHE/checkpoint" \
         "$HOME/Library/Application Support/EasySmartInput/Models/ckip-bert-base-chinese-mlm"
-    "$UV" venv --allow-existing --python 3.11 "$CACHE/venv"
-    "$UV" pip install --python "$CACHE/venv/bin/python" \
-        coremltools==9.0 torch==2.7.0 transformers==4.52.4 tokenizers==0.21.4 numpy==2.2.6
-    "$CACHE/venv/bin/python" "$CONVERTER" "$CACHE/checkpoint" "$STAGING/CKIP.mlpackage"
+    "$UV" run --python "$CACHE/venv/bin/python" python "$CONVERTER" "$CACHE/checkpoint" "$STAGING/CKIP.mlpackage"
     "$HELPER/EasySmartInputAI" --compile "$STAGING/CKIP.mlpackage" "$STAGING/CKIP.mlmodelc"
     rm -rf "$HELPER/CKIP.mlmodelc"
     mv "$STAGING/CKIP.mlmodelc" "$HELPER/"
@@ -43,9 +93,7 @@ fi
 cp "$ROOT/resources/ai/CKIP-GPL-3.0.txt" "$HELPER/"
 echo "CKIP BERT Core ML inference helper built."
 
-# Produce a separate, checksum-pinned release asset for a new model revision.
-mkdir -p "$ROOT/dist/models"
-python3 - "$HELPER" "$ROOT/dist/models/CKIP-CoreML-v1.zip" <<'PYTHON'
+"$UV" run --python "$CACHE/venv/bin/python" python - "$HELPER" "$ROOT/dist/models/CKIP-CoreML-v1.zip" <<'PYTHON'
 from pathlib import Path
 import shutil
 import sys

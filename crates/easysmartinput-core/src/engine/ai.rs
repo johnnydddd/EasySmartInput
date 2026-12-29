@@ -3,6 +3,9 @@ use super::*;
 pub(super) struct AiRankingState {
     pub(super) choices: HashMap<usize, char>,
     pub(super) request: Option<AiRankingRequest>,
+    pub(super) punctuation_request: Option<AiPunctuationRequest>,
+    pub(super) punctuated: Option<(String, String)>,
+    pub(super) punctuation_revision: u64,
     pub(super) target: Option<(usize, usize)>,
     learned_target: bool,
     pub(super) reviewed: HashMap<usize, AiReview>,
@@ -280,6 +283,8 @@ impl Engine {
                 self.ai.choices.insert(span.start, character);
             }
             self.restore_choices();
+            self.ai.punctuated = None;
+            self.ai.punctuation_request = None;
             self.buffer.learnable_candidates = false;
             AiSelectionKind::Selected
         } else if choice == 0 && probability >= 0.75 {
@@ -337,6 +342,66 @@ impl Engine {
             text: selected,
         });
         response
+    }
+
+    /// 在組字空檔為靜態規則尚未涵蓋的完整句子預先建立 AI 智慧標點請求。
+    pub(super) fn prepare_ai_punctuation_request(&mut self) -> EngineResponse {
+        let prefs = self.store.preferences();
+        if !prefs.ai_candidate_ranking_enabled
+            || self.input_mode != InputMode::Mixed
+            || self.token.settings.preferences.punctuation_width != PunctuationWidth::Smart
+            || self.editor.insertion.is_some()
+            || self.buffer.state.candidates_visible
+            || self.buffer.pending_syllable
+            || self.buffer.state.snippet_suggestion.is_some()
+        {
+            return self.response(true, None);
+        }
+        let text = self.buffer.state.preedit.clone();
+        if self
+            .ai
+            .punctuated
+            .as_ref()
+            .is_some_and(|(original, _)| original == &text)
+            || !super::punctuation::accepts_ai_punctuation(&text)
+        {
+            return self.response(true, None);
+        }
+        self.ai.punctuation_revision = self.ai.punctuation_revision.wrapping_add(1);
+        let request = AiPunctuationRequest {
+            revision: self.ai.punctuation_revision,
+            text,
+        };
+        self.ai.punctuation_request = Some(request.clone());
+        let mut response = self.response(true, None);
+        response.ai_punctuation_request = Some(request);
+        response
+    }
+
+    /// 驗證並快取本機 Core ML 模型回傳的智慧標點結果，不提前改動組字顯示。
+    pub(super) fn apply_ai_punctuation(
+        &mut self,
+        revision: u64,
+        punctuated: String,
+    ) -> EngineResponse {
+        let Some(request) = self.ai.punctuation_request.take() else {
+            return self.response(true, None);
+        };
+        let prefs = self.store.preferences();
+        if revision != self.ai.punctuation_revision
+            || revision != request.revision
+            || !prefs.ai_candidate_ranking_enabled
+            || self.token.settings.preferences.punctuation_width != PunctuationWidth::Smart
+            || self.buffer.state.candidates_visible
+            || self.buffer.pending_syllable
+            || self.buffer.state.preedit != request.text
+        {
+            return self.response(true, None);
+        }
+        if super::punctuation::is_valid_ai_punctuation(&request.text, &punctuated) {
+            self.ai.punctuated = Some((request.text, punctuated));
+        }
+        self.response(true, None)
     }
 }
 fn sufficient_ai_confidence(

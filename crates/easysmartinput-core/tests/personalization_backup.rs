@@ -440,5 +440,123 @@ fn pinning_during_a_long_composition_survives_reopen() {
     drop(engine);
 
     let store = UserStore::open(&temp.path().join("user.sqlite3")).unwrap();
-    assert_eq!(store.pinned_candidates(), [pin]);
+    assert_eq!(
+        store.pinned_candidates(),
+        [PinnedCandidate {
+            reading: "z8 g/ ".into(),
+            text: "發生".into()
+        }]
+    );
+}
+
+#[test]
+fn middle_pin_ranks_first_and_survives_reopening_the_profile() {
+    let (mut engine, temp) = engine();
+    let pin = PinnedCandidate {
+        reading: "su3cl3".into(),
+        text: "妳好".into(),
+    };
+    type_text(&mut engine, &pin.reading);
+    press(&mut engine, Key::Left);
+    press(&mut engine, Key::Left);
+    let menu = press(&mut engine, Key::Down);
+    assert!(menu
+        .candidates
+        .iter()
+        .any(|c| c.text == pin.text && !c.is_pinned));
+    let saved = engine.handle(InputEvent::SetPinnedCandidate {
+        reading: pin.reading.clone(),
+        text: pin.text.clone(),
+        pinned: true,
+    });
+    assert!(saved.error.is_none() && saved.commit_text.is_none());
+    assert_eq!(saved.preedit, "你好");
+    assert_eq!(saved.candidates[0].text, pin.text);
+    assert!(saved.candidates[0].is_pinned);
+    drop(engine);
+    let store = UserStore::open(&temp.path().join("user.sqlite3")).unwrap();
+    assert_eq!(
+        store.pinned_candidates(),
+        [PinnedCandidate {
+            reading: "su3".into(),
+            text: "妳".into()
+        }]
+    );
+    drop(store);
+    let mut reopened = Engine::new(EngineConfig {
+        resource_dir: test_resources().to_owned(),
+        user_data_dir: temp.path().to_owned(),
+    })
+    .unwrap();
+    for raw in ["su3", "g3m/4APIsu3"] {
+        type_text(&mut reopened, raw);
+        let menu = press(&mut reopened, Key::Down);
+        assert_eq!(menu.candidates[0].display_text.as_deref(), Some("妳"));
+        assert!(menu.candidates[0].is_pinned);
+        press(&mut reopened, Key::Enter);
+        press(&mut reopened, Key::Enter);
+    }
+}
+
+#[test]
+fn ai_model_tier_defaults_to_standard_and_survives_reopen_and_backup() {
+    let (mut engine, temp) = engine();
+    assert_eq!(
+        settings(&mut engine)["preferences"]["ai_model_tier"],
+        "standard"
+    );
+    assert_eq!(
+        engine
+            .handle(InputEvent::GetPreferences)
+            .preferences
+            .unwrap()
+            .ai_model_tier,
+        AiModelTier::Standard
+    );
+
+    let updated = change_preferences(&mut engine, json!({"ai_model_tier": "advanced"}));
+    assert!(updated.error.is_none(), "{:?}", updated.error);
+    assert_eq!(
+        updated.preferences.unwrap().ai_model_tier,
+        AiModelTier::Advanced
+    );
+
+    let mut legacy_doc = backup(&mut engine);
+    assert_eq!(legacy_doc["preferences"]["ai_model_tier"], "advanced");
+
+    UserStore::open(&temp.path().join("user.sqlite3"))
+        .unwrap()
+        .flush()
+        .unwrap();
+    drop(engine);
+
+    let mut reopened = Engine::new(EngineConfig {
+        resource_dir: test_resources().to_owned(),
+        user_data_dir: temp.path().to_owned(),
+    })
+    .unwrap();
+    assert_eq!(
+        reopened
+            .handle(InputEvent::GetPreferences)
+            .preferences
+            .unwrap()
+            .ai_model_tier,
+        AiModelTier::Advanced
+    );
+
+    // 舊版備份若未包含 ai_model_tier，還原時應自動回退為 standard
+    legacy_doc["preferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("ai_model_tier");
+    let restored = import(
+        &mut reopened,
+        &legacy_doc,
+        &temp.path().join("legacy-tier.json"),
+    );
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(
+        restored.preferences.unwrap().ai_model_tier,
+        AiModelTier::Standard
+    );
 }

@@ -32,6 +32,7 @@ final class CandidatePanel: NSObject {
     private var rows: [Row] = []
     private var candidates: [Candidate] = []
     private var reading: String?
+    private var pinFeedback: (message: String, error: String?)?
     var onSelect: ((Int) -> Void)?
     var onHighlight: ((Int) -> Void)?
     var onPin: ((PinnedCandidate, Bool) -> String?)?
@@ -111,6 +112,12 @@ final class CandidatePanel: NSObject {
             instructions = candidates.count > rowsPerColumn ? "↑ ↓ 選字 · → 展開" : "↑ ↓ 選字"
         }
         hint.stringValue = instructions + " · \(page.pageIndex + 1) / \(page.pageCount)"
+        if let feedback = pinFeedback {
+            hint.stringValue = feedback.message
+            hint.toolTip = feedback.error ?? feedback.message
+            hint.textColor = feedback.error == nil ? .labelColor : .systemRed
+            pinFeedback = nil
+        }
         hint.frame = NSRect(x: 12, y: 12, width: max(0, actual.width - 104), height: 16)
         previous.frame = NSRect(x: actual.width - 76, y: 6, width: 28, height: 26)
         next.frame = NSRect(x: actual.width - 42, y: 6, width: 28, height: 26)
@@ -185,18 +192,25 @@ final class CandidatePanel: NSObject {
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
-    func hide() { if panel.isVisible { panel.orderOut(nil) } }
+    func hide() {
+        pinFeedback = nil
+        if panel.isVisible { panel.orderOut(nil) }
+    }
     @objc private func confirm(_ sender: NSButton) {
         if candidates.indices.contains(sender.tag) { onSelect?(sender.tag) }
     }
     @objc private func togglePin(_ sender: NSButton) {
         guard let reading, candidates.indices.contains(sender.tag), candidates[sender.tag].kind == "chinese" else { return }
         let candidate = candidates[sender.tag]
-        if let error = onPin?(.init(reading: reading, text: candidate.text), !candidate.isPinned) {
-            hint.stringValue = "無法儲存置頂，請重試"
-            hint.toolTip = error
-            hint.textColor = .systemRed
-        }
+        guard let onPin else { return }
+        let message = (candidate.isPinned ? "已取消置頂「" : "已置頂「") + candidate.menuTitle + "」"
+        let error = onPin(.init(reading: reading, text: candidate.text), !candidate.isPinned)
+        let status = error == nil ? message : "無法儲存置頂，請重試"
+        hint.stringValue = status
+        hint.toolTip = error ?? status
+        hint.textColor = error == nil ? .labelColor : .systemRed
+        // IMK schedules the refreshed panel after resolving the host window.
+        pinFeedback = (status, error)
     }
     @objc private func changePage(_ sender: NSButton) {
         if candidates.indices.contains(sender.tag) { onHighlight?(sender.tag) }

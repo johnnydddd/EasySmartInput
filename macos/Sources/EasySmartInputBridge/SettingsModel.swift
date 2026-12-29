@@ -63,13 +63,43 @@ public final class SettingsModel: ObservableObject {
     public func setAIEnabled(_ enabled: Bool) {
         editPreferences { $0.aiCandidateRankingEnabled = enabled }
         if preferences.aiCandidateRankingEnabled == enabled {
-            LocalAIModelManager.shared.setEnabled(enabled)
+            LocalAIModelManager.shared.selectTier(preferences.aiModelTier, enabled: enabled, autoDownload: enabled)
+        }
+    }
+
+    public func setAIModelTier(_ tier: AiModelTier) {
+        editPreferences { $0.aiModelTier = tier }
+        if preferences.aiModelTier == tier {
+            // 切換等級時僅切換狀態與載入已安裝模型，讓使用者主動點擊「下載模型」
+            LocalAIModelManager.shared.selectTier(tier, enabled: preferences.aiCandidateRankingEnabled, autoDownload: false)
+        }
+    }
+
+    public func downloadAIModel() {
+        LocalAIModelManager.shared.download(for: preferences.aiModelTier)
+    }
+
+    public func importAIModel(from url: URL) async {
+        do {
+            error = nil
+            notice = nil
+            try await LocalAIModelManager.shared.importArchive(
+                from: url,
+                for: preferences.aiModelTier,
+                autoWarm: preferences.aiCandidateRankingEnabled
+            )
+            notice = "已匯入並驗證\(preferences.aiModelTier.displayName)模型：" + url.lastPathComponent
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 
     public func removeAIModel() {
-        setAIEnabled(false)
-        if !preferences.aiCandidateRankingEnabled { LocalAIModelManager.shared.removeModel() }
+        let tier = preferences.aiModelTier
+        if LocalAIModelManager.shared.activeTier == tier {
+            setAIEnabled(false)
+        }
+        LocalAIModelManager.shared.removeModel(for: tier)
     }
 
     public func editPreferences(_ edit: (inout InputPreferences) -> Void) {

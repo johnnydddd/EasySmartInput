@@ -66,6 +66,7 @@ impl Engine {
             .completed_prefixes
             .push((self.active_raw_end(), text));
         self.editor.cursor = None;
+        self.editor.highlight_at_end = false;
         self.token.snippet_dismissed = false;
         self.refresh();
     }
