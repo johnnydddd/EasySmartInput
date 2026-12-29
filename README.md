@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**[下載 v0.5.10 安裝檔（19.2 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.10/EasySmartInput-0.5.10-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.10)
+**[下載 v0.5.11 安裝檔（12.1 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.11/EasySmartInput-0.5.11-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.11)
 
 [安裝](#安裝) · [使用方式](#使用方式) · [專業詞庫](#專業詞庫) · [智慧選字](#智慧選字) · [資料與隱私](#資料與隱私) · [開發與建置](#開發與建置)
 
@@ -18,10 +18,10 @@
 
 EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸入「使用 Python 開發後端 API」或「共 12.5 公斤」，按方向鍵回頭改字，最後按 Enter 送出整句。英文保留原始大小寫，接在中文後方時會自動補上空格。
 
-## v0.5.11 原始碼更新
+## v0.5.11 更新重點
 
 - **專業詞庫索引瘦身與防禦強化**　建置時將 `domains.bin` 讀音編碼為單一位元組抽象注音符號（`domains.tsv` 維持標準 UTF-8 注音），專業詞庫索引檔由約 40.3 MiB 縮減至 24.9 MiB，並強化損壞檔案與控制字元檢查。
-- **DMG 壓縮格式升級**　安裝映像改用 macOS 原生 `ULMO`（LZMA）壓縮，大幅縮減發布安裝檔體積。
+- **DMG 壓縮格式**　安裝映像改用 macOS 原生 `ULMO`（LZMA）壓縮，下載大小由 19.2 MiB 降至 12.1 MiB。
 
 ## v0.5.10 更新重點
 
