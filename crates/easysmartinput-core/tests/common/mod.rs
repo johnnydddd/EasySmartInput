@@ -2,13 +2,30 @@
 use easysmartinput_core::*;
 use std::path::PathBuf;
 
+#[cfg(unix)]
+fn link_resource(src: PathBuf, dst: PathBuf) {
+    if let Err(error) = std::os::unix::fs::symlink(src, dst) {
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+}
+
+#[cfg(windows)]
+fn link_resource(src: PathBuf, dst: PathBuf) {
+    std::fs::copy(src, dst).unwrap();
+}
+
 pub fn test_resources() -> &'static std::path::Path {
-    use std::{fs, os::unix::fs::symlink, path::Path, sync::OnceLock};
+    use std::{fs, path::Path, sync::OnceLock};
     static RESOURCES: OnceLock<PathBuf> = OnceLock::new();
     RESOURCES.get_or_init(|| {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources");
         let build = Path::new(env!("OUT_DIR"));
+        #[cfg(unix)]
         let root = build.join("test-resources");
+        #[cfg(windows)]
+        let root = build
+            .join("test-resources")
+            .join(std::env::current_exe().unwrap().file_stem().unwrap());
         let dictionaries = root.join("dictionaries");
         fs::create_dir_all(&dictionaries).unwrap();
         for (src, dst) in [
@@ -26,8 +43,16 @@ pub fn test_resources() -> &'static std::path::Path {
             ),
             (build.join("domains.bin"), dictionaries.join("domains.bin")),
         ] {
-            if let Err(error) = symlink(src, dst) {
-                assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            if cfg!(windows) && src.is_dir() {
+                fs::create_dir_all(&dst).unwrap();
+                for entry in fs::read_dir(src).unwrap() {
+                    let entry = entry.unwrap();
+                    if entry.file_type().unwrap().is_file() {
+                        link_resource(entry.path(), dst.join(entry.file_name()));
+                    }
+                }
+            } else {
+                link_resource(src, dst);
             }
         }
         root

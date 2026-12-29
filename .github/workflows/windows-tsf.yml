@@ -1,0 +1,36 @@
+name: Windows TSF checks
+on:
+  push:
+    paths: ['windows/**', 'scripts/windows/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dictionaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/prepare-dictionaries.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chewing-dictionaries
+          path: resources/dictionaries/generated/
+          if-no-files-found: error
+  windows:
+    needs: dictionaries
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: chewing-dictionaries
+          path: resources/dictionaries/generated
+      - name: Test TSF and the shared engine with MSVC
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          pwsh -NoProfile -File scripts/windows/build.ps1
