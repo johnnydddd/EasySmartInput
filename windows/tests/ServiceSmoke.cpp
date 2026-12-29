@@ -13,6 +13,12 @@ static void check(HRESULT result, const char* action) {
 
 int main() try {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    ComPtr<ITfInputProcessorProfiles> profiles;
+    check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                           IID_PPV_ARGS(&profiles)), "profiles");
+    BOOL enabled = FALSE;
+    check(profiles->IsEnabledLanguageProfile(serviceId, language, profileId, &enabled), "profile lookup");
+    if (!enabled) throw std::runtime_error("zh-TW profile disabled");
     ComPtr<ITfThreadMgr> manager;
     check(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manager)), "manager");
     TfClientId client{};
@@ -27,7 +33,11 @@ int main() try {
     check(manager->SetFocus(document.Get()), "focus");
     ComPtr<ITfTextInputProcessor> service;
     check(CoCreateInstance(serviceId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)), "load service");
-    check(service->Activate(manager.Get(), client), "activate service");
+    ComPtr<ITfClientId> ids;
+    check(manager.As(&ids), "client identifiers");
+    TfClientId tipClient{};
+    check(ids->GetClientId(serviceId, &tipClient), "TIP identifier");
+    check(service->Activate(manager.Get(), tipClient), "activate service");
     ComPtr<ITfKeyEventSink> keys;
     check(service.As(&keys), "key sink");
     auto press = [&](WPARAM vk, bool expected = true) {
@@ -47,6 +57,17 @@ int main() try {
     press('S');
     press(VK_ESCAPE);
     if (store->text != L"你好") throw std::runtime_error("cancel");
+    for (char c : std::string("G3M")) press(c);
+    press(VK_OEM_2);
+    for (char c : std::string("4API")) press(c);
+    press(VK_RETURN);
+    if (store->text != L"你好使用 api") throw std::runtime_error("mixed text");
+    for (char c : std::string("U H4")) press(c);
+    if (store->text != L"你好使用 api一次") throw std::runtime_error("first tone");
+    press(VK_BACK);
+    if (store->text != L"你好使用 api一") throw std::runtime_error("backspace");
+    press(VK_ESCAPE);
+    if (store->text != L"你好使用 api") throw std::runtime_error("cancel after delete");
     press('S');
     check(keys->OnSetFocus(FALSE), "blur");
     check(keys->OnSetFocus(TRUE), "focus");

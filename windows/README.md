@@ -1,6 +1,17 @@
 # Windows TSF 原型
 
-目前提供按鍵判斷與同步編輯介面。完整文字服務 DLL、COM 註冊及安裝器仍待實作。
+M1 針對 Windows 11 x64 桌面程式提供繁體中文 TSF 文字服務、注音與中英混打。候選窗與設定介面排在 M2。
+
+## 隔離環境試裝
+
+使用可還原的 Windows 測試機，先安裝繁體中文（台灣）語言及 Visual C++ x64 執行階段。將成功工作產生的 EasySmartInput-Windows-x64-M1 解壓至受管理員保護的固定目錄，例如 Program Files 下的 EasySmartInput。保留 DLL 旁的 resources 目錄。此開發版登錄系統層級 COM 類別。
+
+在該目錄以系統管理員身分開啟 64 位元 PowerShell，執行 `./register.ps1`。在「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」確認 EasySmartInput，使用 Win＋Space 切換。若清單尚未更新，先登出再登入。
+
+1. 在記事本鍵入 `su3cl3`，確認「你好」只送出一次。選取既有文字後輸入再按 Esc，確認原文恢復。
+2. 在 Edge 的一般輸入欄依次鍵入 `g3m/4`、Shift＋A、Shift＋P、Shift＋I，確認「使用 API」。切到第二個輸入框後檢查沒有殘留組字。
+3. 使用空白測試密碼欄，確認按鍵交由宿主處理。測試 Ctrl＋C、Alt＋Tab、長按、第一聲及 Shift 標點。
+4. 移除時先切換至其他鍵盤、關閉使用中的應用程式，從原目錄執行 `./register.ps1 -Remove`。重新登入確認已移除後即可刪除程式目錄。個人資料位於 %LOCALAPPDATA%\EasySmartInput。
 
 [開發計畫與驗收條件](PLAN.md)
 

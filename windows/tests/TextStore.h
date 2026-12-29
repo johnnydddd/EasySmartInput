@@ -39,9 +39,9 @@ public:
         if (count) *out = selection;
         return S_OK;
     }
-    STDMETHOD(SetSelection)(ULONG count, const TS_SELECTION_ACP* value) override {
+    STDMETHOD(SetSelection)(ULONG count, const TS_SELECTION_ACP* replacement) override {
         if (count != 1) return E_INVALIDARG;
-        selection = *value;
+        selection = *replacement;
         return S_OK;
     }
     STDMETHOD(GetText)(LONG start, LONG end, WCHAR* out, ULONG capacity, ULONG* copied,
@@ -59,21 +59,21 @@ public:
         *next = start + length;
         return S_OK;
     }
-    STDMETHOD(SetText)(DWORD, LONG start, LONG end, const WCHAR* value, ULONG size,
+    STDMETHOD(SetText)(DWORD, LONG start, LONG end, const WCHAR* replacement, ULONG size,
                        TS_TEXTCHANGE* change) override {
         if (start < 0 || start > end || end > static_cast<LONG>(text.size())) return TS_E_INVALIDPOS;
-        text.replace(start, end - start, value ? value : L"", size);
+        text.replace(start, end - start, replacement ? replacement : L"", size);
         auto after = start + static_cast<LONG>(size);
         if (change) *change = {start, end, after};
         selection.acpStart = selection.acpEnd = after;
         return S_OK;
     }
-    STDMETHOD(InsertTextAtSelection)(DWORD flags, const WCHAR* value, ULONG size,
+    STDMETHOD(InsertTextAtSelection)(DWORD flags, const WCHAR* replacement, ULONG size,
                                     LONG* start, LONG* end, TS_TEXTCHANGE* change) override {
         if (start) *start = selection.acpStart;
         if (end) *end = selection.acpStart + static_cast<LONG>(size);
         if (flags & TS_IAS_QUERYONLY) return S_OK;
-        return SetText(0, selection.acpStart, selection.acpEnd, value, size, change);
+        return SetText(0, selection.acpStart, selection.acpEnd, replacement, size, change);
     }
     STDMETHOD(GetEndACP)(LONG* end) override { *end = static_cast<LONG>(text.size()); return S_OK; }
     STDMETHOD(GetActiveView)(TsViewCookie* view) override { *view = 1; return S_OK; }
