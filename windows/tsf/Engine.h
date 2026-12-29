@@ -1,5 +1,6 @@
 #pragma once
 #include "../../crates/easysmartinput-ffi/include/easysmartinput.h"
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
 #include <filesystem>
 #include <memory>

@@ -17,9 +17,11 @@
 
 ### M0 優先處理 TSF 風險
 
+[Windows x64 驗證記錄](https://github.com/johnnydddd/EasySmartInput/actions/runs/52563918429) 使用 Rust 1.99.1 與 SDK 10.0.26100.0，通過 149 項 Rust 測試及 C++ 介面測試。
+
 - [x] 已在本機建立 windows/tsf/InputGate.h、KeyEditSession.h 和 windows/tests/InputGateTests.cpp。可攜部分通過 macOS Clang 的 ASan 與 UBSan 測試。
-- [ ] 在 Windows 執行現有 .github/workflows/windows-tsf.yml，確認 _WIN32 分支、Windows SDK 和 WRL 實際編譯及執行。保存編譯器版本、SDK 版本與測試結果。
-- [ ] 在 windows/tests/EditSessionTests.cpp 模擬請求失敗、唯讀、同步鎖拒絕、重入及失焦。分別驗證 RequestEditSession 的回傳值與工作階段結果。未取得鎖時引擎呼叫次數為零。已寫入的按鍵不得再交給宿主。
+- [x] 在 Windows 執行現有 .github/workflows/windows-tsf.yml，確認 _WIN32 分支、Windows SDK 和 WRL 實際編譯及執行。保存編譯器版本、SDK 版本與測試結果。
+- [x] 在 windows/tests/EditSessionTests.cpp 模擬請求失敗、唯讀、同步鎖拒絕、重入及失焦。分別驗證 RequestEditSession 的回傳值與工作階段結果。未取得鎖時引擎呼叫次數為零。已寫入的按鍵不得再交給宿主。
 - [ ] 將 InputGate 接入實際焦點與欄位偵測。以測試密碼框及一般輸入框反覆切換，確認密碼不進入候選、SQLite、AI 或診斷紀錄。遇到無法辨識的欄位先放行，記錄受影響的應用程式及版本。
 - [ ] 第一版僅允許同步寫入。在仍有組字時測試拒鎖後下一鍵、焦點移轉與取消。若有漏字或舊字殘留，先阻擋該宿主進入支援清單，再評估單一有序佇列與失焦取消機制。
 
@@ -27,10 +29,10 @@
 
 ### 1. 先驗證 Windows 引擎與詞庫
 
-- [ ] 擴充 .github/workflows/windows-tsf.yml，將觸發路徑涵蓋 crates、詞庫、Cargo 設定及建置腳本。新增 scripts/windows/build.ps1，取得下列字典後在乾淨的 Windows runner 跑 cargo test --workspace --locked。
-- [ ] 依 scripts/prepare-dictionaries.sh 的來源版本和校驗碼準備酷音資料。先在既有建置環境產出字典並傳給 Windows 工作，驗證跨平台讀取。由 Windows Cargo 建置 domains.bin，連同 domains.json、英文詞庫、字典及授權文件一併打包。
-- [ ] 以 cargo build --release --locked -p easysmartinput-ffi --target x86_64-pc-windows-msvc 產出靜態庫。新增 windows/tests/EngineSmoke.cpp，直接呼叫既有 C ABI，驗證中文及含空格路徑、事件解碼、錯誤回傳和緩衝區釋放。
-- [ ] 驗收 su3cl3 → 你好、混打使用 API、開啟第 21 組後無糖去冰可排第一。確認缺少詞庫時能正常結束測試程式並回報錯誤。提交建置與測試。
+- [x] 擴充 .github/workflows/windows-tsf.yml，將觸發路徑涵蓋 crates、詞庫、Cargo 設定及建置腳本。新增 scripts/windows/build.ps1，取得下列字典後在乾淨的 Windows runner 跑 cargo test --workspace --locked。
+- [x] 依 scripts/prepare-dictionaries.sh 的來源版本和校驗碼準備酷音資料。先在既有建置環境產出字典並傳給 Windows 工作，驗證跨平台讀取。由 Windows Cargo 建置 domains.bin，連同 domains.json、英文詞庫、字典及授權文件一併打包。
+- [x] 以 cargo build --release --locked -p easysmartinput-ffi --target x86_64-pc-windows-msvc 產出靜態庫。新增 windows/tests/EngineSmoke.cpp，直接呼叫既有 C ABI，驗證中文及含空格路徑、事件解碼、錯誤回傳和緩衝區釋放。
+- [x] 驗收 su3cl3 → 你好、混打使用 API、開啟第 21 組後無糖去冰可排第一。確認缺少詞庫時能正常結束測試程式並回報錯誤。提交建置與測試。
 
 ### 2. 讓記事本接受組字
 

@@ -25,6 +25,12 @@ pwsh -NoProfile -File scripts/windows/build.ps1
 
 腳本會編譯兩個 TSF 測試程式、執行 Rust 工作區測試，接著將 C++ 測試程式連結至 Rust 靜態庫。在暫存目錄以中文及含空格的路徑驗證缺檔處理、注音、混打、偏好持久化與第 21 組詞庫。Rust 回傳的混打文字為「使用API」，平台層再套用中英間距。
 
+## 測試範圍
+
+CI 在乾淨的 Windows Server VM 註冊 DLL，透過 ServiceSmoke.exe --headless 建立記憶體文字儲存區，使用系統 ITfDocumentMgr、ITfContext、編輯鎖與組字物件。KeyboardHost 接收鍵盤訂閱，直接呼叫輸入法按鍵介面。執行後解除註冊。這個環境曾在切換前景設定檔時回傳 0x80004005，桌面切換仍列為獨立的驗收項目。
+
+在已設定繁中鍵盤的 Windows 11 測試機，先註冊，再從原始碼建置目錄執行 `target/windows/Release/ServiceSmoke.exe`，預設經由系統 ActivateProfile 與 ITfKeystrokeMgr 測試。測試程式會使用目前帳號的本機詞庫，請使用獨立測試帳號。
+
 ## 接入文字服務
 
 1. 每個 TSF 服務執行緒持有一個 InputGate。切換文件、停用、外部終止組字或輸入範圍改變時先呼叫 blur，收起候選並清理舊組字。在讀取鎖內對目前選取範圍呼叫 FieldAccess.h 的 inspectField，核對焦點後才呼叫 focus(field)。密碼、唯讀及無法辨識的欄位應略過引擎、學習和 AI。

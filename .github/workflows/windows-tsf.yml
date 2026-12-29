@@ -29,14 +29,6 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        id: rust-cache
-        with:
-          path: |
-            ~/.cargo/registry
-            target/debug
-            target/x86_64-pc-windows-msvc/release
-          key: windows-msvc-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/**/Cargo.toml') }}
       - uses: actions/download-artifact@v4
         with:
           name: chewing-dictionaries
@@ -48,6 +40,15 @@ jobs:
             target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib
             target/x86_64-pc-windows-msvc/release/resources
           key: engine-x64-v1-${{ hashFiles('Cargo.*', 'rust-toolchain.toml', 'crates/**', 'resources/**', 'scripts/windows/build.ps1', 'scripts/prepare-dictionaries.sh') }}
+      - uses: actions/cache/restore@v4
+        id: rust-cache
+        if: steps.shared-engine.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug
+            target/x86_64-pc-windows-msvc/release
+          key: windows-msvc-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/**/Cargo.toml') }}
       - name: Test TSF and the shared engine with MSVC
         env:
           ESI_ENGINE_CACHE_HIT: ${{ steps.shared-engine.outputs.cache-hit }}
@@ -56,7 +57,7 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           pwsh -NoProfile -File scripts/windows/build.ps1
       - uses: actions/cache/save@v4
-        if: always() && steps.rust-cache.outputs.cache-hit != 'true'
+        if: steps.shared-engine.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
