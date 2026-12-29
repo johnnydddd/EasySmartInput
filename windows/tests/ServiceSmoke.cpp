@@ -89,6 +89,12 @@ int main(int argc, char** argv) try {
     if (store->text != L"你好使用 api一") throw std::runtime_error("backspace");
     press(VK_ESCAPE);
     if (store->text != L"你好使用 api") throw std::runtime_error("cancel after delete");
+    store->selection.acpStart = 0;
+    const auto selected = store->text;
+    press('S');
+    press(VK_ESCAPE);
+    if (store->text != selected) throw std::runtime_error("selected text lost on cancel");
+    store->selection.acpStart = store->selection.acpEnd;
     press('S');
     check(manager->SetFocus(nullptr), "blur");
     check(manager->SetFocus(document.Get()), "focus");

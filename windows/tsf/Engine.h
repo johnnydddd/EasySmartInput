@@ -45,7 +45,12 @@ public:
         auto reply = JsonObject::Parse(winrt::to_hstring(std::string_view(
             reinterpret_cast<const char*>(response.bytes.data), response.bytes.len)));
         const auto preedit = reply.GetNamedString(L"preedit");
-        const auto value = preedit.empty() ? reply.GetNamedString(L"commit_text", L"") : preedit;
+        auto value = preedit;
+        // Escape returns JSON null, which is distinct from an absent string.
+        if (preedit.empty() && reply.HasKey(L"commit_text")) {
+            const auto commit = reply.GetNamedValue(L"commit_text");
+            if (commit.ValueType() == JsonValueType::String) value = commit.GetString();
+        }
         std::wstring text;
         bool han = false;
         for (wchar_t c : value) {
