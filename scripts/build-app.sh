@@ -55,6 +55,7 @@ ditto "$ROOT/resources/dictionaries/generated" "$APP/Contents/Resources/dictiona
 mkdir -p "$APP/Contents/Resources/dictionaries/opencc"
 cp "$ROOT/resources/dictionaries/opencc/LICENSE" "$APP/Contents/Resources/dictionaries/opencc/"
 swift "$ROOT/scripts/make-icons.swift" "$STAGING/icons"
+iconutil -c icns "$STAGING/icons/InputSource.iconset" -o "$APP/Contents/Resources/InputSource.icns"
 iconutil -c icns "$STAGING/icons/EasySmartInput.iconset" -o "$APP/Contents/Resources/EasySmartInput.icns"
 cp "$STAGING/icons/EasySmartInput-menu-template-v2.pdf" "$APP/Contents/Resources/"
 plutil -lint "$APP/Contents/Info.plist"

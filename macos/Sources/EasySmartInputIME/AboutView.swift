@@ -14,10 +14,7 @@ struct AboutView: View {
         bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未提供"
     }
     private var icon: NSImage? {
-        guard let name = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String,
-              let resources = bundle.resourceURL else { return nil }
-        let filename = name.hasSuffix(".icns") ? name : name + ".icns"
-        return NSImage(contentsOf: resources.appendingPathComponent(filename))
+        bundle.url(forResource: "EasySmartInput", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
     }
 
     var body: some View {

@@ -123,10 +123,19 @@ func pdf(_ name: String, size: CGFloat, height: CGFloat? = nil, draw: (CGContext
     context.closePDF()
 }
 
+let inputIcons = output.appendingPathComponent("InputSource.iconset", isDirectory: true)
+try FileManager.default.createDirectory(at: inputIcons, withIntermediateDirectories: true)
 for points in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let pixels = points * scale
         let suffix = scale == 2 ? "@2x" : ""
+        // The input switcher can tint the bundle icon using only its alpha channel.
+        try png("InputSource.iconset/icon_\(points)x\(points)\(suffix).png", size: pixels) {
+            let scale = CGFloat(pixels) / 24
+            $0.scaleBy(x: scale, y: scale)
+            $0.translateBy(x: 1, y: 4)
+            drawMenu(in: $0)
+        }
         try png("EasySmartInput.iconset/icon_\(points)x\(points)\(suffix).png", size: pixels) {
             drawApp(in: $0, size: CGFloat(pixels), compact: points <= 32)
         }
