@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.10](https://img.shields.io/badge/source-v0.5.10-2563eb)](version.json)
+[![原始碼版本 v0.5.11](https://img.shields.io/badge/source-v0.5.11-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -17,6 +17,11 @@
 </div>
 
 EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸入「使用 Python 開發後端 API」或「共 12.5 公斤」，按方向鍵回頭改字，最後按 Enter 送出整句。英文保留原始大小寫，接在中文後方時會自動補上空格。
+
+## v0.5.11 原始碼更新
+
+- **專業詞庫索引瘦身與防禦強化**　建置時將 `domains.bin` 讀音編碼為單一位元組抽象注音符號（`domains.tsv` 維持標準 UTF-8 注音），專業詞庫索引檔由約 40.3 MiB 縮減至 24.9 MiB，並強化損壞檔案與控制字元檢查。
+- **DMG 壓縮格式升級**　安裝映像改用 macOS 原生 `ULMO`（LZMA）壓縮，大幅縮減發布安裝檔體積。
 
 ## v0.5.10 更新重點
 
@@ -234,8 +239,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.10",
-  "build": 70
+  "version": "0.5.11",
+  "build": 71
 }
 ```
 

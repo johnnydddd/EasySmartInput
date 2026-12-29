@@ -21,7 +21,7 @@ ditto "$ROOT/dist/安裝 EasySmartInput.app" "$STAGING/contents/安裝 EasySmart
 codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app"
 codesign --verify --deep --strict "$STAGING/contents/安裝 EasySmartInput.app/Contents/Resources/Payload/EasySmartInput.app"
 hdiutil create -volname "EasySmartInput" -srcfolder "$STAGING/contents" \
-    -fs HFS+ -format UDZO "$STAGING/$NAME"
+    -fs HFS+ -format ULMO "$STAGING/$NAME"
 hdiutil verify "$STAGING/$NAME"
 mv -f "$STAGING/$NAME" "$OUTPUT_DIR/$NAME"
 (

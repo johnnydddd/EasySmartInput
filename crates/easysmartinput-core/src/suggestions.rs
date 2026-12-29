@@ -51,7 +51,7 @@ pub(crate) fn emoji_suffix(text: &str) -> Option<(&str, &'static str)> {
 }
 
 use crate::{
-    domain_index::{bucket, BUCKETS, HEADER},
+    domain_index::{bucket, encode_symbol, BUCKETS, HEADER},
     phonetics::emit_dachen_reading,
 };
 
@@ -62,6 +62,9 @@ pub(crate) struct Domains {
     data: Mmap,
     text_start: usize,
 }
+
+const MAX_BUCKET_SCAN: usize = 512;
+const MAX_RECORD_BYTES: usize = 512;
 
 fn offset(bytes: &[u8], i: usize) -> Option<usize> {
     let start = i.checked_mul(4)?;
@@ -80,12 +83,16 @@ impl Domains {
             }
         });
         let file = file.ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
         // SAFETY: the signed bundle is immutable. Updates replace the bundle,
         // never truncate a mapped file. Build outputs are also replaced atomically.
         let data = unsafe { Mmap::map(&file).ok()? };
-        let count = offset(data.strip_prefix(HEADER)?, BUCKETS)?;
-        let text_start = (BUCKETS + 1 + count).checked_mul(4)?;
-        (HEADER.len() + text_start < data.len()).then_some(Self { data, text_start })
+        let body = data.strip_prefix(HEADER)?;
+        let count = offset(body, BUCKETS)?;
+        let text_start = BUCKETS.checked_add(1)?.checked_add(count)?.checked_mul(4)?;
+        (HEADER.len().checked_add(text_start)? < data.len()).then_some(Self { data, text_start })
     }
 
     pub(crate) fn matches<'a>(
@@ -94,17 +101,16 @@ impl Domains {
         mask: u64,
     ) -> impl Iterator<Item = &'a str> {
         // A professional candidate covers at most twelve syllables. Four
-        // UTF-8 symbols (up to three bytes each) and a separator fit each.
-        let mut canonical = [0u8; 12 * 13];
+        // encoded symbols and a separator (one byte each) fit every syllable.
+        let mut encoded = [0u8; 12 * 5];
         let mut length = 0;
         let valid = emit_dachen_reading(reading, |symbol| {
-            let end = length + symbol.len_utf8();
-            symbol.encode_utf8(canonical.get_mut(length..end)?);
-            length = end;
+            *encoded.get_mut(length)? = encode_symbol(symbol)?;
+            length += 1;
             Some(())
         })
         .is_some();
-        let slot = bucket(std::str::from_utf8(&canonical[..length]).unwrap_or_default());
+        let slot = bucket(&encoded[..length]);
         let data = &self.data[HEADER.len()..];
         let start = if valid {
             offset(data, slot).unwrap_or(0)
@@ -116,17 +122,23 @@ impl Domains {
         } else {
             0
         }
-        .min(self.text_start / 4 - BUCKETS - 1);
-        (start..end).filter_map(move |i| {
-            let pos = offset(data, BUCKETS + 1 + i)?;
+        .min((self.text_start / 4).saturating_sub(BUCKETS + 1));
+        (start..end).take(MAX_BUCKET_SCAN).filter_map(move |i| {
+            let entry_slot = BUCKETS.checked_add(1)?.checked_add(i)?;
+            let pos = offset(data, entry_slot)?;
             let rest = data.get(self.text_start.checked_add(pos)?..)?;
-            let end = rest.iter().position(|&byte| byte == b'\n')?;
-            let line = std::str::from_utf8(&rest[..end]).ok()?;
-            let (keys, fields) = line.split_once('\t')?;
-            if keys.as_bytes() != &canonical[..length] {
+            let window = &rest[..rest.len().min(MAX_RECORD_BYTES)];
+            let end = window.iter().position(|&byte| byte == b'\n')?;
+            let line = &window[..end];
+            let tab = line.iter().position(|&byte| byte == b'\t')?;
+            if line[..tab] != encoded[..length] {
                 return None;
             }
+            let fields = std::str::from_utf8(&line[tab + 1..]).ok()?;
             let (bits, word) = fields.split_once('\t')?;
+            if word.is_empty() || word.chars().any(char::is_control) {
+                return None;
+            }
             (bits.parse::<u64>().ok()? & mask != 0).then_some(word)
         })
     }
@@ -302,5 +314,85 @@ mod index_tests {
             masks.len(),
             catalog.len()
         );
+    }
+
+    #[test]
+    fn compact_symbol_encoding_is_injective_and_delimiter_safe() {
+        let mut bytes = HashSet::new();
+        for ch in "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙ "
+            .chars()
+        {
+            let encoded = encode_symbol(ch).expect("canonical Zhuyin symbol must encode");
+            assert!(encoded.is_ascii() && encoded >= b' ');
+            assert_ne!(encoded, b'\t');
+            assert_ne!(encoded, b'\n');
+            assert!(bytes.insert(encoded), "duplicate encoding for {ch:?}");
+        }
+        assert_eq!(bytes.len(), 42);
+        for invalid in ['\0', '\t', '\n', 'ˉ', 'a', '1', '中'] {
+            assert!(encode_symbol(invalid).is_none(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn adversarial_domain_files_fail_closed_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let dict_dir = dir.path().join("dictionaries");
+        std::fs::create_dir_all(&dict_dir).unwrap();
+        let bin_path = dict_dir.join("domains.bin");
+
+        // Directory in place of domains.bin must fail closed without mapping.
+        std::fs::create_dir_all(&bin_path).unwrap();
+        assert!(Domains::open(dir.path()).is_none());
+        std::fs::remove_dir_all(&bin_path).unwrap();
+
+        // Empty file, legacy v2 header, and overflowing count must be rejected.
+        for bad in [Vec::new(), b"ESDM\x02\x00\x00\x00".to_vec(), {
+            let mut v = HEADER.to_vec();
+            v.resize(HEADER.len() + BUCKETS * 4, 0);
+            v.extend_from_slice(&u32::MAX.to_le_bytes());
+            v
+        }] {
+            std::fs::write(&bin_path, bad).unwrap();
+            assert!(Domains::open(dir.path()).is_none());
+        }
+
+        // Crafted v3 file with CRLF/control character, out-of-bounds offset,
+        // unterminated oversized record, and one valid record in the same bucket.
+        let reading: Vec<u8> = "ㄅㄨˋ ㄕㄨˇ"
+            .chars()
+            .map(|c| encode_symbol(c).unwrap())
+            .collect();
+        let slot = bucket(&reading);
+        let mut payload = Vec::new();
+        let crlf_off = payload.len() as u32;
+        payload.extend_from_slice(&reading);
+        payload.extend_from_slice(b"\t1\t\xE9\x83\xA8\xE7\xBD\xB2\r\n");
+        let giant_off = payload.len() as u32;
+        payload.extend_from_slice(&reading);
+        payload.push(b'\t');
+        payload.extend(std::iter::repeat_n(b'1', MAX_RECORD_BYTES + 64));
+        payload.extend_from_slice(b"\t\xE5\xBF\xAB\xE5\x8F\x96\n");
+        let valid_off = payload.len() as u32;
+        payload.extend_from_slice(&reading);
+        payload.extend_from_slice(b"\t1\t\xE9\x83\xA8\xE7\xBD\xB2\n");
+
+        let mut crafted = HEADER.to_vec();
+        for i in 0..=BUCKETS {
+            let pos: u32 = if i <= slot { 0 } else { 4 };
+            crafted.extend_from_slice(&pos.to_le_bytes());
+        }
+        for off in [crlf_off, u32::MAX, giant_off, valid_off] {
+            crafted.extend_from_slice(&off.to_le_bytes());
+        }
+        crafted.extend_from_slice(&payload);
+        std::fs::write(&bin_path, crafted).unwrap();
+
+        let domains = Domains::open(dir.path()).unwrap();
+        let results: Vec<&str> = domains.matches("1j4gj3", 1).collect();
+        assert_eq!(results, vec!["部署"]);
+        // Overlong query (>60 encoded symbols) must reject rather than prefix-match.
+        let overlong = "1j4gj3".repeat(20);
+        assert_eq!(domains.matches(&overlong, u64::MAX).count(), 0);
     }
 }
