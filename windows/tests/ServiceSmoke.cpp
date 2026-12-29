@@ -31,19 +31,20 @@ int main() try {
     check(document->CreateContext(client, 0, static_cast<ITextStoreACP*>(store.Get()), &context, &cookie), "context");
     check(document->Push(context.Get()), "push");
     check(manager->SetFocus(document.Get()), "focus");
-    ComPtr<ITfTextInputProcessor> service;
-    check(CoCreateInstance(serviceId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)), "load service");
-    ComPtr<ITfClientId> ids;
-    check(manager.As(&ids), "client identifiers");
-    TfClientId tipClient{};
-    check(ids->GetClientId(serviceId, &tipClient), "TIP identifier");
-    check(service->Activate(manager.Get(), tipClient), "activate service");
-    ComPtr<ITfKeyEventSink> keys;
-    check(service.As(&keys), "key sink");
+    ComPtr<ITfInputProcessorProfileMgr> profilesEx;
+    check(profiles.As(&profilesEx), "profile manager");
+    const DWORD flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    check(profilesEx->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
+                                      profileId, nullptr, flags), "activate profile");
+    ComPtr<ITfKeystrokeMgr> keys;
+    check(manager.As(&keys), "keystroke manager");
+    CLSID foreground{};
+    check(keys->GetForeground(&foreground), "foreground keyboard");
+    if (foreground != serviceId) throw std::runtime_error("TIP not in foreground");
     auto press = [&](WPARAM vk, bool expected = true) {
         BOOL eaten = FALSE;
-        check(keys->OnTestKeyDown(context.Get(), vk, 0, &eaten), "test key");
-        if (eaten) check(keys->OnKeyDown(context.Get(), vk, 0, &eaten), "key");
+        check(keys->TestKeyDown(vk, 1, &eaten), "test key");
+        if (eaten) check(keys->KeyDown(vk, 1, &eaten), "key");
         if (!!eaten != expected) {
             std::cerr << "Unexpected key handling " << vk << ", text length " << store->text.size() << std::endl;
             throw std::runtime_error("keystroke");
@@ -69,14 +70,15 @@ int main() try {
     press(VK_ESCAPE);
     if (store->text != L"你好使用 api") throw std::runtime_error("cancel after delete");
     press('S');
-    check(keys->OnSetFocus(FALSE), "blur");
-    check(keys->OnSetFocus(TRUE), "focus");
+    check(manager->SetFocus(nullptr), "blur");
+    check(manager->SetFocus(document.Get()), "focus");
     press(VK_RETURN, false);
     const auto before = store->text;
     store->scope = IS_PASSWORD;
     press('S', false);
     if (store->text != before) throw std::runtime_error("password changed");
-    check(service->Deactivate(), "deactivate");
+    check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
+                                        profileId, nullptr, flags), "deactivate profile");
     check(document->Pop(TF_POPF_ALL), "pop");
     check(manager->Deactivate(), "deactivate manager");
     std::cout << "TSF composition, commit, cancellation, focus and password checks passed" << std::endl;

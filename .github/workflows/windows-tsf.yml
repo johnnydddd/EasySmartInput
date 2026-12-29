@@ -41,7 +41,16 @@ jobs:
         with:
           name: chewing-dictionaries
           path: resources/dictionaries/generated
+      - uses: actions/cache/restore@v4
+        id: shared-engine
+        with:
+          path: |
+            target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib
+            target/x86_64-pc-windows-msvc/release/resources
+          key: engine-x64-v1-${{ hashFiles('Cargo.*', 'rust-toolchain.toml', 'crates/**', 'resources/**', 'scripts/windows/build.ps1', 'scripts/prepare-dictionaries.sh') }}
       - name: Test TSF and the shared engine with MSVC
+        env:
+          ESI_ENGINE_CACHE_HIT: ${{ steps.shared-engine.outputs.cache-hit }}
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
@@ -54,6 +63,13 @@ jobs:
             target/debug
             target/x86_64-pc-windows-msvc/release
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: steps.shared-engine.outputs.cache-hit != 'true'
+        with:
+          path: |
+            target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib
+            target/x86_64-pc-windows-msvc/release/resources
+          key: ${{ steps.shared-engine.outputs.cache-primary-key }}
       - name: Exercise registered service in an isolated Windows host
         run: ./scripts/windows/test-service.ps1
       - uses: actions/upload-artifact@v4
