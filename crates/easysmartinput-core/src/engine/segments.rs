@@ -437,9 +437,26 @@ impl Engine {
 pub(super) fn system_english_words() -> &'static HashSet<String> {
     static WORDS: OnceLock<HashSet<String>> = OnceLock::new();
     WORDS.get_or_init(|| {
-        std::fs::read_to_string("/usr/share/dict/words")
-            .unwrap_or_default()
-            .lines()
+        // A minimal boundary lexicon also works on hosts without a Unix dictionary.
+        let built_in = "english hello computer laptop desktop keyboard mouse screen monitor
+            welcome thanks sorry please message email meeting office today tomorrow morning
+            evening weekend lunch dinner coffee water home work school student teacher
+            language chinese japanese french german spanish music movie video photo picture
+            phone tablet camera internet website browser password account service support
+            report document project product company customer business team manager design
+            download upload install update version system application program software
+            hardware printer network folder file data table model example question answer";
+        #[cfg(unix)]
+        let local = std::fs::read_to_string("/usr/share/dict/words").unwrap_or_default();
+        #[cfg(not(unix))]
+        let local = String::new();
+        let words = if local.is_empty() {
+            built_in
+        } else {
+            local.as_str()
+        };
+        words
+            .split_ascii_whitespace()
             .map(str::trim)
             .filter(|word| word.len() >= 3 && word.bytes().all(|byte| byte.is_ascii_alphabetic()))
             .map(str::to_ascii_lowercase)

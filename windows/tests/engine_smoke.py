@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copytree(resources, folder)
     profile.mkdir()
     assert run(root / "missing", profile, [], 1)[0]["error"]
-    for raw, expected in [("su3cl3", "你好"), ("g3m/4API", "使用API")]:
+    for raw, expected in [("su3cl3", "你好"), ("g3m/4API", "使用API"), ("englishu h4", "english一次")]:
         replies = run(folder, profile, keys(raw) + [{"type": "commit"}])
         assert len(replies) == len(raw) + 1
         assert all(not r.get("error") for r in replies)
