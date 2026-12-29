@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.20](https://img.shields.io/badge/source-v0.5.20-2563eb)](version.json)
+[![原始碼版本 v0.5.21](https://img.shields.io/badge/source-v0.5.21-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -25,7 +25,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 安裝
 
-1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、20 套專業詞庫和 Emoji 快選都包含在內。
+1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、21 套專業詞庫和 Emoji 快選都包含在內。
 2. 開啟 DMG，雙擊「安裝 EasySmartInput」，再按「安裝」。使用 v0.5.11 或更早的安裝包時，請先切換至 ABC。
 3. 首次安裝時，前往「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」，在「繁體中文」下加入 EasySmartInput。
 4. 從選單列切換至 EasySmartInput。開啟「文字編輯」，依序按 `su3cl3` 和 Enter，試打「你好」。
@@ -106,12 +106,14 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 專業詞庫
 
+自 v0.5.21 起，可在「設定 → 專業詞庫」開啟第 21 組「一般常用詞」，優先選用日常對話、通勤及外食用語。預設關閉。
+
 在「設定 → 專業詞庫」搜尋領域或範例詞，可同時開啟多套，從下次組字生效。單獨輸入完整讀音時，符合的術語會優先顯示。遇到句中同音詞，引擎會保留上下文的首選，並把術語放到候選前排。個人置頂和選字紀錄優先。
 
-20 套詞庫合計 **571,418 個不重複詞條**。跨領域用語會分別計入各套數量。讀音採用標準注音，一詞可收錄多種讀音。[詞庫來源與授權](THIRD_PARTY_NOTICES.md#professional-dictionaries)
+21 套詞庫合計 **571,818 個不重複詞條**。跨領域用語會分別計入各套數量。讀音採用標準注音，一詞可收錄多種讀音。[詞庫來源與授權](THIRD_PARTY_NOTICES.md#professional-dictionaries)
 
 <details>
-<summary>查看 20 套詞庫的詞條數與範例</summary>
+<summary>查看 21 套詞庫的詞條數與範例</summary>
 
 | 領域 | 詞條數 | 範例 |
 |---|---:|---|
@@ -135,6 +137,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 | 心理學 | 11,520 | 認知失調、古典制約 |
 | 教育學 | 3,216 | 課程設計、形成性評量 |
 | 新聞傳播 | 13,855 | 議題設定、媒體識讀 |
+| 一般常用詞 | 634 | 路上小心、超商取貨、無糖去冰 |
 
 </details>
 
@@ -229,8 +232,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.20",
-  "build": 80
+  "version": "0.5.21",
+  "build": 81
 }
 ```
 

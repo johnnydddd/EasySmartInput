@@ -9,6 +9,8 @@ libchewing-data revision bfba418ea8a4bd2fe10b9bf80b4bf81ec01af5f4,
 Copyright the libchewing Core Team, under LGPL-2.1-or-later:
 https://codeberg.org/chewing/libchewing-data.
 
+The 一般常用詞 pack includes selected readings from the same libchewing-data revision under LGPL-2.1-or-later, supplemented with daily expressions. The editable readings are in resources/dictionaries/domains.tsv (bit 20).
+
 EasySmartInput adds developer vocabulary from resources/dictionaries/developer.csv to the upstream phrase dictionary.
 
 The dictionary preparation script preserves the LGPL text in the app resources.

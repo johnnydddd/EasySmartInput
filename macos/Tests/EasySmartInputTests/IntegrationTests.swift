@@ -108,7 +108,7 @@ private struct ConfigurationRanker: CandidateRanker {
 
     @Test func catalogAndFutureDomainRoundTrip() throws {
         let packs = DomainPack.load(from: resources)
-        #expect(packs.count >= 20)
+        #expect(packs.first(where: { $0.id == 20 })?.name == "一般常用詞")
         #expect(packs.first(where: { $0.id == 1 })?.name == "金融投資")
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -124,6 +124,12 @@ private struct ConfigurationRanker: CandidateRanker {
         let coordinator = SessionCoordinator(engine: engine, client: client, aiWorker: OfflineRanker())
         for key in "ej3xu4" { _ = coordinator.handle(.key(.character, text: String(key))) }
         #expect(client.marked == "股利")
+        _ = coordinator.handle(.reset)
+        for key in "j6w;6fm41u/ " {
+            _ = coordinator.handle(key == " " ? .key(.space) : .key(.character, text: String(key)))
+        }
+        _ = coordinator.handle(.key(.down))
+        #expect(coordinator.presentation.candidates.first?.menuTitle == "無糖去冰")
         #expect(coordinator.aiStatusText == "AI 模型尚未就緒")
     }
     @Test func customChinesePhrasesCanBeEditedDeletedAndRestored() throws {
