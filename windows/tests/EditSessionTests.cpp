@@ -1,4 +1,5 @@
 #include "../tsf/KeyEditSession.h"
+#include "../tsf/FieldAccess.h"
 #include <cassert>
 
 struct MockContext {
@@ -17,6 +18,13 @@ struct MockContext {
 
 int main() {
     using namespace esi;
+    const InputScope ordinary[] = {IS_DEFAULT};
+    const InputScope sensitive[] = {IS_DEFAULT, IS_PASSWORD};
+    const InputScope privateField[] = {IS_PRIVATE};
+    assert(classifyScopes(nullptr, 0) == Field::Unknown);
+    assert(classifyScopes(ordinary, 1) == Field::Editable);
+    assert(classifyScopes(sensitive, 2) == Field::Password);
+    assert(classifyScopes(privateField, 1) == Field::Password);
     InputGate gate;
     gate.focus(Field::Editable);
     int calls = 0;
