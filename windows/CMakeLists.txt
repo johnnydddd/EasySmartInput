@@ -10,3 +10,5 @@ set(engine "${CMAKE_CURRENT_SOURCE_DIR}/../target/x86_64-pc-windows-msvc/release
 add_library(EasySmartInput SHARED tsf/Server.cpp tsf/TextService.cpp tsf/Service.def)
 target_link_libraries(EasySmartInput PRIVATE "${engine}" windowsapp ole32 oleaut32 uuid
   ws2_32 userenv bcrypt ntdll advapi32 kernel32 shell32 synchronization)
+add_executable(ServiceSmoke tests/ServiceSmoke.cpp)
+target_link_libraries(ServiceSmoke PRIVATE windowsapp ole32 oleaut32 uuid)

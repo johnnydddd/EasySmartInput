@@ -1,0 +1,68 @@
+#include "TextStore.h"
+#include <winrt/base.h>
+#include <iostream>
+
+using namespace esi;
+
+static void check(HRESULT result, const char* action) {
+    if (FAILED(result)) {
+        std::cerr << action << " failed: " << std::hex << result << std::endl;
+        throw std::runtime_error(action);
+    }
+}
+
+int main() try {
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
+    ComPtr<ITfThreadMgr> manager;
+    check(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manager)), "manager");
+    TfClientId client{};
+    check(manager->Activate(&client), "activate manager");
+    ComPtr<ITfDocumentMgr> document;
+    check(manager->CreateDocumentMgr(&document), "document");
+    auto store = Microsoft::WRL::Make<TextStore>();
+    ComPtr<ITfContext> context;
+    TfEditCookie cookie{};
+    check(document->CreateContext(client, 0, static_cast<ITextStoreACP*>(store.Get()), &context, &cookie), "context");
+    check(document->Push(context.Get()), "push");
+    check(manager->SetFocus(document.Get()), "focus");
+    ComPtr<ITfTextInputProcessor> service;
+    check(CoCreateInstance(serviceId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)), "load service");
+    check(service->Activate(manager.Get(), client), "activate service");
+    ComPtr<ITfKeyEventSink> keys;
+    check(service.As(&keys), "key sink");
+    auto press = [&](WPARAM vk, bool expected = true) {
+        BOOL eaten = FALSE;
+        check(keys->OnTestKeyDown(context.Get(), vk, 0, &eaten), "test key");
+        if (eaten) check(keys->OnKeyDown(context.Get(), vk, 0, &eaten), "key");
+        if (!!eaten != expected) {
+            std::cerr << "Unexpected key handling " << vk << ", text length " << store->text.size() << std::endl;
+            throw std::runtime_error("keystroke");
+        }
+    };
+    for (char c : std::string("SU3CL3")) press(c);
+    if (store->text != L"你好") throw std::runtime_error("preedit");
+    press(VK_RETURN);
+    press(VK_RETURN, false);
+    if (store->text != L"你好") throw std::runtime_error("duplicate commit");
+    press('S');
+    press(VK_ESCAPE);
+    if (store->text != L"你好") throw std::runtime_error("cancel");
+    press('S');
+    check(keys->OnSetFocus(FALSE), "blur");
+    check(keys->OnSetFocus(TRUE), "focus");
+    press(VK_RETURN, false);
+    const auto before = store->text;
+    store->scope = IS_PASSWORD;
+    press('S', false);
+    if (store->text != before) throw std::runtime_error("password changed");
+    check(service->Deactivate(), "deactivate");
+    check(document->Pop(TF_POPF_ALL), "pop");
+    check(manager->Deactivate(), "deactivate manager");
+    std::cout << "TSF composition, commit, cancellation, focus and password checks passed" << std::endl;
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << std::endl;
+    return 1;
+} catch (...) {
+    return 2;
+}

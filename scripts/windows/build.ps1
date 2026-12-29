@@ -26,3 +26,4 @@ python windows/tests/engine_smoke.py "$out/EngineSmoke.exe" $resources
 cmake -S windows -B target/windows -A x64
 cmake --build target/windows --config Release
 Copy-Item target/windows/Release/EasySmartInput.dll $out
+Copy-Item scripts/windows/register.ps1 $out
