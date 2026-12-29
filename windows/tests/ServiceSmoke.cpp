@@ -1,3 +1,4 @@
+#include "KeyboardHost.h"
 #include "TextStore.h"
 #include <winrt/base.h>
 #include <iostream>
@@ -11,7 +12,7 @@ static void check(HRESULT result, const char* action) {
     }
 }
 
-int main() try {
+int main(int argc, char** argv) try {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     ComPtr<ITfInputProcessorProfiles> profiles;
     check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -34,17 +35,36 @@ int main() try {
     ComPtr<ITfInputProcessorProfileMgr> profilesEx;
     check(profiles.As(&profilesEx), "profile manager");
     const DWORD flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    check(profilesEx->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
-                                      profileId, nullptr, flags), "activate profile");
+    const bool headless = argc == 2 && std::string(argv[1]) == "--headless";
     ComPtr<ITfKeystrokeMgr> keys;
-    check(manager.As(&keys), "keystroke manager");
-    CLSID foreground{};
-    check(keys->GetForeground(&foreground), "foreground keyboard");
-    if (foreground != serviceId) throw std::runtime_error("TIP not in foreground");
+    ComPtr<ITfTextInputProcessor> service;
+    auto host = Microsoft::WRL::Make<KeyboardHost>();
+    if (headless) {
+        check(manager.As(&host->source), "focus notifications");
+        check(CoCreateInstance(serviceId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)), "service");
+        ComPtr<ITfClientId> ids;
+        check(manager.As(&ids), "client identifiers");
+        TfClientId tip{};
+        check(ids->GetClientId(serviceId, &tip), "TIP identifier");
+        check(service->Activate(host.Get(), tip), "activate in test host");
+        if (!host->sink) throw std::runtime_error("missing keyboard sink");
+    } else {
+        check(profilesEx->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
+                                          profileId, nullptr, flags), "activate profile");
+        check(manager.As(&keys), "keystroke manager");
+        CLSID foreground{};
+        check(keys->GetForeground(&foreground), "foreground keyboard");
+        if (foreground != serviceId) throw std::runtime_error("TIP not in foreground");
+    }
     auto press = [&](WPARAM vk, bool expected = true) {
         BOOL eaten = FALSE;
-        check(keys->TestKeyDown(vk, 1, &eaten), "test key");
-        if (eaten) check(keys->KeyDown(vk, 1, &eaten), "key");
+        if (headless) {
+            check(host->sink->OnTestKeyDown(context.Get(), vk, 1, &eaten), "test key");
+            if (eaten) check(host->sink->OnKeyDown(context.Get(), vk, 1, &eaten), "key");
+        } else {
+            check(keys->TestKeyDown(vk, 1, &eaten), "test key");
+            if (eaten) check(keys->KeyDown(vk, 1, &eaten), "key");
+        }
         if (!!eaten != expected) {
             std::cerr << "Unexpected key handling " << vk << ", text length " << store->text.size() << std::endl;
             throw std::runtime_error("keystroke");
@@ -77,7 +97,8 @@ int main() try {
     store->scope = IS_PASSWORD;
     press('S', false);
     if (store->text != before) throw std::runtime_error("password changed");
-    check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
+    if (headless) check(service->Deactivate(), "deactivate");
+    else check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
                                         profileId, nullptr, flags), "deactivate profile");
     check(document->Pop(TF_POPF_ALL), "pop");
     check(manager->Deactivate(), "deactivate manager");
