@@ -75,6 +75,7 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** result) {
     if (!result) return E_POINTER;
     *result = nullptr;
     if (clsid != esi::serviceId) return CLASS_E_CLASSNOTAVAILABLE;
+    Microsoft::WRL::Module<Microsoft::WRL::InProc>::GetModule();
     auto factory = Microsoft::WRL::Make<esi::Factory>();
     return factory ? factory->QueryInterface(iid, result) : E_OUTOFMEMORY;
 }
