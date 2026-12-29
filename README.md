@@ -10,7 +10,7 @@
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**[下載 v0.5.21 安裝檔（12.1 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.21/EasySmartInput-0.5.21-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.21)
+**[下載 v0.5.22 安裝檔（12.1 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.22/EasySmartInput-0.5.22-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.22)
 
 [安裝](#安裝) · [使用方式](#使用方式) · [專業詞庫](#專業詞庫) · [智慧選字](#智慧選字) · [資料與隱私](#資料與隱私) · [開發與建置](#開發與建置)
 
