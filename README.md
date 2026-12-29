@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.11](https://img.shields.io/badge/source-v0.5.11-2563eb)](version.json)
+[![原始碼版本 v0.5.12](https://img.shields.io/badge/source-v0.5.12-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -17,6 +17,10 @@
 </div>
 
 EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸入「使用 Python 開發後端 API」或「共 12.5 公斤」，按方向鍵回頭改字，最後按 Enter 送出整句。英文保留原始大小寫，接在中文後方時會自動補上空格。
+
+## v0.5.12 更新重點
+
+- **DMG 安裝器自動重新載入**　更新時，安裝器會在驗證新版後正常結束正在執行的舊版。如果目前使用 EasySmartInput，安裝器會暫切鍵盤配置、載入新版並恢復原輸入來源。
 
 ## v0.5.11 更新重點
 
@@ -39,13 +43,15 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 ## 安裝
 
 1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、20 套專業詞庫和 Emoji 快選都包含在內。
-2. 先將輸入來源切換至 ABC，開啟 DMG，雙擊「安裝 EasySmartInput」，再按「安裝」。
+2. 開啟 DMG，雙擊「安裝 EasySmartInput」，再按「安裝」。使用 v0.5.11 或更早的安裝包時，請先切換至 ABC。
 3. 首次安裝時，前往「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」，在「繁體中文」下加入 EasySmartInput。
 4. 從選單列切換至 EasySmartInput。開啟「文字編輯」，依序按 `su3cl3` 和 Enter，試打「你好」。
 
 若清單中找不到 EasySmartInput，請先儲存工作，再登出 macOS 並重新登入。
 
 **更新**　從「EasySmartInput 設定 → 關於」檢查更新，下載新版 DMG 後依第 2 步安裝。個人詞庫、快捷片語與設定會沿用。從內建模型版升級且已啟用 AI 時，首次使用會自動下載獨立模型。
+
+自 v0.5.12 起，安裝器會協助重新載入 EasySmartInput。若安裝器提示重新載入失敗且「關於」仍顯示舊版，請儲存工作後登出再登入。
 
 **移除**　切換至 ABC，在鍵盤設定移除 EasySmartInput 輸入來源，再移除 `~/Library/Input Methods/EasySmartInput.app`。若也想釋放模型空間，請先在「智慧選字」按「移除模型」。
 
@@ -239,8 +245,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.11",
-  "build": 71
+  "version": "0.5.12",
+  "build": 72
 }
 ```
 

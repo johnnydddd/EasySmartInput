@@ -24,13 +24,22 @@ public enum InputSourceRegistrar {
         return InputSourceRegistration(status: status, inputSourceIDs: ids)
     }
 
+    public static var isEnabled: Bool {
+        !sources(matching: [kTISPropertyInputSourceID as String: InputMethodIdentity.modeIdentifier]).isEmpty
+    }
+
     private static func installedSourceIDs() -> [String] {
-        let filter = [kTISPropertyBundleID as String: InputMethodIdentity.bundleIdentifier] as CFDictionary
-        guard let snapshot = TISCreateInputSourceList(filter, true) else { return [] }
-        let sources = snapshot.takeRetainedValue() as! [TISInputSource]
-        return sources.compactMap { source in
-            guard let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
-            return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
-        }
+        sources(matching: [kTISPropertyBundleID as String: InputMethodIdentity.bundleIdentifier],
+                includeDisabled: true).compactMap(identifier)
+    }
+
+    static func sources(matching filter: [String: String], includeDisabled: Bool = false) -> [TISInputSource] {
+        guard let snapshot = TISCreateInputSourceList(filter as CFDictionary, includeDisabled) else { return [] }
+        return snapshot.takeRetainedValue() as! [TISInputSource]
+    }
+
+    static func identifier(_ source: TISInputSource) -> String? {
+        guard let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return nil }
+        return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
     }
 }

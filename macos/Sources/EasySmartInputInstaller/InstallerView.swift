@@ -41,13 +41,11 @@ struct InstallerView: View {
                     if model.result != nil {
                         successContent
                     } else {
-                        Label("安裝前，請先將輸入來源切換為 ABC。", systemImage: "keyboard")
-                            .fixedSize(horizontal: false, vertical: true)
                         VStack(alignment: .leading, spacing: 10) {
                             Text("安裝程式會自動完成").font(.headline)
                             Label("建立輸入法資料夾並驗證安裝檔", systemImage: "checkmark")
-                            Label("驗證新版並直接更新", systemImage: "checkmark")
-                            Label("開啟鍵盤設定，引導你加入輸入來源", systemImage: "checkmark")
+                            Label("更新並重新載入執行中的輸入法", systemImage: "checkmark")
+                            Label("首次安裝時開啟鍵盤設定", systemImage: "checkmark")
                         }
                         Text("安裝在目前帳號中，個人詞庫與設定會保留。")
                             .font(.callout).foregroundStyle(.secondary)
@@ -81,12 +79,13 @@ struct InstallerView: View {
                     Text("僅安裝至目前帳號").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(model.result == nil ? "取消" : "完成") { NSApp.terminate(nil) }
-                    .keyboardShortcut(.cancelAction).disabled(model.isInstalling)
                 if model.result != nil {
                     Button("開啟鍵盤設定") { model.openKeyboardSettings() }
+                    Button("完成") { NSApp.terminate(nil) }
                         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 } else {
+                    Button("取消") { NSApp.terminate(nil) }
+                        .keyboardShortcut(.cancelAction).disabled(model.isInstalling)
                     Button(model.failure == nil ? "安裝" : "重試安裝") { model.install() }
                         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                         .disabled(!model.canInstall)
@@ -109,12 +108,12 @@ struct InstallerView: View {
                 Text("請先儲存工作，登出 macOS 再登入後重新查看輸入方式。若仍未出現，請保留此版本並回報問題。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            Text("接著加入輸入來源").font(.headline)
-            Text("1. 在鍵盤設定的「文字輸入」按「編輯」，再按「＋」。\n2. 搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。\n3. 從螢幕右上角輸入法選單選擇 EasySmartInput。")
-                .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-            Text("若清單尚未顯示，請先儲存工作，登出 macOS 再登入。更新後若仍使用舊版，也請登出再登入。")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            reloadContent
+            if model.registration?.isAvailable == true && !model.inputSourceEnabled {
+                Text("接著加入輸入來源").font(.headline)
+                Text("1. 在鍵盤設定的「文字輸入」按「編輯」，再按「＋」。\n2. 搜尋 EasySmartInput，或在「繁體中文」下尋找並加入。\n3. 從螢幕右上角輸入法選單選擇 EasySmartInput。")
+                    .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+            }
             if model.settingsOpenFailed {
                 Text("無法自動開啟鍵盤設定，請從「系統設定 → 鍵盤」手動開啟。")
                     .font(.callout).foregroundStyle(.orange)
@@ -123,6 +122,27 @@ struct InstallerView: View {
                 Text(warning).font(.callout).foregroundStyle(.orange)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    @ViewBuilder private var reloadContent: some View {
+        switch model.reloadResult {
+        case .reloaded:
+            Label("已重新載入新版輸入法並恢復原輸入來源", systemImage: "checkmark")
+        case .readyOnSelection, .notRunning:
+            if model.inputSourceEnabled { Text("下次選用 EasySmartInput 時會載入新版。") }
+        case .reloadFailed:
+            Label("新版已安裝，macOS 尚未完成重新載入", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("請從輸入法選單切換到其他鍵盤，再切回 EasySmartInput。若仍顯示舊版，請儲存工作後登出並重新登入。")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        case .selectionRestoreFailed:
+            Label("請從輸入法選單重新選擇 EasySmartInput", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("若無法選用或仍顯示舊版，請儲存工作後登出並重新登入。")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        case nil:
+            EmptyView()
         }
     }
 }
