@@ -176,7 +176,7 @@ class SettingsApp {
         return file;
     }
 
-    json::JsonValue dispatchRpc(const std::wstring& method, const json::JsonObject& params) {
+    json::IJsonValue dispatchRpc(const std::wstring& method, const json::JsonObject& params) {
         if (method == L"get_state") return buildFullState();
 
         if (method == L"update_preferences") {
