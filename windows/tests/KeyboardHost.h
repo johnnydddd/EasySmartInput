@@ -5,10 +5,33 @@
 // document manager and focus notifications, but capture the keyboard sink locally.
 class KeyboardHost final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-    ITfThreadMgr, ITfSource, ITfKeystrokeMgr> {
+    ITfThreadMgr, ITfSource, ITfKeystrokeMgr, ITfUIElementMgr> {
 public:
     esi::ComPtr<ITfSource> source;
     esi::ComPtr<ITfKeyEventSink> sink;
+    esi::ComPtr<ITfUIElement> element;
+    UINT updates = 0;
+    STDMETHOD(BeginUIElement)(ITfUIElement* ui, BOOL* show, DWORD* id) override {
+        if (element) return E_UNEXPECTED;
+        element = ui;
+        *show = FALSE;
+        *id = 1;
+        return S_OK;
+    }
+    STDMETHOD(UpdateUIElement)(DWORD id) override {
+        if (id != 1 || !element) return E_INVALIDARG;
+        ++updates;
+        return S_OK;
+    }
+    STDMETHOD(EndUIElement)(DWORD id) override {
+        if (id != 1 || !element) return E_INVALIDARG;
+        element.Reset();
+        return S_OK;
+    }
+    STDMETHOD(GetUIElement)(DWORD id, ITfUIElement** ui) override {
+        return id == 1 ? element.CopyTo(ui) : E_INVALIDARG;
+    }
+    STDMETHOD(EnumUIElements)(IEnumTfUIElements**) override { return E_NOTIMPL; }
     STDMETHOD(AdviseSink)(REFIID iid, IUnknown* object, DWORD* id) override {
         return source->AdviseSink(iid, object, id);
     }

@@ -72,6 +72,27 @@ int main(int argc, char** argv) try {
     };
     for (char c : std::string("SU3CL3")) press(c);
     if (store->text != L"你好") throw std::runtime_error("preedit");
+    if (headless) {
+        press(VK_LEFT);
+        if (store->selection.acpStart != 1 || store->selection.acpEnd != 2)
+            throw std::runtime_error("first Left did not select the last character");
+        for (const auto arrow : {VK_UP, VK_DOWN}) {
+            press(arrow);
+            ComPtr<ITfCandidateListUIElement> menu;
+            check(host->element.As(&menu), "host-owned candidate list");
+            UINT selected{}, page{};
+            check(menu->GetSelection(&selected), "candidate selection");
+            check(menu->GetCurrentPage(&page), "candidate page");
+            if (selected != 0 || page != 0) throw std::runtime_error("candidate list did not open on page one");
+            press(VK_ESCAPE);
+            if (host->element) throw std::runtime_error("candidate list did not close");
+        }
+        press(VK_BACK);
+        if (store->text != L"好") throw std::runtime_error("Backspace did not delete left of selection");
+        press(VK_ESCAPE);
+        if (!store->text.empty()) throw std::runtime_error("inline cancellation left text");
+        for (char c : std::string("SU3CL3")) press(c);
+    }
     press(VK_RETURN);
     press(VK_RETURN, false);
     if (store->text != L"你好") throw std::runtime_error("duplicate commit");
@@ -117,7 +138,33 @@ int main(int argc, char** argv) try {
     context.Swap(passwordContext);
     press(VK_RETURN, false);
     check(passwordDocument->Pop(TF_POPF_ALL), "pop password");
-    if (headless) check(service->Deactivate(), "deactivate");
+    if (headless) {
+        press('G');
+        press('4');
+        press(VK_DOWN);
+        ComPtr<ITfCandidateListUIElementBehavior> menu;
+        check(host->element.As(&menu), "candidate behavior");
+        UINT count{}, beforePages{}, afterPages{}, page{};
+        check(menu->GetCount(&count), "candidate count");
+        check(menu->GetPageIndex(nullptr, 0, &beforePages), "initial pages");
+        if (count <= 8 || beforePages < 2) throw std::runtime_error("need multiple candidate pages");
+        press(VK_RIGHT);
+        check(menu->GetPageIndex(nullptr, 0, &afterPages), "expanded pages");
+        if (afterPages >= beforePages) throw std::runtime_error("four columns did not expand");
+        if (afterPages > 1) {
+            press(VK_NEXT);
+            check(menu->GetCurrentPage(&page), "page after Page Down");
+            if (page != 1) throw std::runtime_error("Page Down did not advance");
+        }
+        check(menu->SetSelection(0), "host highlight");
+        UINT selected{};
+        check(menu->GetSelection(&selected), "highlight result");
+        if (selected) throw std::runtime_error("host highlight did not move");
+        press('1');
+        if (host->element) throw std::runtime_error("number key did not choose candidate");
+        if (!host->updates) throw std::runtime_error("host did not receive UI updates");
+        check(service->Deactivate(), "deactivate");
+    }
     else check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,
                                         profileId, nullptr, flags), "deactivate profile");
     check(document->Pop(TF_POPF_ALL), "pop");
