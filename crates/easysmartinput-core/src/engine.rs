@@ -199,11 +199,23 @@ impl Engine {
                 r.english_terms = self.store.english_terms().ok();
                 r
             }
-            InputEvent::GetSettings => self.settings_response(None),
-            InputEvent::GetPreferences => self.response(true, None),
+            InputEvent::GetSettings => self.settings_response(self.store.refresh_external().err()),
+            InputEvent::FlushUserData => self.settings_response(self.store.flush().err()),
+            InputEvent::GetPreferences => {
+                let mut response = self.response(true, None);
+                match self.store.refresh_external() {
+                    Ok(()) => response.preferences = Some(self.store.preferences()),
+                    Err(error) => response.error = Some(error.to_string()),
+                }
+                response
+            }
             InputEvent::GetBackup => {
                 let mut response = self.response(true, None);
-                match self.store.backup() {
+                match self
+                    .store
+                    .refresh_external()
+                    .and_then(|()| self.store.backup())
+                {
                     Ok(document) => response.backup = Some(document),
                     Err(error) => response.error = Some(error.to_string()),
                 }

@@ -2,7 +2,7 @@
 #include "FieldAccess.h"
 #include "KeyEditSession.h"
 #include "Engine.h"
-#include <shlobj.h>
+#include "../ui/CandidateWindow.h"
 #include <optional>
 
 namespace esi {
@@ -26,6 +26,16 @@ std::optional<Stroke> translate(WPARAM vk, bool composing) {
             case VK_BACK: return Stroke{editing, L"backspace", 0, shift};
             case VK_RETURN: return Stroke{editing, L"enter", 0, shift};
             case VK_ESCAPE: return Stroke{editing, L"escape", 0, shift};
+            case VK_LEFT: return Stroke{editing, L"left", 0, shift};
+            case VK_RIGHT: return Stroke{editing, L"right", 0, shift};
+            case VK_UP: return Stroke{editing, L"up", 0, shift};
+            case VK_DOWN: return Stroke{editing, L"down", 0, shift};
+            case VK_HOME: return Stroke{editing, L"home", 0, shift};
+            case VK_END: return Stroke{editing, L"end", 0, shift};
+            case VK_DELETE: return Stroke{editing, L"forward_delete", 0, shift};
+            case VK_PRIOR: return Stroke{editing, L"page_up", 0, shift};
+            case VK_NEXT: return Stroke{editing, L"page_down", 0, shift};
+            case VK_TAB: return Stroke{editing, L"tab", 0, shift};
         }
     }
     if (vk >= 'A' && vk <= 'Z') {
@@ -43,14 +53,7 @@ std::optional<Stroke> translate(WPARAM vk, bool composing) {
     return {};
 }
 
-std::filesystem::path userDirectory() {
-    PWSTR local = nullptr;
-    winrt::check_hresult(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local));
-    std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> holder(local, CoTaskMemFree);
-    auto path = std::filesystem::path(local) / L"EasySmartInput";
-    std::filesystem::create_directories(path);
-    return path;
-}
+
 }
 
 class TextService final : public Microsoft::WRL::RuntimeClass<
@@ -66,9 +69,79 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     InputGate gate_;
     std::wstring original_;
     bool secure_ = false;
+    bool uiOnly_ = false;
+    ComPtr<ITfRange> caret_;
+    CandidateWindow panel_;
+
+    json::JsonObject candidateEvent(CandidateAction action, UINT index) {
+        if (action == CandidateAction::Cancel) return Engine::key(L"escape");
+        if (action == CandidateAction::Expand) {
+            panel_.columns = panel_.columns == 1 && panel_.count() > panel_.rows ? 4 : 1;
+        } else if (action == CandidateAction::PageBack) {
+            index = index >= panel_.pageSize() ? index - panel_.pageSize() : 0;
+        } else if (action == CandidateAction::PageForward) {
+            index = std::min(index + panel_.pageSize(), panel_.count()-1);
+        }
+        if (action == CandidateAction::Pin) {
+            const auto& term = panel_.output.candidates.at(index);
+            auto pin = event(L"set_pinned_candidate");
+            pin.SetNamedValue(L"reading", json::JsonValue::CreateStringValue(panel_.output.reading));
+            pin.SetNamedValue(L"text", json::JsonValue::CreateStringValue(term.text));
+            pin.SetNamedValue(L"pinned", json::JsonValue::CreateBooleanValue(!term.pinned));
+            return pin;
+        }
+        auto select = event(action == CandidateAction::Select ? L"select_candidate" : L"highlight_candidate");
+        select.SetNamedValue(L"index", json::JsonValue::CreateNumberValue(index));
+        return select;
+    }
+
+    void candidate(CandidateAction action, UINT index) {
+        auto context = context_;
+        if (!context || !panel_.count() || index >= panel_.count()) return;
+        BOOL ignored = FALSE;
+        const HRESULT hr = KeyEditSession::dispatch(context.Get(), client_, gate_,
+            {Key::CandidateNavigation, true, true}, [&](TfEditCookie cookie, const InputGate::Edit& edit) {
+                return apply(context.Get(), cookie, edit, candidateEvent(action, index));
+            }, &ignored);
+        if (FAILED(hr) && panel_.count()) {
+            panel_.output.error = L"暫時無法修改，請再試一次";
+        }
+    }
+
+    json::JsonObject operationForKey(WPARAM vk, Stroke stroke) {
+        const auto count = panel_.count();
+        if (count && !stroke.shift) {
+            const auto index = panel_.output.selected;
+            if (vk == VK_PRIOR || vk == VK_NEXT)
+                return candidateEvent(vk == VK_PRIOR ? CandidateAction::PageBack : CandidateAction::PageForward, index);
+            if (vk == VK_RIGHT) {
+                if (panel_.columns == 1 && count > panel_.rows)
+                    return candidateEvent(CandidateAction::Expand, index);
+                if (panel_.columns > 1) {
+                    const auto next = index + panel_.rows;
+                    return candidateEvent(CandidateAction::Highlight,
+                        next < panel_.start() + panel_.pageSize() && next < count ? next : index);
+                }
+            }
+            if (vk == VK_LEFT && panel_.columns > 1)
+                return candidateEvent(index-panel_.start() < panel_.rows ?
+                    CandidateAction::Expand : CandidateAction::Highlight,
+                    index-panel_.start() < panel_.rows ? index : index-panel_.rows);
+            if ((vk >= '1' && vk <= '9') || (vk >= VK_NUMPAD1 && vk <= VK_NUMPAD9)) {
+                const auto digit = static_cast<UINT>(vk - (vk >= VK_NUMPAD1 ? VK_NUMPAD1 : '1'));
+                const auto target = index / panel_.rows * panel_.rows + digit;
+                if (digit < panel_.rows && target < count)
+                    return candidateEvent(CandidateAction::Select, target);
+                return candidateEvent(CandidateAction::Highlight, index);
+            }
+        }
+        return Engine::key(stroke.kind, stroke.character, stroke.shift);
+    }
 
     void reset() noexcept {
         gate_.blur();
+        panel_.clear();
+        caret_.Reset();
         composition_.Reset();
         context_.Reset();
         engine_.reset();
@@ -91,31 +164,39 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         } catch (...) {}
     }
 
-    bool apply(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit, Stroke key) {
+    bool apply(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit, const json::JsonObject& operation) {
         TF_SELECTION selection{};
         ULONG fetched = 0;
         if (context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) != S_OK ||
             !fetched || !selection.range) return false;
         ComPtr<ITfRange> range;
         range.Attach(selection.range);
-        if (inspectField(context, range.Get(), cookie) != Field::Editable || !edit.current()) return false;
+        if (inspectField(context, range.Get(), cookie) != Field::Editable || !edit.current()) {
+            if (edit.current()) finish();
+            return false;
+        }
         auto composition = composition_;
         if (composition) {
             ComPtr<ITfRange> marked;
             winrt::check_hresult(composition->GetRange(&marked));
             LONG difference = 0;
-            winrt::check_hresult(range->CompareStart(cookie, marked.Get(), TF_ANCHOR_END, &difference));
+            winrt::check_hresult(range->CompareStart(cookie, caret_ ? caret_.Get() : marked.Get(), TF_ANCHOR_END, &difference));
             BOOL empty = FALSE;
             winrt::check_hresult(range->IsEmpty(cookie, &empty));
             if (difference || !empty) {
-                finish();
+                reset();
+                composition->EndComposition(cookie);
                 return false;
             }
             range = marked;
         }
         if (!edit.current()) return false;
         if (!engine_) engine_ = std::make_unique<Engine>(modulePath().parent_path() / L"resources", userDirectory());
-        auto output = engine_->key(key.kind, key.character, key.shift);
+        if (!composition) {
+            const auto prefs = engine_->send(event(L"get_preferences")).GetNamedObject(L"preferences");
+            panel_.rows = std::clamp(static_cast<UINT>(prefs.GetNamedNumber(L"candidate_page_size")), 3u, 9u);
+        }
+        auto output = engine_->apply(operation);
         if (!output.handled && output.text.empty()) return false;
         if (!composition && output.composing) {
             wchar_t saved[4097];
@@ -141,18 +222,43 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         const auto& text = cancel ? original_ : output.text;
         winrt::check_hresult(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())));
         if (!edit.current()) return output.handled;
-        if (!cancel) range->Collapse(cookie, TF_ANCHOR_END);
+        if (!cancel) {
+            if (output.composing) {
+                range->Collapse(cookie, TF_ANCHOR_START);
+                LONG shifted = 0;
+                range->ShiftEnd(cookie, static_cast<LONG>(output.caret), &shifted, nullptr);
+            }
+            range->Collapse(cookie, TF_ANCHOR_END);
+        }
         TF_SELECTION caret{range.Get(), {TF_AE_NONE, FALSE}};
         if (edit.current()) context->SetSelection(cookie, 1, &caret);
-        if (composition && !output.composing && edit.current()) {
-            composition_.Reset();
-            original_.clear();
-            composition->EndComposition(cookie);
+        if (edit.current()) {
+            if (composition && !output.composing) {
+                composition_.Reset();
+                caret_.Reset();
+                original_.clear();
+                composition->EndComposition(cookie);
+            } else if (output.composing) {
+                caret_ = range;
+            }
+            if (edit.current()) {
+                const bool handled = output.handled;
+                panel_.output = std::move(output);
+                try {
+                    auto manager = manager_;
+                    if (manager) panel_.update(manager.Get(), context, range.Get(), cookie, uiOnly_);
+                } catch (...) { panel_.clear(); }
+                return handled;
+            }
         }
         return output.handled;
     }
 
 public:
+    TextService() {
+        panel_.action = [this](CandidateAction action, UINT index) { candidate(action, index); };
+    }
+
     HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* manager, TfClientId client) noexcept override {
         return ActivateEx(manager, client, 0);
     }
@@ -164,6 +270,7 @@ public:
             FAILED(manager->QueryInterface(IID_PPV_ARGS(&keys)))) return E_NOINTERFACE;
         client_ = client;
         secure_ = (flags & TF_TMAE_SECUREMODE) != 0;
+        uiOnly_ = (flags & TF_TMAE_UIELEMENTENABLEDONLY) != 0;
         manager_ = manager;
         HRESULT hr = source->AdviseSink(IID_ITfThreadMgrEventSink,
             static_cast<ITfThreadMgrEventSink*>(this), &subscription_);
@@ -185,9 +292,16 @@ public:
         manager_.Reset();
         return S_OK;
     }
+    std::optional<Stroke> keyForContext(ITfContext* context, WPARAM vk) const {
+        if (context == context_.Get() && panel_.count() && vk >= VK_NUMPAD1 && vk <= VK_NUMPAD9 &&
+            !down(VK_CONTROL) && !down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN) && !down(VK_SHIFT))
+            return Stroke{{Key::CandidateNavigation, true, true}, L"character", 0, false};
+        return translate(vk, context == context_.Get() && composition_);
+    }
+
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) noexcept override {
         if (!eaten) return E_POINTER;
-        *eaten = manager_ && !secure_ && context && translate(vk, context == context_.Get() && composition_).has_value();
+        *eaten = manager_ && !secure_ && context && keyForContext(context, vk).has_value();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) noexcept override {
@@ -200,11 +314,11 @@ public:
                 gate_.focus(Field::Editable);
                 context_ = context;
             }
-            auto key = translate(vk, composition_ != nullptr);
+            auto key = keyForContext(context, vk);
             if (!key) return S_OK;
             const HRESULT hr = KeyEditSession::dispatch(context, client_, gate_, key->state,
                 [&](TfEditCookie cookie, const InputGate::Edit& edit) {
-                    return apply(context, cookie, edit, *key);
+                    return apply(context, cookie, edit, operationForKey(vk, *key));
                 }, eaten);
             if (FAILED(hr)) finish();
         } catch (...) { finish(); }

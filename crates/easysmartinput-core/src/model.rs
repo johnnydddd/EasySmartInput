@@ -124,6 +124,7 @@ pub enum InputEvent {
     },
     ListEnglishTerms,
     GetSettings,
+    FlushUserData,
     GetPreferences,
     SetPinnedCandidate {
         reading: String,

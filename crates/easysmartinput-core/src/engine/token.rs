@@ -10,6 +10,7 @@ pub(super) struct TokenSnapshot {
 
 impl Engine {
     pub(super) fn begin_token(&mut self) {
+        let _ = self.store.refresh_external();
         self.token.settings = self.store.token_settings();
         self.token.pins = self.store.pinned_snapshot();
         self.token.choices = self.store.choice_snapshot();

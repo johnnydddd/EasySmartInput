@@ -39,7 +39,8 @@ pub(crate) struct TokenSettings {
 enum Write {
     Add(String, String),
     Remove(String),
-    Choice(String, String, u64),
+    Choice(String, String),
+    Refresh(mpsc::Sender<Result<Option<Cache>, StoreError>>),
     Preferences(InputPreferences),
     Snippet(TextSnippet),
     RemoveSnippet(String),
@@ -86,6 +87,11 @@ fn decode_row<T>(row: rusqlite::Result<T>) -> Result<Option<T>, StoreError> {
 
 fn db_error(e: rusqlite::Error) -> StoreError {
     EngineError(e.to_string())
+}
+
+fn data_version(db: &Connection) -> Result<i64, StoreError> {
+    db.query_row("PRAGMA data_version", [], |r| r.get(0))
+        .map_err(db_error)
 }
 
 impl UserStore {
@@ -143,6 +149,106 @@ impl UserStore {
             CREATE TABLE IF NOT EXISTS user_phrases(
                 reading TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(reading, text));
             CREATE TABLE IF NOT EXISTS pinned_candidates(reading TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(reading,text));").map_err(db_error)?;
+        let mut version = data_version(&db)?;
+        let cache = {
+            let snapshot = db.transaction().map_err(db_error)?;
+            let cache = Self::load_cache(&snapshot)?;
+            snapshot.commit().map_err(db_error)?;
+            cache
+        };
+        let (tx, rx) = mpsc::channel();
+        let error = Arc::new(Mutex::new(None));
+        let writer_error = error.clone();
+        let worker = std::thread::spawn(move || {
+            let mut pending = VecDeque::new();
+            loop {
+                let command = if pending.is_empty() {
+                    rx.recv().ok()
+                } else {
+                    match rx.recv_timeout(Duration::from_secs(1)) {
+                        Ok(command) => Some(command),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            drain_pending(&mut db, &mut pending, &writer_error);
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                    }
+                };
+                let Some(command) = command else {
+                    drain_pending(&mut db, &mut pending, &writer_error);
+                    break;
+                };
+                match command {
+                    Write::Refresh(reply) => {
+                        let result = (|| {
+                            let observed = data_version(&db)?;
+                            if version == observed {
+                                return Ok(None);
+                            }
+                            drain_pending(&mut db, &mut pending, &writer_error);
+                            // Keep optimistic local edits until their writes succeed.
+                            if !pending.is_empty() {
+                                return Ok(None);
+                            }
+                            let snapshot = db.transaction().map_err(db_error)?;
+                            let cache = Self::load_cache(&snapshot)?;
+                            snapshot.commit().map_err(db_error)?;
+                            version = observed;
+                            Ok(Some(cache))
+                        })();
+                        let _ = reply.send(result);
+                    }
+                    Write::Pin(pin, pinned, reply) => {
+                        let result = if pinned {
+                            db.execute(
+                                "INSERT INTO pinned_candidates VALUES(?1,?2) ON CONFLICT(reading,text) DO NOTHING",
+                                params![pin.reading, pin.text],
+                            )
+                        } else {
+                            db.execute(
+                                "DELETE FROM pinned_candidates WHERE reading=?1 AND text=?2",
+                                params![pin.reading, pin.text],
+                            )
+                        };
+                        let _ = reply.send(result.map(|_| ()).map_err(db_error));
+                    }
+                    Write::Restore(document, reply) => {
+                        let result = restore_database(&mut db, &document).map_err(db_error);
+                        if result.is_ok() {
+                            pending.clear();
+                            *writer_error
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                        }
+                        let _ = reply.send(result);
+                    }
+                    Write::Flush(reply) => {
+                        drain_pending(&mut db, &mut pending, &writer_error);
+                        let result = writer_error
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone()
+                            .map_or(Ok(()), |e| Err(EngineError(e)));
+                        let _ = reply.send(result);
+                    }
+                    write => {
+                        pending.push_back(write);
+                        drain_pending(&mut db, &mut pending, &writer_error);
+                    }
+                }
+            }
+        });
+        let inner = Arc::new(StoreInner {
+            cache: Mutex::new(cache),
+            error,
+            sender: Some(tx),
+            worker: Some(worker),
+        });
+        registry.insert(key, Arc::downgrade(&inner));
+        Ok(Self { inner })
+    }
+
+    fn load_cache(db: &Connection) -> Result<Cache, StoreError> {
         let mut cache = Cache::default();
         let preferences = db
             .query_row(
@@ -287,77 +393,27 @@ impl UserStore {
                 }
             }
         }
-        let (tx, rx) = mpsc::channel();
-        let error = Arc::new(Mutex::new(None));
-        let writer_error = error.clone();
-        let worker = std::thread::spawn(move || {
-            let mut pending = VecDeque::new();
-            loop {
-                let command = if pending.is_empty() {
-                    rx.recv().ok()
-                } else {
-                    match rx.recv_timeout(Duration::from_secs(1)) {
-                        Ok(command) => Some(command),
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            drain_pending(&mut db, &mut pending, &writer_error);
-                            continue;
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
-                    }
-                };
-                let Some(command) = command else {
-                    drain_pending(&mut db, &mut pending, &writer_error);
-                    break;
-                };
-                match command {
-                    Write::Pin(pin, pinned, reply) => {
-                        let result = if pinned {
-                            db.execute(
-                                "INSERT INTO pinned_candidates VALUES(?1,?2) ON CONFLICT(reading,text) DO NOTHING",
-                                params![pin.reading, pin.text],
-                            )
-                        } else {
-                            db.execute(
-                                "DELETE FROM pinned_candidates WHERE reading=?1 AND text=?2",
-                                params![pin.reading, pin.text],
-                            )
-                        };
-                        let _ = reply.send(result.map(|_| ()).map_err(db_error));
-                    }
-                    Write::Restore(document, reply) => {
-                        let result = restore_database(&mut db, &document).map_err(db_error);
-                        if result.is_ok() {
-                            pending.clear();
-                            *writer_error
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                        }
-                        let _ = reply.send(result);
-                    }
-                    Write::Flush(reply) => {
-                        drain_pending(&mut db, &mut pending, &writer_error);
-                        let result = writer_error
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .clone()
-                            .map_or(Ok(()), |e| Err(EngineError(e)));
-                        let _ = reply.send(result);
-                    }
-                    write => {
-                        pending.push_back(write);
-                        drain_pending(&mut db, &mut pending, &writer_error);
-                    }
-                }
-            }
-        });
-        let inner = Arc::new(StoreInner {
-            cache: Mutex::new(cache),
-            error,
-            sender: Some(tx),
-            worker: Some(worker),
-        });
-        registry.insert(key, Arc::downgrade(&inner));
-        Ok(Self { inner })
+        Ok(cache)
+    }
+
+    pub(crate) fn refresh_external(&self) -> Result<(), StoreError> {
+        if self.inner.sender.is_none() {
+            return Ok(());
+        }
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (reply, receive) = mpsc::channel();
+        self.enqueue(Write::Refresh(reply))?;
+        if let Some(replacement) = receive
+            .recv()
+            .map_err(|_| EngineError("Personal dictionary writer stopped".into()))??
+        {
+            *cache = replacement;
+        }
+        Ok(())
     }
 
     fn memory(error: String) -> Self {
@@ -538,11 +594,10 @@ impl UserStore {
             .entry((reading.into(), text.into()))
             .or_default();
         *count = count.saturating_add(1).min(i64::MAX as u64);
-        let count = *count;
         if let Some(slot) = current {
             *slot = cache.choices.clone();
         }
-        self.enqueue(Write::Choice(reading.into(), text.into(), count))
+        self.enqueue(Write::Choice(reading.into(), text.into()))
     }
     pub fn choice_count(&self, reading: &str, text: &str) -> u64 {
         self.inner
@@ -787,14 +842,14 @@ fn drain_pending(
                         "DELETE FROM english_terms WHERE normalized=?1",
                         [normalized],
                     ),
-                    Write::Choice(reading, text, count) => {
+                    Write::Choice(reading, text) => {
                         let now = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
                             .unwrap_or_default()
                             .as_secs() as i64;
-                        db.execute("INSERT INTO choices(reading,text,count,last_used) VALUES(?1,?2,?3,?4)
-                            ON CONFLICT(reading,text) DO UPDATE SET count=excluded.count,last_used=excluded.last_used",
-                            params![reading,text,(*count).min(i64::MAX as u64) as i64,now])
+                        db.execute("INSERT INTO choices(reading,text,count,last_used) VALUES(?1,?2,1,?3)
+                            ON CONFLICT(reading,text) DO UPDATE SET count=min(count,9223372036854775806)+1,last_used=excluded.last_used",
+                            params![reading,text,now])
                     }
                     Write::Preferences(preferences) => db.transaction().and_then(|transaction| {
                         save_preferences(&transaction, preferences)?;
@@ -813,7 +868,7 @@ fn drain_pending(
                 transaction.commit()?;
                 Ok(0)
             }),
-            Write::Pin(..) | Write::Restore(..) | Write::Flush(..) => unreachable!(),
+            Write::Pin(..) | Write::Restore(..) | Write::Flush(..) | Write::Refresh(..) => unreachable!(),
         };
         if let Err(e) = result {
             *error
