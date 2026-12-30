@@ -4,7 +4,7 @@
            Scope="perMachine" InstallerVersion="500">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer EasySmartInput is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <Property Id="ARPINSTALLLOCATION" Value=" " />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[VersionFolder]" After="CostFinalize" Sequence="execute" />
 
     <Property Id="LOOSE_TIP">

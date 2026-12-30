@@ -25,8 +25,8 @@ python scripts/windows/wix-resources.py "$payload/resources" $generated
 function Build-Msi([string]$Version, [string]$Name, [int]$ForceRollback) {
     $code = python -c "import sys,uuid; print(uuid.uuid5(uuid.UUID('c5c41cc6-8ceb-4bfb-abbd-0cf2eba6b10c'), sys.argv[1]))" "$Version/$ForceRollback"
     $file = Join-Path $output $Name
-    $definitions = @("-dVersion=$Version", "-dPayload=$payload", "-dActions=$actions",
-        "-dForceRollback=$ForceRollback", "-dProductCode={$code}")
+    $definitions = @('-d', "Version=$Version", '-d', "Payload=$payload", '-d', "Actions=$actions",
+        '-d', "ForceRollback=$ForceRollback", '-d', "ProductCode={$code}")
     & $wix build -arch x64 -o $file @definitions windows/installer/Package.wxs $generated
     Sign-PackageFile $file
     $digest = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -46,7 +46,7 @@ try {
     $old = (Get-Item $tip).GetValue('')
     Test-Installed $old
     $oldVersion = Split-Path (Split-Path $old) -Leaf
-    if ($oldVersion -ge $version) { throw 'Baseline must live in its own older version directory' }
+    if ([version]$oldVersion -ge [version]$version) { throw 'Baseline must live in its own older version directory' }
     if (!(Test-Path -LiteralPath "$profile/user.sqlite3")) { throw 'Missing profile from first input' }
     $marker = Join-Path $profile ("msi-test-" + [guid]::NewGuid() + ".txt")
     'Keep this profile' | Set-Content -LiteralPath $marker -Encoding ascii
