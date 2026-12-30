@@ -38,6 +38,13 @@ function Test-Installed([string]$ExpectedPath) {
     if ($test.ExitCode) { throw "Installed TSF test failed ($($test.ExitCode))" }
 }
 
+function Test-Profile([string]$Mode) {
+    $driver = Resolve-Path target/x86_64-pc-windows-msvc/release/EngineSmoke.exe
+    $resources = Resolve-Path target/x86_64-pc-windows-msvc/release/resources
+    python windows/tests/msi-profile.py $driver.Path $resources.Path $profile $Mode
+    if ($LASTEXITCODE) { throw "Personal SQLite profile $Mode failed" }
+}
+
 $hold = $null
 $signal = Join-Path $folder 'release-dll'
 $ready = Join-Path $folder 'dll-loaded'
@@ -50,6 +57,7 @@ try {
     if (!(Test-Path -LiteralPath "$profile/user.sqlite3")) { throw 'Missing profile from first input' }
     $marker = Join-Path $profile ("msi-test-" + [guid]::NewGuid() + ".txt")
     'Keep this profile' | Set-Content -LiteralPath $marker -Encoding ascii
+    Test-Profile 'seed'
 
     Invoke-Msi /i $rollback 'rollback-upgrade' @(1603)
     $failure = Get-Content "$folder/rollback-upgrade.log" -Raw
@@ -58,6 +66,7 @@ try {
         throw 'Upgrade did not reach the intended rollback point'
     }
     Test-Installed $old
+    Test-Profile 'after rollback'
     if (Test-Path (Join-Path (Split-Path (Split-Path $old)) "$version/EasySmartInput.dll")) {
         throw 'Rollback left the failed version on disk'
     }
@@ -73,6 +82,7 @@ try {
     if ($hold.HasExited) { throw 'Upgrade closed the application that held the old DLL' }
     $new = Join-Path (Split-Path (Split-Path $old)) "$version/EasySmartInput.dll"
     Test-Installed $new
+    Test-Profile 'after upgrade'
     New-Item -ItemType File $signal | Out-Null
     if (!$hold.WaitForExit(15000) -or $hold.ExitCode) { throw 'Could not release the old DLL' }
 
@@ -90,6 +100,7 @@ try {
         throw 'TSF profile removal check timed out'
     }
     if ($profileCheck.ExitCode) { throw 'TSF language profile remains registered' }
+    Test-Profile 'after uninstall'
     Write-Host 'Installer lifecycle and profile preservation passed'
 } finally {
     if ($hold -and !$hold.HasExited) {
