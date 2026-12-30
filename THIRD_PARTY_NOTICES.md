@@ -34,6 +34,16 @@ Model build and conversion sources are in `scripts/build-ai.sh`,
 `scripts/ai/prepare-coreml-checkpoint.py`, and `scripts/ai/coreml-comparison/convert.py`.
 The GPL-3.0 text is included in the model archive.
 
+The optional Windows ONNX model uses the same verified CKIP BERT revision.
+The associated conversion and punctuation training sources are
+`scripts/ai/build-onnx-model.py` and `scripts/ai/punctuation_training.py`.
+The ZIP carries the GPL-3.0 license and checkpoint source link. It is built and
+distributed separately from the Windows MSI.
+
+The Windows MSI includes ONNX Runtime DirectML 1.24.4 (MIT) and the
+Microsoft DirectML 1.15.4 redistributable. The license and third-party notices
+from the pinned Microsoft NuGet packages are included under `resources/ai`.
+
 MacBERT Large (hfl/chinese-macbert-large, revision 1cf2677c782975600ce58e2961656b1b29eddbae), Apache-2.0: https://huggingface.co/hfl/chinese-macbert-large
 
 The optional advanced 325M model attaches a 6-class punctuation classification head

@@ -1,6 +1,6 @@
 # Windows TSF 原型
 
-M3 提供 Windows 11 x64 桌面程式的 MSI 測試包，包含繁體中文輸入法、候選窗、設定程式與 21 組詞庫。
+M4 提供 Windows 11 x64 桌面程式的 MSI 測試包，包含繁體中文輸入法、候選窗、設定程式與 21 組詞庫。
 
 ## 安裝與實機驗收
 
@@ -19,6 +19,20 @@ M3 提供 Windows 11 x64 桌面程式的 MSI 測試包，包含繁體中文輸�
 - 候選開啟後可使用 1–9 選擇目前欄、Page Up／Down 換頁，或按右鍵展開四欄。滑鼠可點候選詞或星號。
 - 開啟開始選單的「EasySmartInput 設定」，可調整詞庫、標點、每欄候選數、快捷片語與個人中文詞庫，或移除置頂。偏好與置頂從下一次組字同步到其他程序。
 - 匯出會寫入新的 JSON 檔案，還原前會確認是否取代目前的偏好和個人資料。沿用 macOS 的備份格式。備份會保留 macOS 的快捷鍵設定，Windows 原型使用本頁列出的按鍵。
+
+## 本機智慧選字與標點
+
+Windows 設定中的「啟用本機 AI」預設關閉。安裝 MSI 後，從相同提交的 CI 取得 `EasySmartInput-CKIP-ONNX-INT8` 內的模型 ZIP 和 SHA-256。使用一般使用者的 PowerShell 執行安裝目錄中 `resources/ai` 下的腳本，並將 SHA-256 檔內的 64 位十六進位字串傳給腳本。
+
+~~~powershell
+& 'C:\Program Files\EasySmartInput\0.5.24\resources\ai\install-ai-model.ps1' -Archive 'C:\Downloads\EasySmartInput-CKIP-ONNX-INT8.zip' -Sha256 '<模型校驗值>'
+~~~
+
+開啟「EasySmartInput 設定」，勾選「啟用本機 AI」並儲存。若要使用 AI 標點，標點選擇「智慧」。模型在停頓時背景處理，按 Enter 不等待推論。只有符合輸入引擎信心門檻的結果才會生效。模型未準備好時仍可輸入並使用原有規則，失焦、選字或取消後會丟棄過期結果。
+
+預設使用 CPU。支援 DirectX 12 的測試機可加上 `-DirectML` 安裝模型，啟用失敗時工作程序會嘗試 CPU。Windows Server CI 會回報實際使用的供應器，GPU 效能和耗電需在 Windows 11 實機量測。關閉 AI 或長時間閒置後，工作程序會卸載。
+
+模型以專案既有的 CKIP BERT checkpoint 與標點訓練語料產生。ZIP 內含模型來源與授權，未放入 MSI。需要自行重建模型時，可先執行 `scripts/ai/prepare-coreml-checkpoint.py`，再執行 `scripts/ai/build-onnx-model.py`。CI 流程列出 Python 與依賴版本，並測試 CPU、DirectML 啟用嘗試與原生 TSF 組字。
 
 ## Windows x64 建置驗證
 

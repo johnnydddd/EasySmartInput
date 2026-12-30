@@ -26,7 +26,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 | 平台 | 取得方式 |
 |---|---|
 | macOS Apple Silicon | GitHub Release 上的 DMG |
-| Windows 11 x64 | Windows M3 CI 測試包與 MSI。[安裝與驗收說明](windows/README.md) |
+| Windows 11 x64 | Windows M4 CI 測試包與 MSI，支援選用 ONNX 模型。[安裝與驗收說明](windows/README.md) |
 
 ## 安裝
 
