@@ -11,13 +11,13 @@ struct AttributeSpec {
     TF_DISPLAYATTRIBUTE defaultAttr;
 };
 
-constexpr TF_DA_COLOR colorNone() {
+TF_DA_COLOR colorNone() noexcept {
     TF_DA_COLOR c{};
     c.type = TF_CT_NONE;
     return c;
 }
 
-constexpr TF_DA_COLOR colorSys(int index) {
+TF_DA_COLOR colorSys(int index) noexcept {
     TF_DA_COLOR c{};
     c.type = TF_CT_SYSCOLOR;
     c.nIndex = index;

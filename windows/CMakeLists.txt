@@ -12,8 +12,7 @@ set(CMAKE_CXX_STANDARD 17)
 add_compile_options(
   $<$<COMPILE_LANGUAGE:CXX>:/W4>
   $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
-  $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
-  $<$<COMPILE_LANGUAGE:RC>:/c65001>)
+  $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # Thin TSF Client DLL（支援 x64 與 x86 雙架構）：
