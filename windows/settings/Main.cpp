@@ -9,7 +9,6 @@ namespace {
 using namespace esi;
 enum Control { Packs = 100, Punctuation, Emoji, Snippets, Rows, Save, Library,
                Entries, Reading, Text, Upsert, Remove, Export, Import, Reload, NewEntry };
-constexpr const wchar_t* domains[] = {L"software_terms", L"finance_terms", L"medical_terms", L"legal_terms"};
 
 class Settings {
     std::filesystem::path resources_;
@@ -121,13 +120,13 @@ class Settings {
     void reload() {
         const auto settings = engine_.checked(event(L"get_settings"));
         const auto prefs = settings.GetNamedObject(L"preferences");
-        const auto additional = static_cast<uint64_t>(prefs.GetNamedNumber(L"additional_domains"));
-        for (size_t row = 0; row < packIds_.size(); ++row) {
-            const auto id = packIds_[row];
-            const bool enabled = id < 4 ? prefs.GetNamedBoolean(domains[id]) :
-                (additional & (1ull << (id - 4))) != 0;
-            ListView_SetCheckState(control(Packs), static_cast<int>(row), enabled);
+        std::array<bool, 64> enabled{};
+        for (auto entry : settings.GetNamedArray(L"active_domains")) {
+            const auto id = static_cast<size_t>(entry.GetNumber());
+            if (id < enabled.size()) enabled[id] = true;
         }
+        for (size_t row = 0; row < packIds_.size(); ++row)
+            ListView_SetCheckState(control(Packs), static_cast<int>(row), enabled[packIds_[row]]);
         const auto punctuation = prefs.GetNamedString(L"punctuation_width");
         SendMessageW(control(Punctuation), CB_SETCURSEL, punctuation == L"half" ? 0 : punctuation == L"full" ? 1 : 2, 0);
         SendMessageW(control(Rows), CB_SETCURSEL, static_cast<WPARAM>(prefs.GetNamedNumber(L"candidate_page_size")) - 3, 0);

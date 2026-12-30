@@ -89,3 +89,23 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         reader.stdin.close()
         reader.wait(timeout=15)
+
+    fixture = Path(__file__).resolve().with_name("macos-backup-m2.json")
+    reference = json.loads(fixture.read_text(encoding="utf-8"))
+    portable = root / "Mac 備份"
+    portable.mkdir()
+    out = root / "跨平台備份.json"
+    result = run(folder, portable, [
+        {"type": "import_backup", "path": str(fixture)},
+        {"type": "export_backup", "path": str(out)},
+        {"type": "get_settings"},
+        {"type": "update_typing_preferences", "domains": 0, "punctuation_width": "half",
+         "emoji_enabled": True, "snippets_enabled": True, "candidate_page_size": 8},
+        {"type": "flush_user_data"},
+        {"type": "get_backup"},
+    ])
+    assert all(not reply.get("error") for reply in result), result
+    assert json.loads(out.read_text(encoding="utf-8")) == reference
+    assert 20 in result[2]["active_domains"]
+    assert result[-1]["backup"]["preferences"]["additional_domains"] == 1 << 55
+    print("macOS reference backup and exact 64-bit values passed")

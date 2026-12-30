@@ -256,6 +256,8 @@ pub struct EngineResponse {
     pub selected_index: Option<usize>,
     pub english_terms: Option<Vec<String>>,
     pub preferences: Option<InputPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_domains: Option<Vec<u8>>,
     pub snippets: Option<Vec<TextSnippet>>,
     pub snippet_suggestion: Option<TextSnippet>,
     pub candidate_reading: Option<String>,
@@ -286,6 +288,7 @@ impl Default for EngineResponse {
             selected_index: None,
             english_terms: None,
             preferences: None,
+            active_domains: None,
             snippets: None,
             snippet_suggestion: None,
             candidate_reading: None,

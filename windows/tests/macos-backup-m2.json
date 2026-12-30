@@ -1,0 +1,55 @@
+{
+  "format": "EasySmartInputBackup",
+  "version": 1,
+  "preferences": {
+    "punctuation_width": "half",
+    "emoji_enabled": true,
+    "software_terms": false,
+    "finance_terms": false,
+    "medical_terms": false,
+    "legal_terms": false,
+    "additional_domains": 36028797019029504,
+    "snippets_enabled": true,
+    "ai_candidate_ranking_enabled": false,
+    "ai_model_tier": "standard",
+    "show_ai_hint": true,
+    "show_mode_hint": true,
+    "remember_mode_per_app": true,
+    "mode_hint_duration_ms": 1200,
+    "candidate_font_size": 15,
+    "candidate_page_size": 8,
+    "candidate_orientation": "vertical",
+    "shortcuts": {
+      "toggle_input_mode": null,
+      "toggle_punctuation_width": null,
+      "open_settings": null,
+      "toggle_snippets": null
+    }
+  },
+  "english_terms": [],
+  "snippets": [
+    {
+      "trigger": "sigx",
+      "expansion": "謝謝"
+    }
+  ],
+  "pinned_candidates": [
+    {
+      "reading": "su3",
+      "text": "妳"
+    }
+  ],
+  "choices": [
+    {
+      "reading": "su3",
+      "text": "妳",
+      "count": 9007199254740993
+    }
+  ],
+  "user_phrases": [
+    {
+      "reading": "ㄋㄧˇ ㄏㄠˇ",
+      "text": "星河"
+    }
+  ]
+}

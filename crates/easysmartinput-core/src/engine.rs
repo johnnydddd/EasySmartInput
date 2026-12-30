@@ -397,6 +397,8 @@ impl Engine {
         } else {
             let (preferences, snippets) = self.store.settings_snapshot();
             r.preferences = Some(preferences);
+            let domains = preferences.domain_mask();
+            r.active_domains = Some((0..64).filter(|id| domains & (1u64 << id) != 0).collect());
             r.snippets = Some(snippets);
             r.english_terms = self.store.english_terms().ok();
             r.pinned_candidates = Some(self.store.pinned_candidates());
