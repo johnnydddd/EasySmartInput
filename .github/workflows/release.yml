@@ -1,0 +1,124 @@
+name: Build and publish desktop release
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['feat/support-windows']
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate version and release tag
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'version.json must contain a three-part version.'
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo 'Release tag must match version.json.'
+              exit 1
+            fi
+            git fetch --no-tags origin refs/heads/master:refs/remotes/origin/master
+            git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and package Apple Silicon input method
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          swift --version
+          ./scripts/prepare-dictionaries.sh
+          ./scripts/test-swift.sh
+          ./scripts/build-dmg.sh
+          ./scripts/test-installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasySmartInput-macOS-release
+          path: dist/dmg/EasySmartInput-${{ needs.version.outputs.version }}-arm64-dev.dmg*
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/windows-tsf.yml
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasySmartInput-macOS-release
+          path: assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasySmartInput-Windows-x64-M4
+          path: assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasySmartInput-CKIP-ONNX-INT8
+          path: assets
+      - name: Verify release files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            "EasySmartInput-${VERSION}-arm64-dev.dmg"
+            "EasySmartInput-${VERSION}-windows-x64-preview.msi"
+            "EasySmartInput-CKIP-ONNX-INT8.zip"
+          )
+          upload=()
+          for file in "${files[@]}"; do
+            test -s "assets/$file"
+            test -s "assets/$file.sha256"
+            read -r expected recorded < "assets/$file.sha256"
+            recorded="${recorded%$'\r'}"
+            actual="$(sha256sum "assets/$file")"
+            if [[ "$recorded" != "$file" || "$expected" != "${actual%% *}" ]]; then
+              echo "Checksum mismatch for $file"
+              exit 1
+            fi
+            upload+=("assets/$file" "assets/$file.sha256")
+          done
+          cat > release-notes.md <<'NOTES'
+          - macOS Apple Silicon 使用 DMG。此開發版使用 ad hoc 簽章。
+          - Windows 11 x64 使用未簽章的預覽版 MSI。
+          - Windows 的 CKIP ONNX 模型可依需求另外安裝。
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+            --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${upload[@]}"
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

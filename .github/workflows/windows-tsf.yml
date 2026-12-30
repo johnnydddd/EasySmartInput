@@ -1,9 +1,11 @@
 name: Windows TSF checks
 on:
   push:
+    branches: ['**']
     paths: ['windows/**', 'scripts/windows/**', 'scripts/ai/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'version.json', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
