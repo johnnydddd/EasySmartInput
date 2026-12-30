@@ -49,6 +49,18 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Set up the pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
+            installer="$RUNNER_TEMP/easysmartinput-rustup.sh"
+            curl --proto '=https' --tlsv1.2 --fail --location --retry 3 \
+              https://sh.rustup.rs -o "$installer"
+            sh "$installer" --yes --profile minimal --default-toolchain none --no-modify-path
+          fi
+          "$HOME/.cargo/bin/rustup" show
+          printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Test and package Apple Silicon input method
         shell: bash
         run: |
