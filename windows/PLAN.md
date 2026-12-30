@@ -47,6 +47,8 @@
 
 ### 3. 候選窗與句中編輯
 
+M2 實作位於 windows/ui、windows/tsf 和 windows/settings。CI 使用原生 TSF 文件並模擬宿主接管候選。Windows 11 桌面的 Win＋Space、候選外觀和跨螢幕縮放需留在實機驗收清單。
+
 - [ ] 建立 windows/ui/CandidateWindow.cpp 和 windows/tests/Editing.cpp。對照 macos/Sources/EasySmartInputBridge/SessionCoordinator.swift 的鍵盤路由、英文空格與選取位置換算，抽出跨平台測試資料。
 - [ ] 實作不搶焦點的候選窗，依文字範圍定位，處理無座標、跨螢幕與縮放。支援上下鍵、數字鍵、四欄展開、滑鼠選字及置頂。宿主要求自行繪製時提供 TSF 候選 UI 元素。
 - [ ] 驗收「應該是最後一個字」第一次按左鍵標示「字」，上下鍵均從第一頁開窗。Backspace 刪除標示左側的字。按星號只置頂，重開程式、換句子仍顯示。提交候選窗。
@@ -57,7 +59,7 @@
 - [ ] 先以兩個獨立程序重現快取同步問題。在 crates/easysmartinput-core/src/store.rs 評估 SQLite data_version，於新組字前偵測外部提交，避免每鍵讀取資料庫。驗證並行寫入、暫時鎖定、還原失敗與重啟。
 - [ ] 用測試帳號完成 macOS 匯出 → Windows 匯入 → 再匯出比對。平台專屬快捷鍵與模型路徑分開處理。確認資料庫不可用時仍可基本輸入，置頂失敗明確提示。提交設定與資料同步。
 
-### 5. 安裝、升級與發行
+## 第三階段　安裝、升級與發行
 
 - [ ] 新增 windows/installer 和 scripts/windows/package.ps1。使用 WiX 建立 MSI，採版本化目錄，登錄 TSF 並提供失敗回復。測試 DLL 被宿主占用時的更新，必要時提示重開相關程式或重新登入。
 - [ ] 在乾淨 VM 測試首次安裝、升級、失敗回復、解除安裝及保留個人資料。分別記錄 OS、宿主版本與架構。測試記事本、Edge、VS Code、Word 和 Windows Terminal 的組字、候選位置及焦點切換。

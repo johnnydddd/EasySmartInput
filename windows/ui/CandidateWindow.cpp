@@ -7,6 +7,7 @@ class CandidateElement final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
     Microsoft::WRL::ChainInterfaces<ITfCandidateListUIElementBehavior, ITfCandidateListUIElement, ITfUIElement>> {
     BOOL shown_ = TRUE;
+    std::vector<UINT> pages_;
 public:
     CandidateWindow* owner;
     ComPtr<ITfDocumentMgr> document;
@@ -17,7 +18,11 @@ public:
         return *text ? S_OK : E_OUTOFMEMORY;
     }
     STDMETHOD(GetGUID)(GUID* id) override { if (!id) return E_POINTER; *id = profileId; return S_OK; }
-    STDMETHOD(Show)(BOOL show) override { shown_ = show; return S_OK; }
+    STDMETHOD(Show)(BOOL show) override {
+        shown_ = show;
+        if (owner) owner->show(show != FALSE);
+        return S_OK;
+    }
     STDMETHOD(IsShown)(BOOL* show) override { if (!show) return E_POINTER; *show = shown_; return S_OK; }
     STDMETHOD(GetUpdatedFlags)(DWORD* flags) override {
         if (!flags) return E_POINTER;
@@ -47,14 +52,29 @@ public:
         if (!count || (size && !pages)) return E_POINTER;
         const UINT total = owner ? owner->count() : 0;
         const UINT step = owner ? owner->pageSize() : 1;
-        *count = (total + step - 1) / step;
-        for (UINT i = 0; i < std::min(*count, size); ++i) pages[i] = i * step;
+        if (owner && !pages_.empty() && pages_.back() < total) {
+            *count = static_cast<UINT>(pages_.size());
+            std::copy_n(pages_.begin(), std::min(*count, size), pages);
+        } else {
+            *count = (total + step - 1) / step;
+            for (UINT i = 0; i < std::min(*count, size); ++i) pages[i] = i * step;
+        }
         return S_OK;
     }
-    STDMETHOD(SetPageIndex)(UINT*, UINT) override { return E_NOTIMPL; }
+    STDMETHOD(SetPageIndex)(UINT* indices, UINT count) override {
+        if (!count) { pages_.clear(); return S_OK; }
+        if (!owner || !indices || indices[0] || count > owner->count() ||
+            indices[count - 1] >= owner->count()) return E_INVALIDARG;
+        for (UINT i = 1; i < count; ++i) if (indices[i] <= indices[i-1]) return E_INVALIDARG;
+        try { pages_.assign(indices, indices + count); return S_OK; }
+        catch (...) { return E_OUTOFMEMORY; }
+    }
     STDMETHOD(GetCurrentPage)(UINT* page) override {
         if (!page) return E_POINTER;
         *page = owner ? owner->start() / owner->pageSize() : 0;
+        if (owner && !pages_.empty() && pages_.back() < owner->count())
+            *page = static_cast<UINT>(std::upper_bound(pages_.begin(), pages_.end(),
+                                                       owner->output.selected) - pages_.begin() - 1);
         return S_OK;
     }
     STDMETHOD(SetSelection)(UINT index) override { return invoke(CandidateAction::Highlight, index); }
@@ -73,6 +93,7 @@ void CandidateWindow::clear() noexcept {
     window_ = nullptr;
     output = {};
     columns = 1;
+    hostVisible_ = true;
     if (element_) {
         static_cast<CandidateElement*>(element_.Get())->owner = nullptr;
         element_.Reset();
@@ -80,6 +101,11 @@ void CandidateWindow::clear() noexcept {
     const auto id = std::exchange(elementId_, TF_INVALID_COOKIE);
     auto manager = std::move(manager_);
     if (manager && id != TF_INVALID_COOKIE) manager->EndUIElement(id);
+}
+
+void CandidateWindow::show(bool visible) noexcept {
+    hostVisible_ = visible;
+    if (window_ && !visible) ShowWindow(window_, SW_HIDE);
 }
 
 void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRange* caret,
@@ -114,7 +140,7 @@ void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRang
     BOOL clipped{};
     ComPtr<ITfContextView> view;
     HWND host = nullptr;
-    if (uiOnly_ || (element_ && !nativeAllowed_) ||
+    if (uiOnly_ || !hostVisible_ || (element_ && !nativeAllowed_) ||
         FAILED(context->GetActiveView(&view)) || FAILED(view->GetTextExt(cookie, caret, &anchor, &clipped)) ||
         clipped || anchor.bottom < anchor.top || (!anchor.left && !anchor.top && !anchor.right && !anchor.bottom)) {
         if (window_) ShowWindow(window_, SW_HIDE);
@@ -124,11 +150,12 @@ void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRang
     const UINT dpi = host ? GetDpiForWindow(host) : 96;
     const auto scale = [&](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
     rowHeight_ = scale(32);
-    footerHeight_ = scale(output.error.empty() ? 34 : 62);
+    toolbarHeight_ = scale(32);
+    const int footer = toolbarHeight_ + (output.error.empty() ? 0 : scale(28));
     MONITORINFO monitor{sizeof(MONITORINFO)};
     if (!GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
     width_ = std::min(scale(166) * static_cast<int>(columns), static_cast<int>(monitor.rcWork.right-monitor.rcWork.left));
-    height_ = rowHeight_ * static_cast<int>(std::min(rows, count()-start())) + footerHeight_;
+    height_ = rowHeight_ * static_cast<int>(std::min(rows, count()-start())) + footer;
     const int x = std::clamp(anchor.left, monitor.rcWork.left, monitor.rcWork.right - width_);
     const int bottom = monitor.rcWork.bottom - height_;
     const int y = std::max<int>(monitor.rcWork.top, anchor.bottom <= bottom ? anchor.bottom :
@@ -195,11 +222,11 @@ void CandidateWindow::paint() {
     const auto top = static_cast<LONG>(std::min(rows, count()-start())) * rowHeight_;
     const wchar_t* controls[] = { L"上一頁", L"下一頁", columns == 1 ? L"展開" : L"收合" };
     for (int i = 0; i < 3; ++i) {
-        RECT rect{width_*i/3, top, width_*(i+1)/3, top + 32};
+        RECT rect{width_*i/3, top, width_*(i+1)/3, top + toolbarHeight_};
         DrawTextW(dc, controls[i], -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     }
     if (!output.error.empty()) {
-        RECT error{8, top + 32, width_-8, height_};
+        RECT error{8, top + toolbarHeight_, width_-8, height_};
         DrawTextW(dc, output.error.c_str(), -1, &error, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
     if (face) { SelectObject(dc, oldFont); DeleteObject(face); }
@@ -210,12 +237,13 @@ void CandidateWindow::click(int x, int y) {
     if (!action || x < 0 || y < 0 || x >= width_ || !count()) return;
     const int top = static_cast<int>(std::min(rows, count()-start())) * rowHeight_;
     if (y >= top) {
-        if (y >= top + 32) return;
+        if (y >= top + toolbarHeight_) return;
         const CandidateAction actions[] = {CandidateAction::PageBack, CandidateAction::PageForward, CandidateAction::Expand};
         action(actions[x*3/width_], output.selected);
         return;
     }
     const int cell = width_ / static_cast<int>(columns);
+    if (cell <= 0 || x >= cell * static_cast<int>(columns)) return;
     const UINT index = start() + static_cast<UINT>(x/cell)*rows + static_cast<UINT>(y/rowHeight_);
     if (index >= count() || index >= start()+pageSize()) return;
     const bool star = x%cell >= cell-27 && output.candidates[index].chinese && !output.reading.empty();

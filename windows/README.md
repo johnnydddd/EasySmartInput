@@ -1,10 +1,10 @@
 # Windows TSF 原型
 
-M1 針對 Windows 11 x64 桌面程式提供繁體中文 TSF 文字服務、注音與中英混打。候選窗與設定介面排在 M2。
+M2 針對 Windows 11 x64 桌面程式提供繁體中文 TSF 文字服務、注音、中英混打、候選窗與設定程式。
 
 ## 隔離環境試裝
 
-使用可還原的 Windows 測試機，先安裝繁體中文（台灣）語言及 Visual C++ x64 執行階段。將成功工作產生的 EasySmartInput-Windows-x64-M1 解壓至受管理員保護的固定目錄，例如 Program Files 下的 EasySmartInput。保留 DLL 旁的 resources 目錄。此開發版登錄系統層級 COM 類別。
+使用可還原的 Windows 測試機，先安裝繁體中文（台灣）語言及 Visual C++ x64 執行階段。將成功工作產生的 EasySmartInput-Windows-x64-M2 解壓至受管理員保護的固定目錄，例如 Program Files 下的 EasySmartInput。保留 DLL 旁的 resources 目錄。此開發版登錄系統層級 COM 類別。
 
 在該目錄以系統管理員身分開啟 64 位元 PowerShell，執行 `./register.ps1`。在「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」確認 EasySmartInput，使用 Win＋Space 切換。若清單尚未更新，先登出再登入。
 
@@ -14,6 +14,13 @@ M1 針對 Windows 11 x64 桌面程式提供繁體中文 TSF 文字服務、注�
 4. 移除時先切換至其他鍵盤、關閉使用中的應用程式，從原目錄執行 `./register.ps1 -Remove`。重新登入確認已移除後即可刪除程式目錄。個人資料位於 %LOCALAPPDATA%\EasySmartInput。
 
 [開發計畫與驗收條件](PLAN.md)
+
+## 選字與設定
+
+- 未確認文字按左鍵會選取最後一個字，繼續按方向鍵可移動。按 ↑ 或 ↓ 從第一頁開啟候選。
+- 候選開啟後可使用 1–9 選擇目前欄、Page Up／Down 換頁，或按右鍵展開四欄。滑鼠可點候選詞或星號。
+- 開啟同目錄的 EasySmartInputSettings.exe，可調整詞庫、標點、每欄候選數、快捷片語與個人中文詞庫，或移除置頂。偏好與置頂從下一次組字同步到其他程序。
+- 匯出會寫入新的 JSON 檔案，還原前會確認是否取代目前的偏好和個人資料。沿用 macOS 的備份格式。備份會保留 macOS 的快捷鍵設定，Windows 原型使用本頁列出的按鍵。
 
 ## Windows x64 建置驗證
 

@@ -8,8 +8,8 @@
   <key>CFBundleDisplayName</key><string>EasySmartInput 注音</string>
   <key>CFBundleIconFile</key><string>InputSource.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>82</string>
-  <key>CFBundleShortVersionString</key><string>0.5.22</string>
+  <key>CFBundleVersion</key><string>83</string>
+  <key>CFBundleShortVersionString</key><string>0.5.23</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

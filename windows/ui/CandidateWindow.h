@@ -14,7 +14,8 @@ class CandidateWindow {
     ComPtr<ITfCandidateListUIElementBehavior> element_;
     BOOL nativeAllowed_ = TRUE;
     bool uiOnly_ = false;
-    int width_ = 0, height_ = 0, rowHeight_ = 0, footerHeight_ = 0;
+    int width_ = 0, height_ = 0, rowHeight_ = 0, toolbarHeight_ = 0;
+    bool hostVisible_ = true;
     static LRESULT CALLBACK windowProc(HWND, UINT, WPARAM, LPARAM) noexcept;
     void paint();
     void click(int x, int y);
@@ -28,6 +29,7 @@ public:
     UINT count() const { return static_cast<UINT>(output.candidates.size()); }
     ~CandidateWindow() { clear(); }
     void clear() noexcept;
+    void show(bool visible) noexcept;
     void update(ITfThreadMgr*, ITfContext*, ITfRange*, TfEditCookie, bool);
 };
 }
