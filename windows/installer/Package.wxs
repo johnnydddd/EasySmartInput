@@ -36,10 +36,12 @@
             <File Id="HostExe" Source="$(var.Payload)\EasySmartInputHost.exe" />
           </Component>
           <Component Id="Settings" Guid="*" Bitness="always64">
-            <File Id="SettingsExe" Source="$(var.Payload)\EasySmartInputSettings.exe">
+            <File Id="SettingsExe" Source="$(var.Payload)\EasySmartInputSettings.exe" KeyPath="yes">
               <Shortcut Id="SettingsShortcut" Directory="ProgramMenuFolder" Name="EasySmartInput 設定"
                         Advertise="yes" WorkingDirectory="VersionFolder" Icon="EasySmartInput.ico" />
             </File>
+          </Component>
+          <Component Id="WebView2Loader" Guid="*" Bitness="always64">
             <File Id="WebView2LoaderDll" Source="$(var.Payload)\WebView2Loader.dll" />
           </Component>
         </Directory>
@@ -60,6 +62,7 @@
       <ComponentRef Id="TextServiceX86Reg" />
       <ComponentRef Id="HostService" />
       <ComponentRef Id="Settings" />
+      <ComponentRef Id="WebView2Loader" />
       <ComponentGroupRef Id="Resources" />
     </Feature>
 
