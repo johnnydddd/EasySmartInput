@@ -105,7 +105,15 @@ with tempfile.TemporaryDirectory() as tmp:
         {"type": "get_backup"},
     ])
     assert all(not reply.get("error") for reply in result), result
-    assert json.loads(out.read_text(encoding="utf-8")) == reference
+    exported = json.loads(out.read_text(encoding="utf-8"))
+    for key, value in reference.items():
+        if key == "preferences":
+            for pref_key, pref_val in value.items():
+                assert exported["preferences"][pref_key] == pref_val, (pref_key, exported["preferences"])
+            assert exported["preferences"]["windows_mode_toggle_key"] == "shift_tap"
+            assert exported["preferences"]["ai_execution_provider"] == "auto"
+        else:
+            assert exported[key] == value, (key, exported[key], value)
     assert 20 in result[2]["active_domains"]
     assert result[-1]["backup"]["preferences"]["additional_domains"] == 1 << 55
     print("macOS reference backup and exact 64-bit values passed")
