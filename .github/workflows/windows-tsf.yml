@@ -1,7 +1,7 @@
 name: Windows TSF checks
 on:
   push:
-    paths: ['windows/**', 'scripts/windows/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
+    paths: ['windows/**', 'scripts/windows/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'version.json', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -79,11 +79,19 @@ jobs:
           pwsh -NoProfile -File scripts/windows/build.ps1
       - name: Exercise registered service in an isolated Windows host
         run: ./scripts/windows/test-service.ps1
+      - name: Package versioned Windows MSI
+        run: ./scripts/windows/package.ps1 -BuildTestPackages
+      - name: Verify MSI install, rollback, upgrade and removal
+        run: ./scripts/windows/test-msi.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: EasySmartInput-Windows-x64-M2
+          name: EasySmartInput-Windows-x64-M3
           path: |
-            target/x86_64-pc-windows-msvc/release/EasySmartInput.dll
-            target/x86_64-pc-windows-msvc/release/EasySmartInputSettings.exe
-            target/x86_64-pc-windows-msvc/release/register.ps1
-            target/x86_64-pc-windows-msvc/release/resources/
+            target/windows-msi/EasySmartInput-*-windows-x64-preview.msi
+            target/windows-msi/EasySmartInput-*-windows-x64-preview.msi.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-msi-diagnostics
+          path: target/windows-msi/*.log

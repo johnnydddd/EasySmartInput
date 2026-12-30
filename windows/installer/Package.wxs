@@ -1,0 +1,70 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="EasySmartInput" Manufacturer="EasySmartInput" Version="$(var.Version)"
+           ProductCode="$(var.ProductCode)" UpgradeCode="{C5C41CC6-8CEB-4BFB-ABBD-0CF2EBA6B10C}"
+           Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer EasySmartInput is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPINSTALLLOCATION" Value=" " />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[VersionFolder]" After="CostFinalize" Sequence="execute" />
+
+    <Property Id="LOOSE_TIP">
+      <RegistrySearch Id="FindExistingTip" Root="HKLM"
+                      Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
+                      Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT LOOSE_TIP"
+            Message="Remove the manually registered EasySmartInput test build before installing this MSI." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="ProductFolder" Name="EasySmartInput">
+        <Directory Id="VersionFolder" Name="$(var.Version)">
+          <Component Id="TextService" Guid="*">
+            <File Id="TipDll" Source="$(var.Payload)\EasySmartInput.dll" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
+                           Type="string" Value="[#TipDll]" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
+                           Name="ThreadingModel" Type="string" Value="Apartment" />
+          </Component>
+          <Component Id="Settings" Guid="*">
+            <File Id="SettingsExe" Source="$(var.Payload)\EasySmartInputSettings.exe">
+              <Shortcut Id="SettingsShortcut" Directory="ProgramMenuFolder" Name="EasySmartInput 設定"
+                        Advertise="yes" WorkingDirectory="VersionFolder" />
+            </File>
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Application" Title="EasySmartInput">
+      <ComponentRef Id="TextService" />
+      <ComponentRef Id="Settings" />
+      <ComponentGroupRef Id="Resources" />
+    </Feature>
+
+    <Binary Id="TipActions" SourceFile="$(var.Actions)" />
+    <SetProperty Id="RegisterTip" Value="[#TipDll]" Before="RegisterTip" Sequence="execute"
+                 Condition="NOT Installed OR REINSTALL" />
+    <SetProperty Id="RestoreTip" Value="[#TipDll]" Before="RestoreTip" Sequence="execute"
+                 Condition="REMOVE~=&quot;ALL&quot;" />
+    <CustomAction Id="RegisterTip" BinaryRef="TipActions" DllEntry="RegisterTip"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RollBackTip" BinaryRef="TipActions" DllEntry="RemoveTip"
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveTip" BinaryRef="TipActions" DllEntry="RemoveTip"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RestoreTip" BinaryRef="TipActions" DllEntry="RegisterTip"
+                  Execute="rollback" Impersonate="no" Return="ignore" />
+    <?if $(var.ForceRollback) = 1 ?>
+    <CustomAction Id="FailUpgrade" Error="Intentional installer rollback test." />
+    <?endif?>
+    <InstallExecuteSequence>
+      <Custom Action="RestoreTip" Before="RemoveTip" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RemoveTip" Before="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RollBackTip" Before="RegisterTip" Condition="NOT Installed" />
+      <Custom Action="RegisterTip" After="WriteRegistryValues" Condition="NOT Installed OR REINSTALL" />
+      <?if $(var.ForceRollback) = 1 ?>
+      <Custom Action="FailUpgrade" After="InstallExecute" Condition="WIX_UPGRADE_DETECTED" />
+      <?endif?>
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

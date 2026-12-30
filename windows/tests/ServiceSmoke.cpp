@@ -2,6 +2,7 @@
 #include "TextStore.h"
 #include <winrt/base.h>
 #include <iostream>
+#include <fstream>
 
 using namespace esi;
 
@@ -12,7 +13,18 @@ static void check(HRESULT result, const char* action) {
     }
 }
 
-int main(int argc, char** argv) try {
+int wmain(int argc, wchar_t** argv) try {
+    if (argc == 5 && std::wstring_view(argv[1]) == L"--hold-dll") {
+        auto module = LoadLibraryW(argv[2]);
+        if (!module) return 3;
+        std::ofstream ready(std::filesystem::path(argv[3]), std::ios::out);
+        ready << "loaded" << std::endl;
+        ready.close();
+        const auto deadline = GetTickCount64() + 240000;
+        while (!std::filesystem::exists(argv[4]) && GetTickCount64() < deadline) Sleep(100);
+        FreeLibrary(module);
+        return std::filesystem::exists(argv[4]) ? 0 : 4;
+    }
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     ComPtr<ITfInputProcessorProfiles> profiles;
     check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
@@ -35,7 +47,7 @@ int main(int argc, char** argv) try {
     ComPtr<ITfInputProcessorProfileMgr> profilesEx;
     check(profiles.As(&profilesEx), "profile manager");
     const DWORD flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    const bool headless = argc == 2 && std::string(argv[1]) == "--headless";
+    const bool headless = argc == 2 && std::wstring_view(argv[1]) == L"--headless";
     ComPtr<ITfKeystrokeMgr> keys;
     ComPtr<ITfTextInputProcessor> service;
     auto host = Microsoft::WRL::Make<KeyboardHost>();

@@ -17,3 +17,7 @@ add_executable(EasySmartInputSettings WIN32 settings/Main.cpp tsf/Profile.cpp)
 target_link_libraries(EasySmartInputSettings PRIVATE "${engine}"
   windowsapp ole32 oleaut32 uuid user32 gdi32 comctl32 comdlg32
   ws2_32 userenv bcrypt ntdll advapi32 kernel32 shell32 synchronization)
+
+add_library(InstallerActions SHARED installer/Actions.cpp)
+set_property(TARGET InstallerActions PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+target_link_libraries(InstallerActions PRIVATE msi ole32 uuid)
