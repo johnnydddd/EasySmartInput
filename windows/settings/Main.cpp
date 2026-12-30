@@ -108,7 +108,7 @@ class Settings {
             const auto pack = entry.GetObject();
             const UINT id = static_cast<UINT>(pack.GetNamedNumber(L"id"));
             if (id >= 21) continue;
-            std::wstring label = pack.GetNamedString(L"name");
+            std::wstring label(pack.GetNamedString(L"name"));
             LVITEMW row{};
             row.mask = LVIF_TEXT;
             row.iItem = static_cast<int>(packIds_.size());

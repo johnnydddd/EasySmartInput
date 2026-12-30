@@ -84,8 +84,8 @@ public:
         size_t startOffset = caret;
         if (output.composing) {
             auto selection = reply.GetNamedObject(L"selection_utf16");
-            startOffset = std::min(value.size(), static_cast<size_t>(selection.GetNamedNumber(L"location")));
-            caret = std::min(value.size(), startOffset + static_cast<size_t>(selection.GetNamedNumber(L"length")));
+            startOffset = std::min<size_t>(value.size(), static_cast<size_t>(selection.GetNamedNumber(L"location")));
+            caret = std::min<size_t>(value.size(), startOffset + static_cast<size_t>(selection.GetNamedNumber(L"length")));
         } else if (isValue(reply, L"commit_text", json::JsonValueType::String)) {
             value = reply.GetNamedString(L"commit_text");
             caret = startOffset = value.size();
