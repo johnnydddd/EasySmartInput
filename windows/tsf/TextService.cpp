@@ -179,11 +179,12 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (composition) {
             ComPtr<ITfRange> marked;
             winrt::check_hresult(composition->GetRange(&marked));
-            LONG difference = 0;
-            winrt::check_hresult(range->CompareStart(cookie, caret_ ? caret_.Get() : marked.Get(), TF_ANCHOR_END, &difference));
-            BOOL empty = FALSE;
-            winrt::check_hresult(range->IsEmpty(cookie, &empty));
-            if (difference || !empty) {
+            LONG startDifference = 0, endDifference = 0;
+            winrt::check_hresult(range->CompareStart(cookie, caret_ ? caret_.Get() : marked.Get(),
+                                                    caret_ ? TF_ANCHOR_START : TF_ANCHOR_END, &startDifference));
+            winrt::check_hresult(range->CompareEnd(cookie, caret_ ? caret_.Get() : marked.Get(),
+                                                  TF_ANCHOR_END, &endDifference));
+            if (startDifference || endDifference) {
                 reset();
                 composition->EndComposition(cookie);
                 return false;
@@ -194,7 +195,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (!engine_) engine_ = std::make_unique<Engine>(modulePath().parent_path() / L"resources", userDirectory());
         if (!composition) {
             const auto prefs = engine_->send(event(L"get_preferences")).GetNamedObject(L"preferences");
-            panel_.rows = std::clamp(static_cast<UINT>(prefs.GetNamedNumber(L"candidate_page_size")), 3u, 9u);
+            panel_.rows = std::clamp(static_cast<UINT>(prefs.GetNamedNumber(L"candidate_page_size")), 3u, 12u);
         }
         auto output = engine_->apply(operation);
         if (!output.handled && output.text.empty()) return false;
@@ -227,10 +228,12 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 range->Collapse(cookie, TF_ANCHOR_START);
                 LONG shifted = 0;
                 range->ShiftEnd(cookie, static_cast<LONG>(output.caret), &shifted, nullptr);
+                range->ShiftStart(cookie, static_cast<LONG>(output.selectionStart), &shifted, nullptr);
+            } else {
+                range->Collapse(cookie, TF_ANCHOR_END);
             }
-            range->Collapse(cookie, TF_ANCHOR_END);
         }
-        TF_SELECTION caret{range.Get(), {TF_AE_NONE, FALSE}};
+        TF_SELECTION caret{range.Get(), {output.composing && output.selectionStart != output.caret ? TF_AE_END : TF_AE_NONE, FALSE}};
         if (edit.current()) context->SetSelection(cookie, 1, &caret);
         if (edit.current()) {
             if (composition && !output.composing) {

@@ -33,6 +33,7 @@ struct Output {
     bool handled = false;
     bool composing = false;
     UINT caret = 0;
+    UINT selectionStart = 0;
     std::wstring reading;
     std::wstring error;
     std::vector<Candidate> candidates;
@@ -79,32 +80,36 @@ public:
         auto value = reply.GetNamedString(L"preedit");
         output.composing = !value.empty();
         size_t caret = value.size();
+        size_t startOffset = caret;
         if (output.composing) {
             auto selection = reply.GetNamedObject(L"selection_utf16");
-            caret = std::min(value.size(), static_cast<size_t>(
-                selection.GetNamedNumber(L"location") + selection.GetNamedNumber(L"length")));
+            startOffset = std::min(value.size(), static_cast<size_t>(selection.GetNamedNumber(L"location")));
+            caret = std::min(value.size(), startOffset + static_cast<size_t>(selection.GetNamedNumber(L"length")));
         } else if (isValue(reply, L"commit_text", json::JsonValueType::String)) {
             value = reply.GetNamedString(L"commit_text");
-            caret = value.size();
+            caret = startOffset = value.size();
         }
+        bool afterHan = false;
         for (size_t i = 0; i < value.size();) {
-            auto scalar = static_cast<unsigned>(value[i]);
             const auto start = i;
-            if (scalar >= 0xd800 && scalar <= 0xdbff && i + 1 < value.size()) {
-                const auto trail = static_cast<unsigned>(value[i + 1]);
+            auto scalar = static_cast<unsigned>(value[i++]);
+            if (scalar >= 0xd800 && scalar <= 0xdbff && i < value.size()) {
+                const auto trail = static_cast<unsigned>(value[i]);
                 if (trail >= 0xdc00 && trail <= 0xdfff) {
                     scalar = 0x10000 + ((scalar - 0xd800) << 10) + trail - 0xdc00;
                     ++i;
                 }
             }
-            const bool followsHan = start > 0 && ((value[start-1] >= 0x3400 && value[start-1] <= 0x9fff) ||
-                (value[start-1] >= 0xf900 && value[start-1] <= 0xfaff) ||
-                (start >= 2 && value[start-2] >= 0xd840 && value[start-2] <= 0xd888 &&
-                               value[start-1] >= 0xdc00 && value[start-1] <= 0xdfff));
-            if (followsHan && ((scalar >= 'A' && scalar <= 'Z') || (scalar >= 'a' && scalar <= 'z')))
+            if (afterHan && ((scalar >= 'A' && scalar <= 'Z') || (scalar >= 'a' && scalar <= 'z'))) {
                 output.text += L' ';
-            output.text.append(value.c_str() + start, ++i - start);
+                if (start == startOffset) output.selectionStart = static_cast<UINT>(output.text.size());
+                if (start == caret && startOffset == caret) output.caret = static_cast<UINT>(output.text.size());
+            }
+            output.text.append(value.c_str() + start, i - start);
+            if (i <= startOffset) output.selectionStart = static_cast<UINT>(output.text.size());
             if (i <= caret) output.caret = static_cast<UINT>(output.text.size());
+            afterHan = (scalar >= 0x3400 && scalar <= 0x9fff) || (scalar >= 0xf900 && scalar <= 0xfaff)
+                || (scalar >= 0x20000 && scalar <= 0x323af);
         }
         if (isValue(reply, L"error", json::JsonValueType::String))
             output.error = reply.GetNamedString(L"error");

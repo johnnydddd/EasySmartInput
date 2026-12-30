@@ -221,6 +221,40 @@ impl Engine {
                 }
                 response
             }
+            InputEvent::ExportBackup { path } => {
+                let result = self
+                    .store
+                    .refresh_external()
+                    .and_then(|()| self.store.backup())
+                    .and_then(|document| document.write_new(Path::new(&path)));
+                self.settings_response(result.err())
+            }
+            InputEvent::UpdateTypingPreferences {
+                domains,
+                punctuation_width,
+                emoji_enabled,
+                snippets_enabled,
+                candidate_page_size,
+            } => {
+                let result = self.store.refresh_external().and_then(|()| {
+                    if domains >> 21 != 0 {
+                        return Err(EngineError("詞庫設定超出範圍".into()));
+                    }
+                    let mut preferences = self.store.preferences();
+                    preferences.software_terms = domains & 1 != 0;
+                    preferences.finance_terms = domains & 2 != 0;
+                    preferences.medical_terms = domains & 4 != 0;
+                    preferences.legal_terms = domains & 8 != 0;
+                    preferences.additional_domains =
+                        (preferences.additional_domains & !0x1ffff) | u64::from(domains >> 4);
+                    preferences.punctuation_width = punctuation_width;
+                    preferences.emoji_enabled = emoji_enabled;
+                    preferences.snippets_enabled = snippets_enabled;
+                    preferences.candidate_page_size = candidate_page_size;
+                    self.store.update_preferences(preferences)
+                });
+                self.settings_response(result.err())
+            }
             InputEvent::ImportBackup { path } => {
                 let result = BackupDocument::read(Path::new(&path))
                     .and_then(|document| self.store.restore(document));

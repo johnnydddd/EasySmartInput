@@ -109,6 +109,33 @@ impl BackupDocument {
         }
         Ok(())
     }
+    pub(crate) fn write_new(&self, path: &Path) -> Result<(), EngineError> {
+        use std::io::Write;
+        if !path.is_absolute() {
+            return Err(EngineError("備份路徑必須是絕對路徑".into()));
+        }
+        self.validate()?;
+        let bytes =
+            serde_json::to_vec_pretty(self).map_err(|error| EngineError(error.to_string()))?;
+        if bytes.len() > MAX_BACKUP_BYTES {
+            return Err(EngineError("備份檔案不可超過 16 MiB".into()));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn read(path: &Path) -> Result<Self, EngineError> {
         if !path.is_absolute() {
             return Err(EngineError("備份路徑必須是絕對路徑".into()));

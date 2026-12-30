@@ -1,4 +1,6 @@
-use crate::{BackupDocument, InputPreferences, PinnedCandidate, TextSnippet, UserPhrase};
+use crate::{
+    BackupDocument, InputPreferences, PinnedCandidate, PunctuationWidth, TextSnippet, UserPhrase,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -135,6 +137,16 @@ pub enum InputEvent {
         index: usize,
     },
     GetBackup,
+    ExportBackup {
+        path: String,
+    },
+    UpdateTypingPreferences {
+        domains: u32,
+        punctuation_width: PunctuationWidth,
+        emoji_enabled: bool,
+        snippets_enabled: bool,
+        candidate_page_size: u8,
+    },
     ImportBackup {
         path: String,
     },

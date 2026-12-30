@@ -29,3 +29,4 @@ cmake -S windows -B target/windows -A x64
 cmake --build target/windows --config Release
 Copy-Item target/windows/Release/EasySmartInput.dll $out
 Copy-Item scripts/windows/register.ps1 $out
+Copy-Item target/windows/Release/EasySmartInputSettings.exe $out

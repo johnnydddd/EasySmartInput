@@ -183,7 +183,7 @@ void CandidateWindow::paint() {
         if (index == output.selected) FillRect(dc, &frame, GetSysColorBrush(COLOR_HIGHLIGHT));
         SetTextColor(dc, GetSysColor(index == output.selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
         RECT label{x + 8, y, x + cell - 27, y + rowHeight_};
-        const std::wstring title = (i / rows == (output.selected-start()) / rows
+        const std::wstring title = (i % rows < 9 && i / rows == (output.selected-start()) / rows
             ? std::to_wstring(i % rows + 1) + L"  " : L"") + candidate.label;
         DrawTextW(dc, title.c_str(), -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         if (candidate.chinese && !output.reading.empty()) {

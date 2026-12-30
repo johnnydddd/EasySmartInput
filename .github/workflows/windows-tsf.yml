@@ -75,8 +75,9 @@ jobs:
         run: ./scripts/windows/test-service.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: EasySmartInput-Windows-x64-M1
+          name: EasySmartInput-Windows-x64-M2
           path: |
             target/x86_64-pc-windows-msvc/release/EasySmartInput.dll
+            target/x86_64-pc-windows-msvc/release/EasySmartInputSettings.exe
             target/x86_64-pc-windows-msvc/release/register.ps1
             target/x86_64-pc-windows-msvc/release/resources/
