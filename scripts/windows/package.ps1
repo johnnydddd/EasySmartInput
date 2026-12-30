@@ -30,7 +30,18 @@ function Build-Msi([string]$Version, [string]$Name, [int]$ForceRollback) {
     $file = Join-Path $output $Name
     $definitions = @('-d', "Version=$Version", '-d', "Payload=$payload", '-d', "Actions=$actions",
         '-d', "ForceRollback=$ForceRollback", '-d', "ProductCode={$code}")
-    & $wix build -arch x64 -o $file @definitions windows/installer/Package.wxs $generated
+    $prevPref = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    $wixOut = & $wix build -arch x64 -o $file @definitions windows/installer/Package.wxs $generated 2>&1
+    $wixCode = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $prevPref
+    $wixOut | ForEach-Object { Write-Host $_ }
+    if ($wixCode -ne 0) {
+        foreach ($line in ($wixOut | ForEach-Object { "$_" } | Select-Object -First 8)) {
+            Write-Host "::error title=WiX build::$line"
+        }
+        throw "WiX build failed ($wixCode)"
+    }
     Sign-PackageFile $file
     $digest = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
     "$digest  $Name" | Set-Content -Encoding ascii "$file.sha256"
