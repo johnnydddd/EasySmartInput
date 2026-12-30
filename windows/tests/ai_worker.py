@@ -45,8 +45,8 @@ with running([worker, model, *options]) as child:
 
     result, _ = request(task="rank", revision=123, left="目前仍", right="確認狀態", options=["衛", "未"])
     assert result["type"] == "apply_ai_ranking" and result["choice"] == 1 and result["revision"] == 123, result
-    result, _ = request(task="punctuate", revision=125, text="今天天氣真好")
-    assert result["punctuated"].rstrip("。？！") == "今天天氣真好" and result["revision"] == 125, result
+    result, _ = request(task="punctuate", revision=125, text="我今天很忙晚點再回你")
+    assert result["punctuated"].rstrip("。？！").replace("，", "").replace("、", "") == "我今天很忙晚點再回你" and result["revision"] == 125, result
     assert result["punctuated"][-1] in "。？！", result
     rejected, _ = request(task="punctuate", revision=126, text="案")
     assert rejected["type"] == "unavailable", rejected

@@ -59,7 +59,8 @@ int wmain(int argc, wchar_t** argv) try {
     ComPtr<ITfInputProcessorProfileMgr> profilesEx;
     check(profiles.As(&profilesEx), "profile manager");
     const DWORD flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-    const bool headless = argc == 2 && std::wstring_view(argv[1]) == L"--headless";
+    const bool aiCheck = argc == 2 && std::wstring_view(argv[1]) == L"--ai-headless";
+    const bool headless = aiCheck || (argc == 2 && std::wstring_view(argv[1]) == L"--headless");
     ComPtr<ITfKeystrokeMgr> keys;
     ComPtr<ITfTextInputProcessor> service;
     auto host = Microsoft::WRL::Make<KeyboardHost>();
@@ -98,6 +99,44 @@ int wmain(int argc, wchar_t** argv) try {
             throw std::runtime_error("keystroke");
         }
     };
+    if (aiCheck) {
+        const auto typeSentence = [&] {
+            for (char c : std::string_view("JI3RUP WU0 CP3A;6J032U03Y94CJO6SU3"))
+                press(c == ';' ? VK_OEM_1 : static_cast<WPARAM>(c));
+        };
+        typeSentence();
+        const std::wstring original = L"我今天很忙晚點再回你";
+        if (store->text != original) throw std::runtime_error("unexpected preedit before AI");
+        const auto deadline = GetTickCount64() + 6500;
+        while (GetTickCount64() < deadline) {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            Sleep(5);
+        }
+        press(VK_RETURN);
+        auto committed = store->text;
+        if (committed.empty() || committed.back() != L'。')
+            throw std::runtime_error("AI punctuation did not reach the TSF commit");
+        committed.pop_back();
+        committed.erase(std::remove_if(committed.begin(), committed.end(),
+            [](wchar_t c) { return c == L'，' || c == L'、'; }), committed.end());
+        if (committed != original) throw std::runtime_error("AI punctuation changed original text");
+        typeSentence();
+        press(VK_ESCAPE);
+        const auto immediatelyAfterEscape = store->text;
+        const auto stale = GetTickCount64() + 400;
+        while (GetTickCount64() < stale) {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+            Sleep(5);
+        }
+        if (store->text != immediatelyAfterEscape) throw std::runtime_error("AI result reached a canceled composition");
+        check(service->Deactivate(), "deactivate");
+        check(document->Pop(TF_POPF_ALL), "pop");
+        check(manager->Deactivate(), "deactivate manager");
+        std::cout << "Background AI punctuation reached a native TSF commit; canceled composition stayed closed" << std::endl;
+        return 0;
+    }
     for (char c : std::string("SU3CL3")) press(c);
     if (store->text != L"你好") throw std::runtime_error("preedit");
     if (headless) {
