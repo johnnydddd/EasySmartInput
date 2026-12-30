@@ -12,6 +12,7 @@ class LangBarButton final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::ChainInterfaces<ITfLangBarItemButton, ITfLangBarItem>,
     ITfSource> {
     ComPtr<ITfLangBarItemSink> sink_;
+    DWORD status_ = 0;
     bool englishMode_ = false;
     std::function<void()> onToggleMode_;
     std::function<void()> onOpenSettings_;

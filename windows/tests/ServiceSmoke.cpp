@@ -1,5 +1,6 @@
 #include "KeyboardHost.h"
 #include "TextStore.h"
+#include "../resources/Resource.h"
 #include <shellapi.h>
 #include <winrt/base.h>
 #include <iostream>
@@ -78,19 +79,48 @@ int wmain(int argc, wchar_t** argv) try {
         attrEnum->Next(4, attrs, &attrCount);
         for (ULONG i = 0; i < attrCount; ++i) attrs[i]->Release();
         if (attrCount != 3) throw std::runtime_error("expected 3 display attributes");
-        // 驗證已註冊 DLL 內含品牌多解析度 Logo 與語言列圖示（取代系統「繁體」文字）
-        wchar_t dllPath[32768]{};
-        DWORD dllBytes = sizeof(dllPath);
-        if (RegGetValueW(HKEY_LOCAL_MACHINE,
-            L"Software\\Classes\\CLSID\\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\\InprocServer32",
-            nullptr, RRF_RT_REG_SZ, nullptr, dllPath, &dllBytes) == ERROR_SUCCESS) {
-            const UINT iconCount = ExtractIconExW(dllPath, -1, nullptr, nullptr, 0);
-            HICON brandIcon = nullptr;
-            if (iconCount < 3 || ExtractIconExW(dllPath, 0, &brandIcon, nullptr, 1) < 1 || !brandIcon) {
-                throw std::runtime_error("brand logo icon resource missing from TIP DLL");
+        // 驗證已註冊的 TSF 類別包含 Win11 系統匣與現代殼層支援，避免工作列與 Win+空格鍵退回顯示「繁體」
+        {
+            ComPtr<ITfCategoryMgr> categoryMgr;
+            check(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&categoryMgr)), "category manager");
+            ComPtr<IEnumGUID> catEnum;
+            check(categoryMgr->EnumCategoriesInItem(serviceId, &catEnum), "enum tip categories");
+            bool hasImmersive = false;
+            bool hasSystray = false;
+            GUID cat{};
+            while (catEnum->Next(1, &cat, nullptr) == S_OK) {
+                if (IsEqualGUID(cat, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT)) hasImmersive = true;
+                if (IsEqualGUID(cat, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT)) hasSystray = true;
             }
-            DestroyIcon(brandIcon);
+            if (!hasImmersive || !hasSystray) {
+                throw std::runtime_error("missing Win11 IMMERSIVESUPPORT or SYSTRAYSUPPORT TSF category");
+            }
         }
+        // 驗證登錄檔中的 TSF LanguageProfile IconFile 與 IconIndex 指向品牌多解析度 Logo
+        wchar_t iconFile[32768]{};
+        DWORD iconFileBytes = sizeof(iconFile);
+        DWORD iconIndex = 0;
+        DWORD iconIndexBytes = sizeof(iconIndex);
+        constexpr wchar_t kProfileKey[] =
+            L"SOFTWARE\\Microsoft\\CTF\\TIP\\{27591ACA-8FF0-45F5-9633-26E9910BAF83}"
+            L"\\LanguageProfile\\0x00000404\\{AEB6AD0C-65D3-4313-B8A4-4B8FC764280E}";
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, kProfileKey, L"IconFile", RRF_RT_REG_SZ,
+                         nullptr, iconFile, &iconFileBytes) != ERROR_SUCCESS || !iconFile[0]) {
+            throw std::runtime_error("TSF LanguageProfile IconFile missing from registry");
+        }
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, kProfileKey, L"IconIndex", RRF_RT_REG_DWORD,
+                         nullptr, &iconIndex, &iconIndexBytes) != ERROR_SUCCESS ||
+            iconIndex != static_cast<DWORD>(static_cast<INT>(-IDI_PROFILE_ICON))) {
+            throw std::runtime_error("TSF LanguageProfile IconIndex mismatch");
+        }
+        const UINT iconCount = ExtractIconExW(iconFile, -1, nullptr, nullptr, 0);
+        HICON brandIcon = nullptr;
+        if (iconCount < 3 ||
+            ExtractIconExW(iconFile, static_cast<int>(iconIndex), &brandIcon, nullptr, 1) < 1 || !brandIcon) {
+            throw std::runtime_error("brand logo icon resource missing from registered IconFile");
+        }
+        DestroyIcon(brandIcon);
         ComPtr<ITfClientId> ids;
         check(manager.As(&ids), "client identifiers");
         TfClientId tip{};

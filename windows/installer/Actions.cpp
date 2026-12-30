@@ -1,4 +1,5 @@
 #include "../tsf/Service.h"
+#include "../resources/Resource.h"
 #include <aclapi.h>
 #include <msi.h>
 #include <msiquery.h>
@@ -107,6 +108,18 @@ UINT profile(MSIHANDLE install, bool add) noexcept {
         if (SUCCEEDED(result))
             result = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                                       IID_PPV_ARGS(&categories));
+        // Windows 10/11 現代輸入指示器、Win + 空格鍵切換清單與 UWP/WinUI 3 沙盒支援所需之完整 TSF 類別。
+        // 缺少 IMMERSIVESUPPORT 與 SYSTRAYSUPPORT 時，系統會退回顯示「繁體」文字並忽略品牌 Logo。
+        const GUID supportCategories[] = {
+            GUID_TFCAT_TIP_KEYBOARD,
+            GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
+            GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+            GUID_TFCAT_TIPCAP_SECUREMODE,
+            GUID_TFCAT_TIPCAP_COMLESS,
+            GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
+            GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+            GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+        };
         if (SUCCEEDED(result) && add) {
             wchar_t icon[32768]{};
             DWORD length = ARRAYSIZE(icon);
@@ -116,21 +129,23 @@ UINT profile(MSIHANDLE install, bool add) noexcept {
                 grantAppContainerReadExecute(install, std::filesystem::path(icon).parent_path());
             }
             constexpr wchar_t name[] = L"EasySmartInput";
-            // 圖示索引 0 指向嵌入 DLL 的品牌多解析度 Logo，取代系統預設的「繁體」文字
+            // 依微軟 SampleIME 規範傳入負數資源 ID（-IDI_PROFILE_ICON），明確指向嵌入 DLL 的品牌多解析度 Logo
+            const ULONG iconIndex = static_cast<ULONG>(static_cast<INT>(-IDI_PROFILE_ICON));
             if (SUCCEEDED(result))
                 result = profiles->RegisterProfile(serviceId, language, profileId, name,
-                    ARRAYSIZE(name) - 1, icon, length, 0, nullptr, 0, TRUE, 0);
-            if (SUCCEEDED(result))
-                result = categories->RegisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
-            if (SUCCEEDED(result))
-                result = categories->RegisterCategory(serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
+                    ARRAYSIZE(name) - 1, icon, length, iconIndex, nullptr, 0, TRUE, 0);
+            for (const GUID& category : supportCategories) {
+                if (FAILED(result)) break;
+                result = categories->RegisterCategory(serviceId, category, serviceId);
+            }
         } else if (SUCCEEDED(result)) {
-            const auto displayAttr = categories->UnregisterCategory(
-                serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
-            const auto category = categories->UnregisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
+            HRESULT categoryFailure = S_OK;
+            for (size_t i = ARRAYSIZE(supportCategories); i-- > 0;) {
+                const HRESULT hr = categories->UnregisterCategory(serviceId, supportCategories[i], serviceId);
+                if (SUCCEEDED(categoryFailure) && FAILED(hr)) categoryFailure = hr;
+            }
             result = profiles->UnregisterProfile(serviceId, language, profileId, 0);
-            if (SUCCEEDED(result) && FAILED(category)) result = category;
-            if (SUCCEEDED(result) && FAILED(displayAttr)) result = displayAttr;
+            if (SUCCEEDED(result) && FAILED(categoryFailure)) result = categoryFailure;
         }
         logResult(install, add ? L"Register TSF profile" : L"Remove TSF profile", result);
         return SUCCEEDED(result) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;

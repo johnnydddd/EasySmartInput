@@ -24,7 +24,7 @@ void LangBarButton::setEnglishMode(bool english) noexcept {
 HRESULT STDMETHODCALLTYPE LangBarButton::GetInfo(TF_LANGBARITEMINFO* info) noexcept {
     if (!info) return E_POINTER;
     info->clsidService = serviceId;
-    info->guidItem = langBarItemGuid;
+    info->guidItem = langBarInputModeGuid;
     info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
     info->ulSort = 0;
     wcscpy_s(info->szDescription, L"EasySmartInput 中英模式");
@@ -33,12 +33,17 @@ HRESULT STDMETHODCALLTYPE LangBarButton::GetInfo(TF_LANGBARITEMINFO* info) noexc
 
 HRESULT STDMETHODCALLTYPE LangBarButton::GetStatus(DWORD* status) noexcept {
     if (!status) return E_POINTER;
-    *status = 0;
+    *status = status_;
     return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE LangBarButton::Show(BOOL) noexcept {
-    return E_NOTIMPL;
+HRESULT STDMETHODCALLTYPE LangBarButton::Show(BOOL show) noexcept {
+    const DWORD updated = show ? (status_ & ~TF_LBI_STATUS_HIDDEN) : (status_ | TF_LBI_STATUS_HIDDEN);
+    if (updated != status_) {
+        status_ = updated;
+        if (sink_) sink_->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
+    }
+    return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE LangBarButton::GetTooltipString(BSTR* tooltip) noexcept {

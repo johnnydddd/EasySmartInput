@@ -1,4 +1,5 @@
 #include "Service.h"
+#include "../resources/Resource.h"
 #include <atomic>
 #include <string>
 
@@ -56,18 +57,29 @@ static HRESULT registerService(bool install) {
     if (FAILED(hr)) return hr;
     hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&categories));
     if (FAILED(hr)) return hr;
+    const GUID supportCategories[] = {
+        GUID_TFCAT_TIP_KEYBOARD,
+        GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
+        GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+        GUID_TFCAT_TIPCAP_SECUREMODE,
+        GUID_TFCAT_TIPCAP_COMLESS,
+        GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
+        GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+        GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+    };
     wchar_t guid[39]{};
     StringFromGUID2(serviceId, guid, 39);
     const std::wstring key = std::wstring(L"Software\\Classes\\CLSID\\") + guid;
     if (!install) {
-        const HRESULT displayAttr = categories->UnregisterCategory(
-            serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
-        const HRESULT category = categories->UnregisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
+        HRESULT categoryFailure = S_OK;
+        for (size_t i = ARRAYSIZE(supportCategories); i-- > 0;) {
+            const HRESULT catHr = categories->UnregisterCategory(serviceId, supportCategories[i], serviceId);
+            if (SUCCEEDED(categoryFailure) && FAILED(catHr)) categoryFailure = catHr;
+        }
         const HRESULT profile = profiles->Unregister(serviceId);
         const auto removed = RegDeleteTreeW(HKEY_LOCAL_MACHINE, key.c_str());
         if (removed != ERROR_SUCCESS && removed != ERROR_FILE_NOT_FOUND) return HRESULT_FROM_WIN32(removed);
-        if (FAILED(profile)) return profile;
-        return FAILED(category) ? category : displayAttr;
+        return FAILED(profile) ? profile : categoryFailure;
     }
     const auto file = modulePath().wstring();
     const auto server = key + L"\\InprocServer32";
@@ -80,11 +92,14 @@ static HRESULT registerService(bool install) {
                              apartment, sizeof(apartment));
     hr = HRESULT_FROM_WIN32(status);
     if (SUCCEEDED(hr)) hr = profiles->Register(serviceId);
-    // 圖示索引 0 指向 Tip.rc 中最小資源 ID (IDI_PROFILE_ICON) 的品牌多解析度 Logo
+    // 依微軟 SampleIME 規範傳入負數資源 ID（-IDI_PROFILE_ICON），明確指向品牌多解析度 Logo
+    const ULONG iconIndex = static_cast<ULONG>(static_cast<INT>(-IDI_PROFILE_ICON));
     if (SUCCEEDED(hr)) hr = profiles->AddLanguageProfile(serviceId, language, profileId,
-        name, ARRAYSIZE(name) - 1, file.c_str(), static_cast<ULONG>(file.size()), 0);
-    if (SUCCEEDED(hr)) hr = categories->RegisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
-    if (SUCCEEDED(hr)) hr = categories->RegisterCategory(serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
+        name, ARRAYSIZE(name) - 1, file.c_str(), static_cast<ULONG>(file.size()), iconIndex);
+    for (const GUID& category : supportCategories) {
+        if (FAILED(hr)) break;
+        hr = categories->RegisterCategory(serviceId, category, serviceId);
+    }
     if (SUCCEEDED(hr)) hr = profiles->EnableLanguageProfile(serviceId, language, profileId, TRUE);
     if (FAILED(hr)) registerService(false);
     return hr;

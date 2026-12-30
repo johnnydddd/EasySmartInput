@@ -648,6 +648,7 @@ public:
                 [this]() { toggleModeNow(); },
                 [this]() { launchSettingsApp(); });
             if (button && SUCCEEDED(langBarMgr->AddItem(button.Get()))) {
+                button->Show(TRUE);
                 langBar_ = button;
             }
         }
