@@ -21,10 +21,13 @@ int main() {
     const InputScope ordinary[] = {IS_DEFAULT};
     const InputScope sensitive[] = {IS_DEFAULT, IS_PASSWORD};
     const InputScope privateField[] = {IS_PRIVATE};
-    assert(classifyScopes(nullptr, 0) == Field::Unknown);
+    const InputScope numericOnly[] = {IS_DIGITS};
+    // 無 InputScope 的一般視窗須視為可編輯（防止封鎖真實桌面應用程式）
+    assert(classifyScopes(nullptr, 0) == Field::Editable);
     assert(classifyScopes(ordinary, 1) == Field::Editable);
     assert(classifyScopes(sensitive, 2) == Field::Password);
     assert(classifyScopes(privateField, 1) == Field::Password);
+    assert(classifyScopes(numericOnly, 1) == Field::ReadOnly);
     InputGate gate;
     gate.focus(Field::Editable);
     int calls = 0;

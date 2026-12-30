@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force "$resources/dictionaries" | Out-Null
 rustc -Vv
 Write-Host "Windows SDK $env:WindowsSDKVersion"
 cargo test --locked --workspace
-$messages = cargo build --locked --release --target $target -p easysmartinput-ffi --message-format=json-render-diagnostics
+$messages = cargo build --locked --release --target $target -p easysmartinput-ffi -p easysmartinput-win-host --message-format=json-render-diagnostics
 $build = @($messages | ConvertFrom-Json | Where-Object {
     $_.reason -eq 'build-script-executed' -and $_.package_id -match 'easysmartinput-core'
 })

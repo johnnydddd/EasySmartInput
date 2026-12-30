@@ -1,5 +1,6 @@
 #include "KeyboardHost.h"
 #include "TextStore.h"
+#include <shellapi.h>
 #include <winrt/base.h>
 #include <iostream>
 #include <fstream>
@@ -67,6 +68,29 @@ int wmain(int argc, wchar_t** argv) try {
     if (headless) {
         check(manager.As(&host->source), "focus notifications");
         check(CoCreateInstance(serviceId, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&service)), "service");
+        // 驗證組字底線顯示屬性提供者可正常列舉 3 組屬性
+        ComPtr<ITfDisplayAttributeProvider> attrProvider;
+        check(service.As(&attrProvider), "display attribute provider");
+        ComPtr<IEnumTfDisplayAttributeInfo> attrEnum;
+        check(attrProvider->EnumDisplayAttributeInfo(&attrEnum), "enum display attributes");
+        ULONG attrCount = 0;
+        ITfDisplayAttributeInfo* attrs[4]{};
+        attrEnum->Next(4, attrs, &attrCount);
+        for (ULONG i = 0; i < attrCount; ++i) attrs[i]->Release();
+        if (attrCount != 3) throw std::runtime_error("expected 3 display attributes");
+        // 驗證已註冊 DLL 內含品牌多解析度 Logo 與語言列圖示（取代系統「繁體」文字）
+        wchar_t dllPath[32768]{};
+        DWORD dllBytes = sizeof(dllPath);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE,
+            L"Software\\Classes\\CLSID\\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\\InprocServer32",
+            nullptr, RRF_RT_REG_SZ, nullptr, dllPath, &dllBytes) == ERROR_SUCCESS) {
+            const UINT iconCount = ExtractIconExW(dllPath, -1, nullptr, nullptr, 0);
+            HICON brandIcon = nullptr;
+            if (iconCount < 3 || ExtractIconExW(dllPath, 0, &brandIcon, nullptr, 1) < 1 || !brandIcon) {
+                throw std::runtime_error("brand logo icon resource missing from TIP DLL");
+            }
+            DestroyIcon(brandIcon);
+        }
         ComPtr<ITfClientId> ids;
         check(manager.As(&ids), "client identifiers");
         TfClientId tip{};

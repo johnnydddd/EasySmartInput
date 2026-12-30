@@ -1,361 +1,538 @@
+#include "../resources/Resource.h"
 #include "../tsf/Engine.h"
+#include "ModelAndUpdate.h"
 #include <windows.h>
-#include <commctrl.h>
 #include <commdlg.h>
-#include <array>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <wrl.h>
+#include <WebView2.h>
+#include <filesystem>
 #include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace {
 using namespace esi;
-enum Control { Packs = 100, Punctuation, Emoji, Snippets, Rows, Save, Library,
-               Entries, Reading, Text, Upsert, Remove, Export, Import, Reload, NewEntry, LocalAi };
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
 
-class Settings {
+constexpr UINT kMsgPushTheme = WM_APP + 1;
+constexpr UINT kMsgPushAi = WM_APP + 2;
+
+bool isSystemDarkMode() noexcept {
+    DWORD light = 1;
+    DWORD size = sizeof(light);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS) {
+        return light == 0;
+    }
+    return false;
+}
+
+std::wstring formatAccentCssHex(bool dark) {
+    DWORD abgr = 0;
+    DWORD size = sizeof(abgr);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM",
+                     L"AccentColor", RRF_RT_REG_DWORD, nullptr, &abgr, &size) == ERROR_SUCCESS) {
+        wchar_t hex[16]{};
+        swprintf_s(hex, L"#%02x%02x%02x",
+                   static_cast<unsigned>(abgr & 0xFF),
+                   static_cast<unsigned>((abgr >> 8) & 0xFF),
+                   static_cast<unsigned>((abgr >> 16) & 0xFF));
+        return hex;
+    }
+    return dark ? L"#60cdff" : L"#0067c0";
+}
+
+bool applyMicaBackdrop(HWND window, bool dark) noexcept {
+    const BOOL darkValue = dark ? TRUE : FALSE;
+    (void)DwmSetWindowAttribute(window, 20, &darkValue, sizeof(darkValue));
+    // DWMWA_SYSTEMBACKDROP_TYPE (38): DWMSBT_MAINWINDOW (2 = Mica)
+    const DWORD mica = 2u;
+    return SUCCEEDED(DwmSetWindowAttribute(window, 38, &mica, sizeof(mica)));
+}
+
+std::wstring loadEmbeddedHtml() {
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_SETTINGS_HTML), RT_RCDATA);
+    if (!res) return {};
+    HGLOBAL loaded = LoadResource(nullptr, res);
+    if (!loaded) return {};
+    const DWORD bytes = SizeofResource(nullptr, res);
+    const auto* ptr = static_cast<const char*>(LockResource(loaded));
+    if (!ptr || !bytes) return {};
+    return std::wstring(winrt::to_hstring(std::string_view(ptr, bytes)));
+}
+
+std::wstring timestampBackupName() {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t buf[64]{};
+    swprintf_s(buf, L"EasySmartInput-%04u-%02u-%02u-%02u%02u%02u.json",
+               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    return buf;
+}
+
+class SettingsApp {
     std::filesystem::path resources_;
+    std::filesystem::path userDir_;
     Engine engine_;
+    settings::ModelAndUpdateManager aiAndUpdates_;
+    json::JsonArray domainsCatalog_;
     HWND window_ = nullptr;
-    HFONT font_ = nullptr;
-    UINT dpi_ = 96;
-    std::vector<UINT> packIds_;
-    std::vector<json::JsonObject> entries_;
+    ComPtr<ICoreWebView2Controller> controller_;
+    ComPtr<ICoreWebView2> webview_;
+    bool micaEnabled_ = false;
+    std::wstring version_ = L"0.5.24";
+    int build_ = 84;
 
-    HWND control(int id) const { return GetDlgItem(window_, id); }
-    int scale(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
-
-    HWND add(const wchar_t* kind, const wchar_t* title, DWORD style, int id,
-             int x, int y, int w, int h, DWORD extended = 0) {
-        auto handle = CreateWindowExW(extended, kind, title, WS_CHILD | WS_VISIBLE | style,
-            scale(x), scale(y), scale(w), scale(h), window_,
-            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-            GetModuleHandleW(nullptr), nullptr);
-        if (!handle) throw std::runtime_error("Cannot create settings control");
-        SendMessageW(handle, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-        return handle;
-    }
-
-    void label(const wchar_t* text, int x, int y, int width) {
-        add(L"STATIC", text, 0, 0, x, y, width, 24);
-    }
-
-    void button(const wchar_t* text, int id, int x, int y, int width) {
-        add(L"BUTTON", text, WS_TABSTOP | BS_PUSHBUTTON, id, x, y, width, 28);
-    }
-
-    void options(int id, std::initializer_list<const wchar_t*> choices, int x, int y, int width) {
-        auto combo = add(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, id, x, y, width, 200);
-        for (auto label : choices) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-        SendMessageW(combo, CB_SETCURSEL, 0, 0);
-    }
-
-    static std::wstring value(HWND handle) {
-        const int length = GetWindowTextLengthW(handle);
-        std::wstring text(static_cast<size_t>(length) + 1, L'\0');
-        text.resize(GetWindowTextW(handle, text.data(), length + 1));
-        return text;
-    }
-
-    size_t selected(int id, UINT message) const {
-        return static_cast<size_t>(SendMessageW(control(id), message, 0, 0));
-    }
-
-    void create() {
-        dpi_ = GetDpiForWindow(window_);
-        if (!dpi_) dpi_ = 96;
-        font_ = CreateFontW(-scale(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH,
-            L"Microsoft JhengHei UI");
-        label(L"專業詞庫", 16, 16, 240);
-        auto packs = add(WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
-                         Packs, 16, 42, 242, 292, WS_EX_CLIENTEDGE);
-        ListView_SetExtendedListViewStyle(packs, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
-        wchar_t name[] = L"詞庫";
-        LVCOLUMNW column{LVCF_WIDTH | LVCF_TEXT, 0, scale(214), name};
-        ListView_InsertColumn(packs, 0, &column);
-        label(L"標點", 16, 350, 55);
-        options(Punctuation, {L"半形", L"全形", L"智慧"}, 75, 345, 183);
-        label(L"每欄候選", 16, 382, 80);
-        options(Rows, {L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"10", L"11", L"12"},
-                110, 378, 148);
-        add(L"BUTTON", L"Emoji 候選", WS_TABSTOP | BS_AUTOCHECKBOX, Emoji, 16, 411, 112, 24);
-        add(L"BUTTON", L"啟用快捷片語", WS_TABSTOP | BS_AUTOCHECKBOX, Snippets, 128, 411, 132, 24);
-        button(L"儲存設定", Save, 16, 446, 112);
-        button(L"重新載入", Reload, 146, 446, 112);
-
-        label(L"個人資料", 278, 16, 325);
-        options(Library, {L"快捷片語", L"個人中文詞庫", L"已置頂候選"}, 278, 42, 331);
-        add(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-            Entries, 278, 75, 331, 221, WS_EX_CLIENTEDGE);
-        label(L"代號／注音讀音", 278, 305, 160);
-        add(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, Reading, 278, 328, 331, 24, WS_EX_CLIENTEDGE);
-        label(L"文字", 278, 360, 160);
-        add(L"EDIT", L"", WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL,
-            Text, 278, 382, 331, 57, WS_EX_CLIENTEDGE);
-        button(L"新增／更新", Upsert, 278, 446, 104);
-        button(L"移除", Remove, 390, 446, 92);
-        add(L"BUTTON", L"啟用本機 AI", WS_TABSTOP | BS_AUTOCHECKBOX, LocalAi, 16, 489, 115, 24);
-        button(L"新增一筆", NewEntry, 146, 486, 112);
-        button(L"匯出備份", Export, 278, 489, 155);
-        button(L"還原備份", Import, 453, 489, 156);
-        loadCatalog();
-        reload();
-    }
-
-    void loadCatalog() {
+    void loadCatalogAndVersion() {
         std::ifstream file(resources_ / L"dictionaries" / L"domains.json", std::ios::binary);
         if (!file) throw std::runtime_error("Missing domain catalog");
         const std::string bytes((std::istreambuf_iterator<char>(file)), {});
-        for (auto entry : json::JsonArray::Parse(winrt::to_hstring(bytes))) {
-            const auto pack = entry.GetObject();
-            const UINT id = static_cast<UINT>(pack.GetNamedNumber(L"id"));
-            if (id >= 21) continue;
-            std::wstring label(pack.GetNamedString(L"name"));
-            LVITEMW row{};
-            row.mask = LVIF_TEXT;
-            row.iItem = static_cast<int>(packIds_.size());
-            row.pszText = label.data();
-            if (ListView_InsertItem(control(Packs), &row) < 0) throw std::runtime_error("Cannot display domain");
-            packIds_.push_back(id);
+        domainsCatalog_ = json::JsonArray::Parse(winrt::to_hstring(bytes));
+
+        // 嘗試從 PE 版本資源讀取版本與組建號
+        std::wstring exePath(32768, L'\0');
+        const DWORD len = GetModuleFileNameW(nullptr, exePath.data(), static_cast<DWORD>(exePath.size()));
+        if (len && len < exePath.size()) {
+            exePath.resize(len);
+            DWORD handle = 0;
+            const DWORD size = GetFileVersionInfoSizeW(exePath.c_str(), &handle);
+            if (size) {
+                std::vector<unsigned char> ver(size);
+                if (GetFileVersionInfoW(exePath.c_str(), 0, size, ver.data())) {
+                    VS_FIXEDFILEINFO* fixed = nullptr;
+                    UINT fixedLen = 0;
+                    if (VerQueryValueW(ver.data(), L"\\", reinterpret_cast<void**>(&fixed), &fixedLen) && fixed) {
+                        version_ = std::to_wstring(HIWORD(fixed->dwProductVersionMS)) + L"." +
+                                   std::to_wstring(LOWORD(fixed->dwProductVersionMS)) + L"." +
+                                   std::to_wstring(HIWORD(fixed->dwProductVersionLS));
+                        build_ = LOWORD(fixed->dwProductVersionLS);
+                    }
+                }
+            }
         }
     }
 
-    void reload() {
+    json::JsonObject buildFullState() {
         const auto settings = engine_.checked(event(L"get_settings"));
-        const auto prefs = settings.GetNamedObject(L"preferences");
-        std::array<bool, 64> enabled{};
-        for (auto entry : settings.GetNamedArray(L"active_domains")) {
-            const auto id = static_cast<size_t>(entry.GetNumber());
-            if (id < enabled.size()) enabled[id] = true;
+        json::JsonObject state;
+        state.SetNamedValue(L"version", json::JsonValue::CreateStringValue(version_));
+        state.SetNamedValue(L"build", json::JsonValue::CreateNumberValue(build_));
+        state.SetNamedValue(L"preferences", settings.GetNamedObject(L"preferences"));
+        state.SetNamedValue(L"active_domains", settings.GetNamedArray(L"active_domains"));
+        state.SetNamedValue(L"domains_catalog", domainsCatalog_);
+        state.SetNamedValue(L"snippets", settings.GetNamedArray(L"snippets"));
+        state.SetNamedValue(L"user_phrases", settings.GetNamedArray(L"user_phrases"));
+        state.SetNamedValue(L"english_terms", settings.GetNamedArray(L"english_terms"));
+        state.SetNamedValue(L"pinned_candidates", settings.GetNamedArray(L"pinned_candidates"));
+        state.SetNamedValue(L"ai", aiAndUpdates_.statusJson());
+        if (isValue(settings, L"error", json::JsonValueType::String)) {
+            state.SetNamedValue(L"error", settings.GetNamedValue(L"error"));
         }
-        for (size_t row = 0; row < packIds_.size(); ++row)
-            ListView_SetCheckState(control(Packs), static_cast<int>(row), enabled[packIds_[row]]);
-        const auto punctuation = prefs.GetNamedString(L"punctuation_width");
-        SendMessageW(control(Punctuation), CB_SETCURSEL, punctuation == L"half" ? 0 : punctuation == L"full" ? 1 : 2, 0);
-        SendMessageW(control(Rows), CB_SETCURSEL, static_cast<WPARAM>(prefs.GetNamedNumber(L"candidate_page_size")) - 3, 0);
-        CheckDlgButton(window_, Emoji, prefs.GetNamedBoolean(L"emoji_enabled") ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(window_, Snippets, prefs.GetNamedBoolean(L"snippets_enabled") ? BST_CHECKED : BST_UNCHECKED);
-        CheckDlgButton(window_, LocalAi, prefs.GetNamedBoolean(L"ai_candidate_ranking_enabled") ? BST_CHECKED : BST_UNCHECKED);
-        loadEntries(settings);
+        return state;
     }
 
-    void loadEntries(const json::JsonObject& settings) {
-        const auto mode = selected(Library, CB_GETCURSEL);
-        const auto listKey = mode == 0 ? L"snippets" : mode == 1 ? L"user_phrases" : L"pinned_candidates";
-        auto list = control(Entries);
-        SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        entries_.clear();
-        for (auto entry : settings.GetNamedArray(listKey)) {
-            auto item = entry.GetObject();
-            const auto name = item.GetNamedString(mode == 0 ? L"trigger" : L"text");
-            const auto reading = item.GetNamedString(mode == 0 ? L"expansion" : L"reading");
-            const std::wstring title = std::wstring(name) + L"  ·  " + std::wstring(reading);
-            SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title.c_str()));
-            entries_.push_back(item);
-        }
-        EnableWindow(control(Upsert), mode != 2);
-        EnableWindow(control(NewEntry), mode != 2);
-        SendMessageW(control(Reading), EM_SETREADONLY, mode == 2, 0);
-        SendMessageW(control(Text), EM_SETREADONLY, mode == 2, 0);
-        SetWindowTextW(control(Reading), L"");
-        SetWindowTextW(control(Text), L"");
-        EnableWindow(control(Remove), FALSE);
-    }
-
-    void save() {
-        auto update = event(L"update_typing_preferences");
-        uint32_t mask = 0;
-        for (size_t row = 0; row < packIds_.size(); ++row)
-            if (ListView_GetCheckState(control(Packs), static_cast<int>(row))) mask |= 1u << packIds_[row];
-        constexpr const wchar_t* punctuation[] = {L"half", L"full", L"smart"};
-        update.SetNamedValue(L"domains", json::JsonValue::CreateNumberValue(mask));
-        update.SetNamedValue(L"punctuation_width", json::JsonValue::CreateStringValue(
-            punctuation[std::min<size_t>(selected(Punctuation, CB_GETCURSEL), 2)]));
-        update.SetNamedValue(L"candidate_page_size", json::JsonValue::CreateNumberValue(
-            std::min<size_t>(selected(Rows, CB_GETCURSEL), 9) + 3));
-        for (const auto& field : {std::pair{Emoji, L"emoji_enabled"}, std::pair{Snippets, L"snippets_enabled"},
-                                  std::pair{LocalAi, L"ai_candidate_ranking_enabled"}})
-            update.SetNamedValue(field.second, json::JsonValue::CreateBooleanValue(
-                IsDlgButtonChecked(window_, field.first) == BST_CHECKED));
-        persist(update);
-        std::error_code error;
-        const bool hasModel = std::filesystem::is_regular_file(
-            userDirectory() / L"Models" / L"ckip-onnx-v1" / L"model.onnx", error);
-        notify(IsDlgButtonChecked(window_, LocalAi) == BST_CHECKED && !hasModel ?
-            L"設定已儲存。安裝 ONNX 模型後就能使用本機 AI。" : L"設定已儲存，從下次組字生效。");
-    }
-
-    void persist(const json::JsonObject& update) {
-        engine_.checked(update);
+    void persist(const json::JsonObject& op) {
+        engine_.checked(op);
         engine_.checked(event(L"flush_user_data"));
     }
 
-    void selectEntry() {
-        const auto index = selected(Entries, LB_GETCURSEL);
-        if (index >= entries_.size()) return;
-        const auto mode = selected(Library, CB_GETCURSEL);
-        const auto& item = entries_[index];
-        SetWindowTextW(control(Reading), item.GetNamedString(mode == 0 ? L"trigger" : L"reading").c_str());
-        SetWindowTextW(control(Text), item.GetNamedString(mode == 0 ? L"expansion" : L"text").c_str());
-        EnableWindow(control(Remove), TRUE);
+    void pushEvent(const wchar_t* name, const json::JsonObject& payload) {
+        if (!webview_) return;
+        json::JsonObject msg;
+        msg.SetNamedValue(L"event", json::JsonValue::CreateStringValue(name));
+        msg.SetNamedValue(L"payload", payload);
+        webview_->PostWebMessageAsJson(msg.Stringify().c_str());
     }
 
-    void editEntry(bool remove) {
-        const auto mode = selected(Library, CB_GETCURSEL);
-        const auto index = selected(Entries, LB_GETCURSEL);
-        if ((remove || mode == 2) && index >= entries_.size()) return;
-        auto update = event(mode == 0 ? (remove ? L"remove_snippet" : L"upsert_snippet") :
-            mode == 2 ? L"set_pinned_candidate" : remove ? L"remove_user_phrase" :
-                       index < entries_.size() ? L"replace_user_phrase" : L"upsert_user_phrase");
-        if (mode == 0) {
-            const auto trigger = remove ? entries_[index].GetNamedString(L"trigger") : winrt::hstring(value(control(Reading)));
-            update.SetNamedValue(L"trigger", json::JsonValue::CreateStringValue(trigger));
-            if (!remove) update.SetNamedValue(L"expansion", json::JsonValue::CreateStringValue(value(control(Text))));
-        } else if (mode == 1 && remove) {
-            update.SetNamedValue(L"reading", entries_[index].GetNamedValue(L"reading"));
-            update.SetNamedValue(L"text", entries_[index].GetNamedValue(L"text"));
-        } else {
-            if (mode == 2) {
-                update.SetNamedValue(L"pinned", json::JsonValue::CreateBooleanValue(false));
-                update.SetNamedValue(L"reading", entries_[index].GetNamedValue(L"reading"));
-                update.SetNamedValue(L"text", entries_[index].GetNamedValue(L"text"));
-            } else {
-                if (index < entries_.size()) update.SetNamedValue(L"previous", entries_[index]);
-                update.SetNamedValue(L"reading", json::JsonValue::CreateStringValue(value(control(Reading))));
-                update.SetNamedValue(L"text", json::JsonValue::CreateStringValue(value(control(Text))));
-            }
-        }
-        persist(update);
-        loadEntries(engine_.checked(event(L"get_settings")));
+    void pushTheme() {
+        const bool dark = isSystemDarkMode();
+        micaEnabled_ = applyMicaBackdrop(window_, dark);
+        json::JsonObject payload;
+        payload.SetNamedValue(L"dark", json::JsonValue::CreateBooleanValue(dark));
+        payload.SetNamedValue(L"mica", json::JsonValue::CreateBooleanValue(micaEnabled_));
+        payload.SetNamedValue(L"accent", json::JsonValue::CreateStringValue(formatAccentCssHex(dark)));
+        pushEvent(L"theme", payload);
     }
 
-    void backup(bool restore) {
+    std::wstring pickFileDialog(bool save, const wchar_t* filter, const wchar_t* defExt, const std::wstring& defaultName = {}) {
         wchar_t file[4096]{};
+        if (!defaultName.empty()) wcscpy_s(file, defaultName.c_str());
         OPENFILENAMEW dialog{};
         dialog.lStructSize = sizeof(dialog);
         dialog.hwndOwner = window_;
-        dialog.lpstrFilter = L"JSON 備份\0*.json\0";
+        dialog.lpstrFilter = filter;
         dialog.lpstrFile = file;
         dialog.nMaxFile = ARRAYSIZE(file);
-        dialog.lpstrDefExt = L"json";
+        dialog.lpstrDefExt = defExt;
         dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_NODEREFERENCELINKS |
-            (restore ? OFN_FILEMUSTEXIST : 0);
-        if (!(restore ? GetOpenFileNameW(&dialog) : GetSaveFileNameW(&dialog))) {
-            if (CommDlgExtendedError()) throw std::runtime_error("Cannot open file dialog");
-            return;
-        }
-        if (restore && MessageBoxW(window_, L"備份會取代目前的偏好、個人詞庫與學習資料。要繼續嗎？",
-                L"還原備份", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return;
-        auto update = event(restore ? L"import_backup" : L"export_backup");
-        update.SetNamedValue(L"path", json::JsonValue::CreateStringValue(file));
-        persist(update);
-        if (restore) reload();
-        notify(restore ? L"備份已還原。" : L"備份已匯出。");
+            (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+        const BOOL ok = save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
+        if (!ok) return {};
+        return file;
     }
 
-    void notify(const wchar_t* message) {
-        MessageBoxW(window_, message, L"EasySmartInput 設定", MB_OK);
+    json::JsonValue dispatchRpc(const std::wstring& method, const json::JsonObject& params) {
+        if (method == L"get_state") return buildFullState();
+
+        if (method == L"update_preferences") {
+            const auto prefs = params.GetNamedObject(L"preferences");
+            auto op = event(L"update_preferences");
+            op.SetNamedValue(L"preferences", prefs);
+            persist(op);
+            if (isValue(prefs, L"ai_execution_provider", json::JsonValueType::String)) {
+                aiAndUpdates_.syncProviderPreference(std::wstring(prefs.GetNamedString(L"ai_execution_provider")));
+            }
+            return buildFullState();
+        }
+        if (method == L"upsert_snippet") {
+            auto op = event(L"upsert_snippet");
+            op.SetNamedValue(L"trigger", params.GetNamedValue(L"trigger"));
+            op.SetNamedValue(L"expansion", params.GetNamedValue(L"expansion"));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"remove_snippet") {
+            auto op = event(L"remove_snippet");
+            op.SetNamedValue(L"trigger", params.GetNamedValue(L"trigger"));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"validate_user_phrase") {
+            auto op = event(L"validate_user_phrase");
+            op.SetNamedValue(L"reading", params.GetNamedValue(L"reading"));
+            op.SetNamedValue(L"text", params.GetNamedValue(L"text"));
+            const auto reply = engine_.send(op);
+            json::JsonObject out;
+            out.SetNamedValue(L"error", isValue(reply, L"error", json::JsonValueType::String)
+                ? reply.GetNamedValue(L"error") : json::JsonValue::CreateNullValue());
+            return out;
+        }
+        if (method == L"upsert_user_phrase" || method == L"replace_user_phrase") {
+            auto op = event(method.c_str());
+            op.SetNamedValue(L"reading", params.GetNamedValue(L"reading"));
+            op.SetNamedValue(L"text", params.GetNamedValue(L"text"));
+            if (method == L"replace_user_phrase" && params.HasKey(L"previous")) {
+                op.SetNamedValue(L"previous", params.GetNamedValue(L"previous"));
+            }
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"remove_user_phrase") {
+            auto op = event(L"remove_user_phrase");
+            op.SetNamedValue(L"reading", params.GetNamedValue(L"reading"));
+            op.SetNamedValue(L"text", params.GetNamedValue(L"text"));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"add_english_term" || method == L"remove_english_term") {
+            auto op = event(method.c_str());
+            op.SetNamedValue(L"term", params.GetNamedValue(L"term"));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"unpin_candidate") {
+            auto op = event(L"set_pinned_candidate");
+            op.SetNamedValue(L"reading", params.GetNamedValue(L"reading"));
+            op.SetNamedValue(L"text", params.GetNamedValue(L"text"));
+            op.SetNamedValue(L"pinned", json::JsonValue::CreateBooleanValue(false));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"export_backup") {
+            const auto path = pickFileDialog(true, L"JSON 備份\0*.json\0", L"json", timestampBackupName());
+            json::JsonObject out;
+            if (path.empty()) {
+                out.SetNamedValue(L"cancelled", json::JsonValue::CreateBooleanValue(true));
+                return out;
+            }
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+            auto op = event(L"export_backup");
+            op.SetNamedValue(L"path", json::JsonValue::CreateStringValue(path));
+            persist(op);
+            out.SetNamedValue(L"path", json::JsonValue::CreateStringValue(path));
+            return out;
+        }
+        if (method == L"pick_and_preview_backup") {
+            const auto path = pickFileDialog(false, L"JSON 備份\0*.json\0", L"json");
+            if (path.empty()) return json::JsonValue::CreateNullValue();
+            std::ifstream f(path, std::ios::binary);
+            if (!f) throw winrt::hresult_error(E_FAIL, L"無法讀取備份檔案");
+            const std::string raw((std::istreambuf_iterator<char>(f)), {});
+            const auto doc = json::JsonObject::Parse(winrt::to_hstring(raw));
+            if (doc.GetNamedString(L"format") != L"EasySmartInputBackup") {
+                throw winrt::hresult_error(E_FAIL, L"不是有效的 EasySmartInput 備份檔案");
+            }
+            auto countArr = [&](const wchar_t* k) -> double {
+                return isValue(doc, k, json::JsonValueType::Array) ? static_cast<double>(doc.GetNamedArray(k).Size()) : 0.0;
+            };
+            json::JsonObject preview;
+            preview.SetNamedValue(L"path", json::JsonValue::CreateStringValue(path));
+            preview.SetNamedValue(L"user_phrases", json::JsonValue::CreateNumberValue(countArr(L"user_phrases")));
+            preview.SetNamedValue(L"english_terms", json::JsonValue::CreateNumberValue(countArr(L"english_terms")));
+            preview.SetNamedValue(L"snippets", json::JsonValue::CreateNumberValue(countArr(L"snippets")));
+            preview.SetNamedValue(L"pinned_candidates", json::JsonValue::CreateNumberValue(countArr(L"pinned_candidates")));
+            return preview;
+        }
+        if (method == L"confirm_import_backup") {
+            auto op = event(L"import_backup");
+            op.SetNamedValue(L"path", params.GetNamedValue(L"path"));
+            persist(op);
+            return buildFullState();
+        }
+        if (method == L"download_ai_model") {
+            aiAndUpdates_.startDownload(params.GetNamedString(L"tier") == L"advanced");
+            return buildFullState();
+        }
+        if (method == L"import_ai_model") {
+            const auto path = pickFileDialog(false, L"ONNX 模型壓縮檔\0*.zip\0", L"zip");
+            if (!path.empty()) {
+                std::wstring err;
+                if (!aiAndUpdates_.importLocalArchive(params.GetNamedString(L"tier") == L"advanced", path, err)) {
+                    throw winrt::hresult_error(E_FAIL, err);
+                }
+            }
+            return buildFullState();
+        }
+        if (method == L"cancel_ai_download") {
+            aiAndUpdates_.cancelDownload(params.GetNamedString(L"tier") == L"advanced");
+            return buildFullState();
+        }
+        if (method == L"remove_ai_model") {
+            std::wstring err;
+            if (!aiAndUpdates_.removeModel(params.GetNamedString(L"tier") == L"advanced", err)) {
+                throw winrt::hresult_error(E_FAIL, err);
+            }
+            return buildFullState();
+        }
+        if (method == L"check_update") {
+            return settings::ModelAndUpdateManager::checkLatestRelease(version_);
+        }
+        if (method == L"open_external_url") {
+            const std::wstring url(params.GetNamedString(L"url"));
+            // 僅允許安全開啟 GitHub HTTPS 連結，防止任意命令執行
+            if (url.rfind(L"https://github.com/", 0) == 0) {
+                ShellExecuteW(window_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            return json::JsonValue::CreateNullValue();
+        }
+        throw winrt::hresult_error(E_INVALIDARG, L"未知的設定指令");
+    }
+
+    void handleWebMessage(const wchar_t* jsonText) {
+        if (!webview_ || !jsonText) return;
+        json::JsonObject reply;
+        double id = 0;
+        try {
+            const auto req = json::JsonObject::Parse(jsonText);
+            id = req.GetNamedNumber(L"id");
+            const std::wstring method(req.GetNamedString(L"method"));
+            const auto params = isValue(req, L"params", json::JsonValueType::Object)
+                ? req.GetNamedObject(L"params") : json::JsonObject();
+            reply.SetNamedValue(L"id", json::JsonValue::CreateNumberValue(id));
+            reply.SetNamedValue(L"ok", json::JsonValue::CreateBooleanValue(true));
+            reply.SetNamedValue(L"result", dispatchRpc(method, params));
+        } catch (const winrt::hresult_error& error) {
+            reply.SetNamedValue(L"id", json::JsonValue::CreateNumberValue(id));
+            reply.SetNamedValue(L"ok", json::JsonValue::CreateBooleanValue(false));
+            reply.SetNamedValue(L"error", json::JsonValue::CreateStringValue(error.message()));
+        } catch (...) {
+            reply.SetNamedValue(L"id", json::JsonValue::CreateNumberValue(id));
+            reply.SetNamedValue(L"ok", json::JsonValue::CreateBooleanValue(false));
+            reply.SetNamedValue(L"error", json::JsonValue::CreateStringValue(L"操作失敗，請稍後再試。"));
+        }
+        webview_->PostWebMessageAsJson(reply.Stringify().c_str());
+    }
+
+    void initWebView() {
+        const auto dataDir = userDir_ / L"WebView2";
+        CreateCoreWebView2EnvironmentWithOptions(
+            nullptr, dataDir.c_str(), nullptr,
+            Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+                [this](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
+                    if (FAILED(result) || !env) {
+                        MessageBoxW(window_, L"無法初始化 Microsoft Edge WebView2 執行階段。",
+                                    L"EasySmartInput 設定", MB_ICONERROR);
+                        DestroyWindow(window_);
+                        return result;
+                    }
+                    return env->CreateCoreWebView2Controller(
+                        window_,
+                        Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                            [this](HRESULT hr, ICoreWebView2Controller* controller) -> HRESULT {
+                                if (FAILED(hr) || !controller) return hr;
+                                controller_ = controller;
+                                controller_->get_CoreWebView2(&webview_);
+                                ComPtr<ICoreWebView2Controller2> ctrl2;
+                                if (SUCCEEDED(controller_.As(&ctrl2)) && ctrl2) {
+                                    // 設為透明底以透出 Windows 11 Mica 雲母材質
+                                    COREWEBVIEW2_COLOR transparent{0, 0, 0, 0};
+                                    ctrl2->put_DefaultBackgroundColor(transparent);
+                                }
+                                ComPtr<ICoreWebView2Settings> settings;
+                                if (webview_ && SUCCEEDED(webview_->get_Settings(&settings)) && settings) {
+                                    settings->put_AreDefaultContextMenusEnabled(FALSE);
+                                    settings->put_IsStatusBarEnabled(FALSE);
+                                    settings->put_IsZoomControlEnabled(FALSE);
+                                    settings->put_AreDevToolsEnabled(FALSE);
+                                }
+                                resizeWebView();
+                                EventRegistrationToken token{};
+                                webview_->add_WebMessageReceived(
+                                    Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                                        [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                            LPWSTR msg = nullptr;
+                                            if (SUCCEEDED(args->get_WebMessageAsJson(&msg)) && msg) {
+                                                // WebMessageAsJson 包了一層字串時先解開
+                                                try {
+                                                    const auto val = json::JsonValue::Parse(msg);
+                                                    const std::wstring text = val.ValueType() == json::JsonValueType::String
+                                                        ? std::wstring(val.GetString()) : std::wstring(msg);
+                                                    handleWebMessage(text.c_str());
+                                                } catch (...) {
+                                                    handleWebMessage(msg);
+                                                }
+                                                CoTaskMemFree(msg);
+                                            }
+                                            return S_OK;
+                                        }).Get(), &token);
+                                webview_->add_NavigationCompleted(
+                                    Callback<ICoreWebView2NavigationCompletedEventHandler>(
+                                        [this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                                            pushTheme();
+                                            return S_OK;
+                                        }).Get(), &token);
+                                const auto html = loadEmbeddedHtml();
+                                if (!html.empty()) webview_->NavigateToString(html.c_str());
+                                return S_OK;
+                            }).Get());
+                }).Get());
+    }
+
+    void resizeWebView() noexcept {
+        if (!controller_ || !window_) return;
+        RECT bounds{};
+        GetClientRect(window_, &bounds);
+        controller_->put_Bounds(bounds);
     }
 
     static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM w, LPARAM l) noexcept {
-        auto self = reinterpret_cast<Settings*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        auto* self = reinterpret_cast<SettingsApp*>(GetWindowLongPtrW(window, GWLP_USERDATA));
         if (message == WM_NCCREATE) {
-            self = static_cast<Settings*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            self = static_cast<SettingsApp*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
             self->window_ = window;
             SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
         }
         if (!self) return DefWindowProcW(window, message, w, l);
-        try {
-            if (message == WM_CREATE) { self->create(); return 0; }
-            if (message == WM_COMMAND) {
-                switch (LOWORD(w)) {
-                case Save: self->save(); break;
-                case Reload: self->reload(); break;
-                case Library:
-                    if (HIWORD(w) == CBN_SELCHANGE)
-                        self->loadEntries(self->engine_.checked(event(L"get_settings")));
-                    break;
-                case Entries:
-                    if (HIWORD(w) == LBN_SELCHANGE) self->selectEntry();
-                    break;
-                case NewEntry:
-                    SendMessageW(self->control(Entries), LB_SETCURSEL, static_cast<WPARAM>(-1), 0);
-                    SetWindowTextW(self->control(Reading), L"");
-                    SetWindowTextW(self->control(Text), L"");
-                    EnableWindow(self->control(Remove), FALSE);
-                    SetFocus(self->control(Reading));
-                    break;
-                case Upsert: self->editEntry(false); break;
-                case Remove: self->editEntry(true); break;
-                case Export: self->backup(false); break;
-                case Import: self->backup(true); break;
-                }
+        switch (message) {
+            case WM_CREATE:
+                self->micaEnabled_ = applyMicaBackdrop(window, isSystemDarkMode());
+                self->initWebView();
+                return 0;
+            case WM_SIZE:
+                self->resizeWebView();
+                return 0;
+            case WM_GETMINMAXINFO: {
+                const UINT dpi = GetDpiForWindow(window);
+                auto* info = reinterpret_cast<MINMAXINFO*>(l);
+                info->ptMinTrackSize.x = MulDiv(840, static_cast<int>(dpi ? dpi : 96), 96);
+                info->ptMinTrackSize.y = MulDiv(560, static_cast<int>(dpi ? dpi : 96), 96);
                 return 0;
             }
-            if (message == WM_DESTROY) {
-                if (self->font_) DeleteObject(self->font_);
+            case WM_SETTINGCHANGE:
+                PostMessageW(window, kMsgPushTheme, 0, 0);
+                return 0;
+            case kMsgPushTheme:
+                self->pushTheme();
+                return 0;
+            case kMsgPushAi:
+                self->pushEvent(L"ai_progress", json::JsonObject());
+                return 0;
+            case WM_DESTROY:
+                self->controller_.Reset();
+                self->webview_.Reset();
                 PostQuitMessage(0);
                 return 0;
-            }
-        } catch (const winrt::hresult_error& error) {
-            self->notify(error.message().c_str());
-            return message == WM_CREATE ? -1 : 0;
-        } catch (...) {
-            self->notify(L"無法完成操作，請檢查詞庫與檔案權限。");
-            return message == WM_CREATE ? -1 : 0;
         }
         return DefWindowProcW(window, message, w, l);
     }
 
 public:
-    explicit Settings(std::filesystem::path folder)
-        : resources_(std::move(folder)), engine_(resources_, userDirectory()) {}
+    explicit SettingsApp(std::filesystem::path folder)
+        : resources_(std::move(folder)),
+          userDir_(userDirectory()),
+          engine_(resources_, userDir_),
+          aiAndUpdates_(resources_, userDir_, [this]() {
+              if (window_) PostMessageW(window_, kMsgPushAi, 0, 0);
+          }) {
+        loadCatalogAndVersion();
+    }
 
     int run(HINSTANCE instance, int show, bool checkControls) {
-        const wchar_t className[] = L"EasySmartInputSettings";
-        WNDCLASSW windowClass{};
-        windowClass.hInstance = instance;
-        windowClass.lpfnWndProc = procedure;
-        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
-        windowClass.lpszClassName = className;
-        if (!RegisterClassW(&windowClass)) return 1;
-        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        if (checkControls) {
+            // CI 驗收模式：驗證 21 套詞庫、完整 10 頁設定狀態與內嵌前端單檔資源皆完整就緒
+            const auto state = buildFullState();
+            const auto html = loadEmbeddedHtml();
+            const bool ok = state.GetNamedArray(L"domains_catalog").Size() == 21 &&
+                            state.HasKey(L"preferences") &&
+                            state.HasKey(L"english_terms") &&
+                            state.HasKey(L"ai") &&
+                            html.size() > 10000;
+            return ok ? 0 : 2;
+        }
+
+        const wchar_t className[] = L"EasySmartInputSettingsWindow";
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.hInstance = instance;
+        wc.lpfnWndProc = procedure;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_PROFILE_ICON),
+                                                 IMAGE_ICON, 0, 0, LR_DEFAULTSIZE));
+        wc.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_PROFILE_ICON),
+                                                   IMAGE_ICON, 16, 16, 0));
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        wc.lpszClassName = className;
+        if (!RegisterClassExW(&wc)) return 1;
+
         const UINT dpi = GetDpiForSystem();
-        RECT size{0, 0, MulDiv(626, dpi, 96), MulDiv(534, dpi, 96)};
-        AdjustWindowRectExForDpi(&size, style, FALSE, WS_EX_CONTROLPARENT, dpi);
-        HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, className, L"EasySmartInput 設定",
-            style, CW_USEDEFAULT, CW_USEDEFAULT, size.right-size.left, size.bottom-size.top,
+        RECT rect{0, 0, MulDiv(1020, static_cast<int>(dpi ? dpi : 96), 96),
+                  MulDiv(700, static_cast<int>(dpi ? dpi : 96), 96)};
+        const DWORD style = WS_OVERLAPPEDWINDOW;
+        AdjustWindowRectExForDpi(&rect, style, FALSE, 0, dpi ? dpi : 96);
+
+        HWND window = CreateWindowExW(
+            0, className, L"EasySmartInput 設定", style,
+            CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
             nullptr, nullptr, instance, this);
         if (!window) return 1;
-        if (checkControls) {
-            const bool loaded = ListView_GetItemCount(control(Packs)) == 21 &&
-                SendMessageW(control(Library), CB_GETCOUNT, 0, 0) == 3;
-            DestroyWindow(window);
-            return loaded ? 0 : 2;
-        }
         ShowWindow(window, show);
-        MSG message{};
-        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-            if (!IsDialogMessageW(window, &message)) {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
+        UpdateWindow(window);
+
+        MSG msg{};
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        return static_cast<int>(message.wParam);
+        return static_cast<int>(msg.wParam);
     }
 };
-}
+
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) try {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
-    InitCommonControlsEx(&controls);
     std::wstring path(32768, L'\0');
     const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
     if (!length || length == path.size()) return 1;
     path.resize(length);
-    Settings settings(std::filesystem::path(path).parent_path() / L"resources");
-    return settings.run(instance, show, std::wstring_view(arguments) == L"--check-controls");
+    SettingsApp app(std::filesystem::path(path).parent_path() / L"resources");
+    return app.run(instance, show, std::wstring_view(arguments) == L"--check-controls");
 } catch (...) {
     MessageBoxW(nullptr, L"無法載入 EasySmartInput 詞庫或個人資料。", L"EasySmartInput 設定", MB_ICONERROR);
     return 1;

@@ -16,10 +16,11 @@ mod buffer;
 mod candidates;
 mod editor;
 mod keys;
-mod punctuation;
+pub(crate) mod punctuation;
 mod segments;
 mod token;
 mod user_dictionary;
+pub use punctuation::{accepts_ai_punctuation, is_valid_ai_punctuation};
 use segments::system_english_words;
 struct SharedResources {
     root: PathBuf,

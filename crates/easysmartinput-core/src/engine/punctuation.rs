@@ -209,7 +209,7 @@ fn accepts_automatic_punctuation(text: &str) -> bool {
 }
 
 /// 判斷句子是否適合交由本機 AI 模型判斷標點（排除短詞、懸掛從屬子句與規則已涵蓋句）。
-pub(super) fn accepts_ai_punctuation(text: &str) -> bool {
+pub fn accepts_ai_punctuation(text: &str) -> bool {
     if !accepts_automatic_punctuation(text) || text.chars().nth(3).is_none() {
         return false;
     }
@@ -225,7 +225,7 @@ pub(super) fn accepts_ai_punctuation(text: &str) -> bool {
 }
 
 /// 嚴格驗證 AI 模型回傳的標點文字，保證零原文竄改、零幻覺字元，且分句邊界合理。
-pub(super) fn is_valid_ai_punctuation(original: &str, punctuated: &str) -> bool {
+pub fn is_valid_ai_punctuation(original: &str, punctuated: &str) -> bool {
     if original == punctuated || !accepts_ai_punctuation(original) {
         return false;
     }

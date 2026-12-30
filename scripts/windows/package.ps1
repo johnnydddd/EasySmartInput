@@ -18,6 +18,8 @@ function Sign-PackageFile([string]$Path) {
     signtool.exe verify /pa $Path
 }
 Sign-PackageFile "$payload/EasySmartInput.dll"
+Sign-PackageFile "$payload/x86/EasySmartInput.dll"
+Sign-PackageFile "$payload/EasySmartInputHost.exe"
 Sign-PackageFile "$payload/EasySmartInputSettings.exe"
 Sign-PackageFile $actions
 Sign-PackageFile "$payload/resources/ai/EasySmartInputAI.exe"

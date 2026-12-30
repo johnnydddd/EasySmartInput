@@ -40,6 +40,98 @@ impl PunctuationWidth {
     }
 }
 
+/// Windows 切換中英混打／全英文模式的觸發鍵設定。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsModeToggleKey {
+    /// 僅單按左或右 Shift 放開時切換中英（Windows 預設）。
+    #[default]
+    ShiftTap,
+    /// 使用 Caps Lock 切換中英。
+    CapsLock,
+    /// 單按 Shift 與 Caps Lock 皆可切換中英。
+    Both,
+    /// 停用內建中英切換鍵（改用自訂快捷鍵或語言列）。
+    Disabled,
+}
+
+/// Windows 本機 ONNX 推論後端的運算裝置偏好。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiExecutionProvider {
+    /// 自動選擇（優先 DirectML GPU，失敗時無縫退回 CPU）。
+    #[default]
+    Auto,
+    /// 強制優先使用 DirectML。
+    Directml,
+    /// 僅使用 CPU 推論。
+    Cpu,
+}
+
+/// Windows 平台自訂快捷鍵組合（使用 Win32 Virtual-Key 碼）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct WindowsShortcutBinding {
+    pub vk: u16,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+}
+
+impl WindowsShortcutBinding {
+    /// 驗證 Windows 快捷鍵格式：須含 Ctrl+Alt 或 Ctrl+Shift，並搭配英數、符號或功能鍵。
+    pub(crate) fn validate(&self) -> Result<(), EngineError> {
+        let valid_modifiers = self.ctrl && (self.alt || self.shift);
+        let valid_vk = matches!(
+            self.vk,
+            0x30..=0x39 // 0-9
+            | 0x41..=0x5A // A-Z
+            | 0x70..=0x7B // F1-F12
+            | 0xBA..=0xC0 // OEM 符號 ; = , - . / `
+            | 0xDB..=0xDF // OEM 符號 [ \ ] '
+        );
+        if !valid_modifiers || !valid_vk {
+            return Err(EngineError(
+                "Windows 快捷鍵需使用 Ctrl 加 Alt 或 Shift，搭配英數、符號或功能鍵".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Windows 平台四組可自訂動作快捷鍵。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowsShortcutPreferences {
+    pub toggle_input_mode: Option<WindowsShortcutBinding>,
+    pub toggle_punctuation_width: Option<WindowsShortcutBinding>,
+    pub open_settings: Option<WindowsShortcutBinding>,
+    pub toggle_snippets: Option<WindowsShortcutBinding>,
+}
+
+impl WindowsShortcutPreferences {
+    fn validate(&self) -> Result<(), EngineError> {
+        let mut seen = HashSet::new();
+        for binding in [
+            self.toggle_input_mode,
+            self.toggle_punctuation_width,
+            self.open_settings,
+            self.toggle_snippets,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            binding.validate()?;
+            if !seen.insert(binding) {
+                return Err(EngineError("同一組 Windows 快捷鍵不能指定多個動作".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputPreferences {
@@ -53,6 +145,7 @@ pub struct InputPreferences {
     pub snippets_enabled: bool,
     pub ai_candidate_ranking_enabled: bool,
     pub ai_model_tier: AiModelTier,
+    pub ai_execution_provider: AiExecutionProvider,
     pub show_ai_hint: bool,
     pub show_mode_hint: bool,
     pub remember_mode_per_app: bool,
@@ -61,6 +154,8 @@ pub struct InputPreferences {
     pub candidate_page_size: u8,
     pub candidate_orientation: CandidateOrientation,
     pub shortcuts: ShortcutPreferences,
+    pub windows_mode_toggle_key: WindowsModeToggleKey,
+    pub windows_shortcuts: WindowsShortcutPreferences,
 }
 impl Default for InputPreferences {
     fn default() -> Self {
@@ -75,6 +170,7 @@ impl Default for InputPreferences {
             snippets_enabled: true,
             ai_candidate_ranking_enabled: false,
             ai_model_tier: AiModelTier::Standard,
+            ai_execution_provider: AiExecutionProvider::Auto,
             show_ai_hint: true,
             show_mode_hint: true,
             remember_mode_per_app: true,
@@ -83,6 +179,8 @@ impl Default for InputPreferences {
             candidate_page_size: 8,
             candidate_orientation: CandidateOrientation::Vertical,
             shortcuts: ShortcutPreferences::default(),
+            windows_mode_toggle_key: WindowsModeToggleKey::ShiftTap,
+            windows_shortcuts: WindowsShortcutPreferences::default(),
         }
     }
 }
@@ -107,7 +205,8 @@ impl InputPreferences {
                 "模式提示時間、候選字大小或每頁數量超出範圍".into(),
             ));
         }
-        self.shortcuts.validate()
+        self.shortcuts.validate()?;
+        self.windows_shortcuts.validate()
     }
 }
 

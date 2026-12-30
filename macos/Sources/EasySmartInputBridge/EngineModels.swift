@@ -49,10 +49,59 @@ public enum AiModelTier: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Windows 切換中英混打／全英文模式的觸發鍵設定（供跨平台備份無損保留）。
+public enum WindowsModeToggleKey: String, Codable, Equatable, Sendable {
+    case shiftTap = "shift_tap"
+    case capsLock = "caps_lock"
+    case both = "both"
+    case disabled = "disabled"
+}
+
+/// Windows 本機 ONNX 推論後端的運算裝置偏好（供跨平台備份無損保留）。
+public enum AiExecutionProvider: String, Codable, Equatable, Sendable {
+    case auto
+    case directml
+    case cpu
+}
+
+/// Windows 平台自訂快捷鍵（供跨平台備份無損保留）。
+public struct WindowsShortcutBinding: Codable, Equatable, Hashable, Sendable {
+    public var vk: UInt16
+    public var ctrl: Bool
+    public var alt: Bool
+    public var shift: Bool
+
+    public init(vk: UInt16, ctrl: Bool = false, alt: Bool = false, shift: Bool = false) {
+        self.vk = vk
+        self.ctrl = ctrl
+        self.alt = alt
+        self.shift = shift
+    }
+}
+
+/// Windows 平台四組可自訂動作快捷鍵（供跨平台備份無損保留）。
+public struct WindowsShortcutPreferences: Codable, Equatable, Sendable {
+    public var toggleInputMode: WindowsShortcutBinding?
+    public var togglePunctuationWidth: WindowsShortcutBinding?
+    public var openSettings: WindowsShortcutBinding?
+    public var toggleSnippets: WindowsShortcutBinding?
+
+    public init(toggleInputMode: WindowsShortcutBinding? = nil,
+                togglePunctuationWidth: WindowsShortcutBinding? = nil,
+                openSettings: WindowsShortcutBinding? = nil,
+                toggleSnippets: WindowsShortcutBinding? = nil) {
+        self.toggleInputMode = toggleInputMode
+        self.togglePunctuationWidth = togglePunctuationWidth
+        self.openSettings = openSettings
+        self.toggleSnippets = toggleSnippets
+    }
+}
+
 public struct InputPreferences: Codable, Equatable, Sendable {
     public var punctuationWidth: PunctuationWidth
     public var aiCandidateRankingEnabled: Bool
     public var aiModelTier: AiModelTier
+    public var aiExecutionProvider: AiExecutionProvider = .auto
     public var showAiHint: Bool
     public var emojiEnabled = true
     public var softwareTerms = false
@@ -68,26 +117,35 @@ public struct InputPreferences: Codable, Equatable, Sendable {
     public var candidatePageSize: Int
     public var candidateOrientation: CandidateOrientation
     public var shortcuts: ShortcutPreferences
+    public var windowsModeToggleKey: WindowsModeToggleKey = .shiftTap
+    public var windowsShortcuts: WindowsShortcutPreferences = .init()
     public init(punctuationWidth: PunctuationWidth = .half, snippetsEnabled: Bool = true,
                 showModeHint: Bool = true, modeHintDurationMs: Int = 1200,
                 candidateFontSize: Int = 15, candidatePageSize: Int = 8,
                 candidateOrientation: CandidateOrientation = .vertical, shortcuts: ShortcutPreferences = .init(),
                 aiCandidateRankingEnabled: Bool = false, aiModelTier: AiModelTier = .standard,
-                showAiHint: Bool = true) {
+                showAiHint: Bool = true,
+                aiExecutionProvider: AiExecutionProvider = .auto,
+                windowsModeToggleKey: WindowsModeToggleKey = .shiftTap,
+                windowsShortcuts: WindowsShortcutPreferences = .init()) {
         self.punctuationWidth = punctuationWidth; self.snippetsEnabled = snippetsEnabled
         self.aiCandidateRankingEnabled = aiCandidateRankingEnabled
         self.aiModelTier = aiModelTier
+        self.aiExecutionProvider = aiExecutionProvider
         self.showAiHint = showAiHint
         self.showModeHint = showModeHint; self.modeHintDurationMs = modeHintDurationMs
         self.candidateFontSize = candidateFontSize; self.candidatePageSize = candidatePageSize
         self.candidateOrientation = candidateOrientation; self.shortcuts = shortcuts
+        self.windowsModeToggleKey = windowsModeToggleKey
+        self.windowsShortcuts = windowsShortcuts
     }
     private enum CodingKeys: String, CodingKey {
         case emojiEnabled, softwareTerms, financeTerms, medicalTerms, legalTerms, additionalDomains
         case rememberModePerApp
         case punctuationWidth, snippetsEnabled, showModeHint, modeHintDurationMs
         case candidateFontSize, candidatePageSize, candidateOrientation, shortcuts
-        case aiCandidateRankingEnabled, aiModelTier, showAiHint
+        case aiCandidateRankingEnabled, aiModelTier, aiExecutionProvider, showAiHint
+        case windowsModeToggleKey, windowsShortcuts
     }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -95,6 +153,7 @@ public struct InputPreferences: Codable, Equatable, Sendable {
         punctuationWidth = try values.decodeIfPresent(PunctuationWidth.self, forKey: .punctuationWidth) ?? defaults.punctuationWidth
         aiCandidateRankingEnabled = try values.decodeIfPresent(Bool.self, forKey: .aiCandidateRankingEnabled) ?? false
         aiModelTier = try values.decodeIfPresent(AiModelTier.self, forKey: .aiModelTier) ?? .standard
+        aiExecutionProvider = try values.decodeIfPresent(AiExecutionProvider.self, forKey: .aiExecutionProvider) ?? .auto
         showAiHint = try values.decodeIfPresent(Bool.self, forKey: .showAiHint) ?? defaults.showAiHint
         emojiEnabled = try values.decodeIfPresent(Bool.self, forKey: .emojiEnabled) ?? defaults.emojiEnabled
         softwareTerms = try values.decodeIfPresent(Bool.self, forKey: .softwareTerms) ?? defaults.softwareTerms
@@ -110,6 +169,8 @@ public struct InputPreferences: Codable, Equatable, Sendable {
         candidatePageSize = try values.decodeIfPresent(Int.self, forKey: .candidatePageSize) ?? defaults.candidatePageSize
         candidateOrientation = try values.decodeIfPresent(CandidateOrientation.self, forKey: .candidateOrientation) ?? defaults.candidateOrientation
         shortcuts = try values.decodeIfPresent(ShortcutPreferences.self, forKey: .shortcuts) ?? defaults.shortcuts
+        windowsModeToggleKey = try values.decodeIfPresent(WindowsModeToggleKey.self, forKey: .windowsModeToggleKey) ?? .shiftTap
+        windowsShortcuts = try values.decodeIfPresent(WindowsShortcutPreferences.self, forKey: .windowsShortcuts) ?? .init()
     }
     public var validationError: String? {
         guard additionalDomains >> 60 == 0 else { return "詞庫編號超出範圍" }

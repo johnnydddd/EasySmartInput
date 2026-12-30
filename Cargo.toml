@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/easysmartinput-core", "crates/easysmartinput-ffi"]
+members = [
+    "crates/easysmartinput-core",
+    "crates/easysmartinput-ffi",
+    "crates/easysmartinput-win-host",
+]
 exclude = ["crates/easysmartinput-ai"]
 resolver = "2"
 

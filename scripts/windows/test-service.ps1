@@ -21,6 +21,7 @@ try {
     if ($settings.ExitCode) { throw "Settings window check failed ($($settings.ExitCode))" }
     Write-Host 'Settings created with all 21 domain packs'
 } finally {
+    Get-Process EasySmartInputHost -ErrorAction SilentlyContinue | Stop-Process -Force
     & $register -Remove
     if (Test-Path $key) { throw 'COM class is still registered' }
 }

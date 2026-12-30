@@ -4,6 +4,8 @@
            Scope="perMachine" InstallerVersion="500">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer EasySmartInput is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="BrandIcon" SourceFile="windows\resources\EasySmartInput.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BrandIcon" />
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[VersionFolder]" After="CostFinalize" Sequence="execute" />
 
@@ -18,17 +20,31 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="ProductFolder" Name="EasySmartInput">
         <Directory Id="VersionFolder" Name="$(var.Version)">
-          <Component Id="TextService" Guid="*">
+          <Component Id="TextService" Guid="*" Bitness="always64">
             <File Id="TipDll" Source="$(var.Payload)\EasySmartInput.dll" />
             <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
                            Type="string" Value="[#TipDll]" />
             <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
                            Name="ThreadingModel" Type="string" Value="Apartment" />
           </Component>
-          <Component Id="Settings" Guid="*">
+          <Directory Id="X86Folder" Name="x86">
+            <Component Id="TextServiceX86File" Guid="*" Bitness="always64">
+              <File Id="TipDllX86" Source="$(var.Payload)\x86\EasySmartInput.dll" />
+            </Component>
+            <Component Id="TextServiceX86Reg" Guid="*" Bitness="always32">
+              <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
+                             Type="string" Value="[#TipDllX86]" KeyPath="yes" />
+              <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{27591ACA-8FF0-45F5-9633-26E9910BAF83}\InprocServer32"
+                             Name="ThreadingModel" Type="string" Value="Apartment" />
+            </Component>
+          </Directory>
+          <Component Id="HostService" Guid="*" Bitness="always64">
+            <File Id="HostExe" Source="$(var.Payload)\EasySmartInputHost.exe" />
+          </Component>
+          <Component Id="Settings" Guid="*" Bitness="always64">
             <File Id="SettingsExe" Source="$(var.Payload)\EasySmartInputSettings.exe">
               <Shortcut Id="SettingsShortcut" Directory="ProgramMenuFolder" Name="EasySmartInput 設定"
-                        Advertise="yes" WorkingDirectory="VersionFolder" />
+                        Advertise="yes" WorkingDirectory="VersionFolder" Icon="BrandIcon" />
             </File>
           </Component>
         </Directory>
@@ -37,6 +53,9 @@
     <StandardDirectory Id="ProgramMenuFolder" />
     <Feature Id="Application" Title="EasySmartInput">
       <ComponentRef Id="TextService" />
+      <ComponentRef Id="TextServiceX86File" />
+      <ComponentRef Id="TextServiceX86Reg" />
+      <ComponentRef Id="HostService" />
       <ComponentRef Id="Settings" />
       <ComponentGroupRef Id="Resources" />
     </Feature>
@@ -46,6 +65,8 @@
                  Condition="NOT Installed OR REINSTALL" />
     <SetProperty Id="RestoreTip" Value="[#TipDll]" Before="RestoreTip" Sequence="execute"
                  Condition="REMOVE~=&quot;ALL&quot;" />
+    <CustomAction Id="StopHost" BinaryRef="TipActions" DllEntry="StopHost"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RegisterTip" BinaryRef="TipActions" DllEntry="RegisterTip"
                   Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="RollBackTip" BinaryRef="TipActions" DllEntry="RemoveTip"
@@ -58,6 +79,7 @@
     <CustomAction Id="FailUpgrade" Error="Intentional installer rollback test." />
     <?endif?>
     <InstallExecuteSequence>
+      <Custom Action="StopHost" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; OR WIX_UPGRADE_DETECTED" />
       <Custom Action="RestoreTip" Before="RemoveTip" Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveTip" Before="RemoveRegistryValues" Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RollBackTip" Before="RegisterTip" Condition="NOT Installed" />

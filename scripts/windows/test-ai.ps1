@@ -34,6 +34,7 @@ try {
             python windows/tests/ai_profile.py "$payload/EngineSmoke.exe" "$payload/resources" $profile $preferences restore
         }
     } finally {
+        Get-Process EasySmartInputHost -ErrorAction SilentlyContinue | Stop-Process -Force
         & "$payload/register.ps1" -Remove
         if (Test-Path -LiteralPath $installedModel) { Remove-Item -LiteralPath $installedModel -Recurse -Force }
     }

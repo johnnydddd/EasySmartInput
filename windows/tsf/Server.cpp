@@ -3,8 +3,12 @@
 #include <string>
 
 namespace esi {
-static HMODULE module;
+static HMODULE module = nullptr;
 static std::atomic<long> locks{0};
+
+HMODULE moduleHandle() noexcept {
+    return module;
+}
 
 std::filesystem::path modulePath() {
     std::wstring path(32768, L'\0');
@@ -12,6 +16,22 @@ std::filesystem::path modulePath() {
     if (!length || length == path.size()) throw std::runtime_error("Invalid module path");
     path.resize(length);
     return path;
+}
+
+std::filesystem::path installRootDirectory() {
+    const auto dir = modulePath().parent_path();
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(dir / L"EasySmartInputHost.exe", ec) ||
+        std::filesystem::is_directory(dir / L"resources", ec)) {
+        return dir;
+    }
+    const auto parent = dir.parent_path();
+    if (!parent.empty() &&
+        (std::filesystem::is_regular_file(parent / L"EasySmartInputHost.exe", ec) ||
+         std::filesystem::is_directory(parent / L"resources", ec))) {
+        return parent;
+    }
+    return dir;
 }
 
 class Factory final : public Microsoft::WRL::RuntimeClass<
@@ -40,11 +60,14 @@ static HRESULT registerService(bool install) {
     StringFromGUID2(serviceId, guid, 39);
     const std::wstring key = std::wstring(L"Software\\Classes\\CLSID\\") + guid;
     if (!install) {
+        const HRESULT displayAttr = categories->UnregisterCategory(
+            serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
         const HRESULT category = categories->UnregisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
         const HRESULT profile = profiles->Unregister(serviceId);
         const auto removed = RegDeleteTreeW(HKEY_LOCAL_MACHINE, key.c_str());
         if (removed != ERROR_SUCCESS && removed != ERROR_FILE_NOT_FOUND) return HRESULT_FROM_WIN32(removed);
-        return FAILED(profile) ? profile : category;
+        if (FAILED(profile)) return profile;
+        return FAILED(category) ? category : displayAttr;
     }
     const auto file = modulePath().wstring();
     const auto server = key + L"\\InprocServer32";
@@ -57,9 +80,11 @@ static HRESULT registerService(bool install) {
                              apartment, sizeof(apartment));
     hr = HRESULT_FROM_WIN32(status);
     if (SUCCEEDED(hr)) hr = profiles->Register(serviceId);
+    // 圖示索引 0 指向 Tip.rc 中最小資源 ID (IDI_PROFILE_ICON) 的品牌多解析度 Logo
     if (SUCCEEDED(hr)) hr = profiles->AddLanguageProfile(serviceId, language, profileId,
         name, ARRAYSIZE(name) - 1, file.c_str(), static_cast<ULONG>(file.size()), 0);
     if (SUCCEEDED(hr)) hr = categories->RegisterCategory(serviceId, GUID_TFCAT_TIP_KEYBOARD, serviceId);
+    if (SUCCEEDED(hr)) hr = categories->RegisterCategory(serviceId, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER, serviceId);
     if (SUCCEEDED(hr)) hr = profiles->EnableLanguageProfile(serviceId, language, profileId, TRUE);
     if (FAILED(hr)) registerService(false);
     return hr;

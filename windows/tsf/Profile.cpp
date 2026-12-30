@@ -1,5 +1,8 @@
-#include "Engine.h"
+#include "Profile.h"
+#include <windows.h>
 #include <shlobj.h>
+#include <winrt/base.h>
+#include <memory>
 
 namespace esi {
 std::filesystem::path userDirectory() {

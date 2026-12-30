@@ -1,17 +1,49 @@
 #include "CandidateWindow.h"
 #include <windowsx.h>
+#include <algorithm>
+#include <cmath>
+#include <cwchar>
+#include <utility>
 
 namespace esi {
 namespace {
+
+constexpr wchar_t kCandidateClassName[] = L"EasySmartInputCandidateWindow";
+constexpr float kPaddingDip = 6.0f;
+constexpr float kCardRadiusDip = 6.0f;
+constexpr float kColGapDip = 6.0f;
+constexpr float kToolbarHeightDip = 30.0f;
+constexpr float kErrorHeightDip = 24.0f;
+
+void registerCandidateClass() noexcept {
+    static bool registered = false;
+    if (registered) return;
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = moduleHandle();
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kCandidateClassName;
+    if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        registered = true;
+    }
+}
+
+bool containsPoint(const D2D1_RECT_F& r, float x, float y) noexcept {
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
 class CandidateElement final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
     Microsoft::WRL::ChainInterfaces<ITfCandidateListUIElementBehavior, ITfCandidateListUIElement, ITfUIElement>> {
     BOOL shown_ = TRUE;
     std::vector<UINT> pages_;
+
 public:
     CandidateWindow* owner;
     ComPtr<ITfDocumentMgr> document;
     explicit CandidateElement(CandidateWindow* window) : owner(window) {}
+
     STDMETHOD(GetDescription)(BSTR* text) override {
         if (!text) return E_POINTER;
         *text = SysAllocString(L"EasySmartInput");
@@ -65,7 +97,7 @@ public:
         if (!count) { pages_.clear(); return S_OK; }
         if (!owner || !indices || indices[0] || count > owner->count() ||
             indices[count - 1] >= owner->count()) return E_INVALIDARG;
-        for (UINT i = 1; i < count; ++i) if (indices[i] <= indices[i-1]) return E_INVALIDARG;
+        for (UINT i = 1; i < count; ++i) if (indices[i] <= indices[i - 1]) return E_INVALIDARG;
         try { pages_.assign(indices, indices + count); return S_OK; }
         catch (...) { return E_OUTOFMEMORY; }
     }
@@ -80,20 +112,44 @@ public:
     STDMETHOD(SetSelection)(UINT index) override { return invoke(CandidateAction::Highlight, index); }
     STDMETHOD(Finalize)() override { return invoke(CandidateAction::Select, owner ? owner->output.selected : 0); }
     STDMETHOD(Abort)() override { return invoke(CandidateAction::Cancel, 0); }
+
 private:
     HRESULT invoke(CandidateAction command, UINT index) noexcept {
         if (!owner || !owner->action || index >= owner->count()) return E_INVALIDARG;
         try { owner->action(command, index); return S_OK; } catch (...) { return E_FAIL; }
     }
 };
+
+} // namespace
+
+CandidateWindow::~CandidateWindow() {
+    clear();
+    discardDeviceResources();
+    if (window_) {
+        DestroyWindow(window_);
+        window_ = nullptr;
+    }
+}
+
+void CandidateWindow::discardDeviceResources() noexcept {
+    target_.Reset();
+}
+
+void CandidateWindow::hide() noexcept {
+    hoverCandidate_ = -1;
+    hoverStar_ = false;
+    hoverButton_ = -1;
+    trackingLeave_ = false;
+    if (window_) ShowWindow(window_, SW_HIDE);
 }
 
 void CandidateWindow::clear() noexcept {
-    if (window_) DestroyWindow(window_);
-    window_ = nullptr;
+    hide();
     output = {};
     columns = 1;
     hostVisible_ = true;
+    hitItems_.clear();
+    hitButtons_.clear();
     if (element_) {
         static_cast<CandidateElement*>(element_.Get())->owner = nullptr;
         element_.Reset();
@@ -106,6 +162,149 @@ void CandidateWindow::clear() noexcept {
 void CandidateWindow::show(bool visible) noexcept {
     hostVisible_ = visible;
     if (window_ && !visible) ShowWindow(window_, SW_HIDE);
+}
+
+bool CandidateWindow::ensureWindow(HWND owner) noexcept {
+    if (window_) return true;
+    registerCandidateClass();
+    window_ = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        kCandidateClassName, L"EasySmartInput 候選字", WS_POPUP,
+        0, 0, 1, 1, owner, nullptr, moduleHandle(), nullptr);
+    if (!window_) return false;
+    SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetWindowLongPtrW(window_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(windowProc));
+    return true;
+}
+
+bool CandidateWindow::ensureRenderTarget() noexcept {
+    if (!window_) return false;
+    auto& res = ui::RenderResources::instance();
+    if (!res.ready()) return false;
+    RECT rc{};
+    GetClientRect(window_, &rc);
+    const D2D1_SIZE_U pxSize = D2D1::SizeU(
+        std::max<UINT32>(1u, static_cast<UINT32>(rc.right - rc.left)),
+        std::max<UINT32>(1u, static_cast<UINT32>(rc.bottom - rc.top)));
+    if (!target_) {
+        const auto rtProps = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            static_cast<float>(dpi_), static_cast<float>(dpi_));
+        const auto hwndProps = D2D1::HwndRenderTargetProperties(window_, pxSize, D2D1_PRESENT_OPTIONS_NONE);
+        if (FAILED(res.d2d()->CreateHwndRenderTarget(rtProps, hwndProps, &target_))) {
+            return false;
+        }
+        target_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    } else {
+        target_->SetDpi(static_cast<float>(dpi_), static_cast<float>(dpi_));
+        const auto cur = target_->GetPixelSize();
+        if (cur.width != pxSize.width || cur.height != pxSize.height) {
+            if (FAILED(target_->Resize(pxSize))) {
+                discardDeviceResources();
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void CandidateWindow::computeLayout(const ui::FluentPalette&) noexcept {
+    hitItems_.clear();
+    hitButtons_.clear();
+    if (!count()) return;
+
+    auto& res = ui::RenderResources::instance();
+    const float fontDip = static_cast<float>(std::clamp(fontSizePt, 12u, 32u)) * (96.0f / 72.0f) * 0.86f;
+    const float rowHeightDip = std::max(30.0f, std::ceil(fontDip * 1.72f));
+    const auto textFmt = res.createTextFormat(fontDip);
+
+    const UINT pageStart = start();
+    const UINT visible = std::min(pageSize(), count() - pageStart);
+    const UINT totalPages = (count() + pageSize() - 1) / pageSize();
+    const bool showExpandBtn = !horizontal && (columns > 1 || count() > rows);
+    const bool showToolbar = totalPages > 1 || showExpandBtn;
+    const float toolbarDip = showToolbar ? kToolbarHeightDip : 0.0f;
+    const float errorDip = output.error.empty() ? 0.0f : kErrorHeightDip;
+
+    if (horizontal) {
+        // 水平單列：每項依字寬自適應排版
+        float cursorX = kPaddingDip;
+        const float topY = kPaddingDip;
+        const float itemHeight = rowHeightDip;
+        for (UINT i = 0; i < visible; ++i) {
+            const UINT index = pageStart + i;
+            const auto& cand = output.candidates[index];
+            const bool pinnable = cand.chinese && !output.reading.empty();
+            const float labelW = std::clamp(res.measureTextWidth(cand.label, textFmt.Get(), 220.0f), 20.0f, 220.0f);
+            const float itemW = 30.0f + labelW + (pinnable ? 24.0f : 10.0f);
+            const D2D1_RECT_F card = D2D1::RectF(cursorX, topY, cursorX + itemW, topY + itemHeight);
+            const D2D1_RECT_F star = pinnable
+                ? D2D1::RectF(card.right - 24.0f, card.top, card.right - 2.0f, card.bottom)
+                : D2D1::RectF();
+            hitItems_.push_back({card, star, index, pinnable});
+            cursorX += itemW + 4.0f;
+        }
+        widthDip_ = std::max(180.0f, cursorX - 4.0f + kPaddingDip);
+        const float contentBottom = topY + itemHeight;
+        heightDip_ = contentBottom + (showToolbar ? 4.0f + toolbarDip : 0.0f) + errorDip + kPaddingDip;
+        if (showToolbar) {
+            const float barTop = contentBottom + 4.0f;
+            hitButtons_.push_back({D2D1::RectF(widthDip_ - kPaddingDip - 58.0f, barTop + 2.0f,
+                                               widthDip_ - kPaddingDip - 32.0f, barTop + toolbarDip - 2.0f),
+                                   CandidateAction::PageBack, pageStart > 0});
+            hitButtons_.push_back({D2D1::RectF(widthDip_ - kPaddingDip - 28.0f, barTop + 2.0f,
+                                               widthDip_ - kPaddingDip - 2.0f, barTop + toolbarDip - 2.0f),
+                                   CandidateAction::PageForward, pageStart + visible < count()});
+        }
+        return;
+    }
+
+    // 垂直單欄／四欄展開：動態計算最佳欄寬，避免長詞或 Emoji 說明截斷
+    const UINT cols = effectiveColumns();
+    const UINT usedCols = std::min(cols, (visible + rows - 1) / rows);
+    const UINT usedRows = std::min(rows, visible);
+    float maxLabelW = 76.0f;
+    for (UINT i = 0; i < visible; ++i) {
+        const float w = res.measureTextWidth(output.candidates[pageStart + i].label, textFmt.Get(), 240.0f);
+        if (w > maxLabelW) maxLabelW = w;
+    }
+    const float colWidthDip = std::clamp(maxLabelW + 70.0f, 156.0f, cols > 1 ? 188.0f : 300.0f);
+    widthDip_ = kPaddingDip * 2.0f + colWidthDip * static_cast<float>(usedCols) +
+                kColGapDip * static_cast<float>(usedCols > 1 ? usedCols - 1 : 0);
+    const float gridHeight = rowHeightDip * static_cast<float>(usedRows);
+    heightDip_ = kPaddingDip * 2.0f + gridHeight + (showToolbar ? 6.0f + toolbarDip : 0.0f) + errorDip;
+
+    for (UINT i = 0; i < visible; ++i) {
+        const UINT index = pageStart + i;
+        const UINT c = i / rows;
+        const UINT r = i % rows;
+        const float x = kPaddingDip + static_cast<float>(c) * (colWidthDip + kColGapDip);
+        const float y = kPaddingDip + static_cast<float>(r) * rowHeightDip;
+        const bool pinnable = output.candidates[index].chinese && !output.reading.empty();
+        const D2D1_RECT_F card = D2D1::RectF(x, y, x + colWidthDip, y + rowHeightDip);
+        const D2D1_RECT_F star = pinnable
+            ? D2D1::RectF(card.right - 26.0f, card.top, card.right - 2.0f, card.bottom)
+            : D2D1::RectF();
+        hitItems_.push_back({card, star, index, pinnable});
+    }
+
+    if (showToolbar) {
+        const float barTop = kPaddingDip + gridHeight + 6.0f;
+        float right = widthDip_ - kPaddingDip;
+        if (showExpandBtn) {
+            hitButtons_.push_back({D2D1::RectF(right - 44.0f, barTop + 2.0f, right, barTop + toolbarDip - 2.0f),
+                                   CandidateAction::Expand, true});
+            right -= 48.0f;
+        }
+        if (totalPages > 1) {
+            hitButtons_.push_back({D2D1::RectF(right - 26.0f, barTop + 2.0f, right, barTop + toolbarDip - 2.0f),
+                                   CandidateAction::PageForward, pageStart + visible < count()});
+            right -= 30.0f;
+            hitButtons_.push_back({D2D1::RectF(right - 26.0f, barTop + 2.0f, right, barTop + toolbarDip - 2.0f),
+                                   CandidateAction::PageBack, pageStart > 0});
+        }
+    }
 }
 
 void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRange* caret,
@@ -122,8 +321,8 @@ void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRang
             if (SUCCEEDED(manager_->BeginUIElement(element.Get(), &nativeAllowed_, &id))) {
                 if (element_) elementId_ = id;
                 else {
-                    ComPtr<ITfUIElementMgr> ui;
-                    if (SUCCEEDED(manager->QueryInterface(IID_PPV_ARGS(&ui)))) ui->EndUIElement(id);
+                    ComPtr<ITfUIElementMgr> uiMgr;
+                    if (SUCCEEDED(manager->QueryInterface(IID_PPV_ARGS(&uiMgr)))) uiMgr->EndUIElement(id);
                     return;
                 }
             } else {
@@ -132,121 +331,297 @@ void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRang
             }
         }
     } else if (manager_ && elementId_ != TF_INVALID_COOKIE) {
-        auto ui = manager_;
-        ui->UpdateUIElement(elementId_);
+        auto uiMgr = manager_;
+        uiMgr->UpdateUIElement(elementId_);
     }
     if (!count()) return;
-    RECT anchor{};
-    BOOL clipped{};
-    ComPtr<ITfContextView> view;
-    HWND host = nullptr;
-    if (uiOnly_ || !hostVisible_ || (element_ && !nativeAllowed_) ||
-        FAILED(context->GetActiveView(&view)) || FAILED(view->GetTextExt(cookie, caret, &anchor, &clipped)) ||
-        clipped || anchor.bottom < anchor.top || (!anchor.left && !anchor.top && !anchor.right && !anchor.bottom)) {
-        if (window_) ShowWindow(window_, SW_HIDE);
+
+    if (uiOnly_ || !hostVisible_ || (element_ && !nativeAllowed_)) {
+        hide();
         return;
     }
-    view->GetWnd(&host);
-    const UINT dpi = host ? GetDpiForWindow(host) : 96;
-    const auto scale = [&](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
-    rowHeight_ = scale(32);
-    toolbarHeight_ = scale(32);
-    const int footer = toolbarHeight_ + (output.error.empty() ? 0 : scale(28));
-    MONITORINFO monitor{sizeof(MONITORINFO)};
-    if (!GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
-    width_ = std::min(scale(166) * static_cast<int>(columns), static_cast<int>(monitor.rcWork.right-monitor.rcWork.left));
-    height_ = rowHeight_ * static_cast<int>(std::min(rows, count()-start())) + footer;
-    const int x = std::clamp(anchor.left, monitor.rcWork.left, monitor.rcWork.right - width_);
-    const int bottom = monitor.rcWork.bottom - height_;
-    const int y = std::max<int>(monitor.rcWork.top, anchor.bottom <= bottom ? anchor.bottom :
-                               std::min<int>(anchor.top-height_, bottom));
-    if (!window_) {
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-            L"STATIC", L"EasySmartInput 候選字", WS_POPUP | WS_BORDER, x, y, width_, height_,
-            host, nullptr, nullptr, nullptr);
-        if (!window_) return;
-        SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-        original_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window_, GWLP_WNDPROC,
-            reinterpret_cast<LONG_PTR>(windowProc)));
+
+    RECT anchor{};
+    HWND host = nullptr;
+    if (!ui::resolveAnchorRect(context, caret, cookie, anchor, host, lastAnchor_)) {
+        hide();
+        return;
     }
-    SetWindowPos(window_, HWND_TOPMOST, x, y, width_, height_, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-    InvalidateRect(window_, nullptr, TRUE);
+
+    dpi_ = ui::dpiForMonitorRect(anchor, host);
+    const auto palette = ui::currentPalette();
+    computeLayout(palette);
+
+    const int widthPx = std::max(1, static_cast<int>(std::ceil(widthDip_ * dpi_ / 96.0f)));
+    const int heightPx = std::max(1, static_cast<int>(std::ceil(heightDip_ * dpi_ / 96.0f)));
+    const int gapPx = MulDiv(6, static_cast<int>(dpi_), 96);
+    const RECT pos = ui::placePopupNearAnchor(anchor, widthPx, heightPx, gapPx, false);
+
+    if (!ensureWindow(host)) return;
+    ui::applyFluentWindowChrome(window_, palette.dark, false);
+    hoverCandidate_ = -1;
+    hoverStar_ = false;
+    hoverButton_ = -1;
+    SetWindowPos(window_, HWND_TOPMOST, pos.left, pos.top,
+                 pos.right - pos.left, pos.bottom - pos.top,
+                 SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    InvalidateRect(window_, nullptr, FALSE);
+}
+
+void CandidateWindow::paint() noexcept {
+    PAINTSTRUCT ps{};
+    BeginPaint(window_, &ps);
+    if (!ensureRenderTarget()) {
+        EndPaint(window_, &ps);
+        return;
+    }
+    auto& res = ui::RenderResources::instance();
+    const auto palette = ui::currentPalette();
+
+    ComPtr<ID2D1SolidColorBrush> brush;
+    if (FAILED(target_->CreateSolidColorBrush(palette.surface, &brush))) {
+        EndPaint(window_, &ps);
+        return;
+    }
+
+    const float fontDip = static_cast<float>(std::clamp(fontSizePt, 12u, 32u)) * (96.0f / 72.0f) * 0.86f;
+    const auto labelFmt = res.createTextFormat(fontDip);
+    const auto numFmt = res.createTextFormat(std::max(11.0f, fontDip * 0.72f), DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                             false, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const auto metaFmt = res.createTextFormat(12.0f, DWRITE_FONT_WEIGHT_NORMAL,
+                                              false, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const auto btnFmt = res.createTextFormat(12.0f, DWRITE_FONT_WEIGHT_MEDIUM,
+                                             false, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const auto starFmt = res.createTextFormat(std::max(12.0f, fontDip * 0.82f), DWRITE_FONT_WEIGHT_NORMAL,
+                                              false, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+    target_->BeginDraw();
+    target_->Clear(palette.surface);
+
+    const UINT pageStart = start();
+    const UINT activeCol = (output.selected >= pageStart) ? ((output.selected - pageStart) / rows) : 0;
+
+    for (size_t idx = 0; idx < hitItems_.size(); ++idx) {
+        const auto& item = hitItems_[idx];
+        const auto& cand = output.candidates[item.index];
+        const bool selected = (item.index == output.selected);
+        const bool hovered = (static_cast<int>(idx) == hoverCandidate_);
+
+        if (selected || hovered) {
+            brush->SetColor(selected ? palette.selectedBg : palette.hoverBg);
+            target_->FillRoundedRectangle(D2D1::RoundedRect(item.card, kCardRadiusDip, kCardRadiusDip), brush.Get());
+        }
+        if (selected) {
+            // Windows 11 原生風格左側 3px 圓角強調色指示條
+            brush->SetColor(palette.accent);
+            const float padY = std::max(5.0f, (item.card.bottom - item.card.top) * 0.22f);
+            const auto pill = D2D1::RoundedRect(
+                D2D1::RectF(item.card.left + 2.0f, item.card.top + padY,
+                            item.card.left + 5.0f, item.card.bottom - padY),
+                1.5f, 1.5f);
+            target_->FillRoundedRectangle(pill, brush.Get());
+        }
+
+        // 僅於目前欄（或水平排列）繪製 1-9 序號徽章
+        const UINT rel = item.index - pageStart;
+        const UINT col = horizontal ? 0 : (rel / rows);
+        const UINT row = horizontal ? rel : (rel % rows);
+        const bool showDigit = (row < 9) && (horizontal || col == activeCol);
+        float textLeft = item.card.left + 10.0f;
+        if (showDigit && numFmt) {
+            const float badgeSize = 18.0f;
+            const float badgeY = (item.card.top + item.card.bottom - badgeSize) * 0.5f;
+            const D2D1_RECT_F badgeRect = D2D1::RectF(textLeft, badgeY, textLeft + badgeSize, badgeY + badgeSize);
+            brush->SetColor(selected ? palette.accent : palette.badgeBg);
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badgeRect, 4.0f, 4.0f), brush.Get());
+            brush->SetColor(selected ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f) : palette.badgeText);
+            const std::wstring digit = std::to_wstring(row + 1);
+            target_->DrawTextW(digit.c_str(), static_cast<UINT32>(digit.size()), numFmt.Get(), badgeRect, brush.Get());
+            textLeft += badgeSize + 8.0f;
+        } else if (!horizontal) {
+            textLeft += 24.0f;
+        }
+
+        // 候選詞本文（啟用彩色 Emoji 渲染！）
+        if (labelFmt) {
+            const float textRight = item.pinnable ? (item.star.left - 2.0f) : (item.card.right - 8.0f);
+            const D2D1_RECT_F textRect = D2D1::RectF(textLeft, item.card.top, std::max(textLeft, textRight), item.card.bottom);
+            brush->SetColor(palette.textPrimary);
+            target_->DrawTextW(cand.label.c_str(), static_cast<UINT32>(cand.label.size()),
+                               labelFmt.Get(), textRect, brush.Get(),
+                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+
+        // 已置頂或滑鼠移入時顯示置頂星號
+        if (item.pinnable && starFmt && (cand.pinned || hovered || selected)) {
+            if (hovered && hoverStar_) {
+                brush->SetColor(palette.hoverBg);
+                target_->FillRoundedRectangle(D2D1::RoundedRect(item.star, 4.0f, 4.0f), brush.Get());
+            }
+            brush->SetColor(cand.pinned ? palette.starActive : palette.starInactive);
+            const wchar_t* glyph = cand.pinned ? L"★" : L"☆";
+            target_->DrawTextW(glyph, 1, starFmt.Get(), item.star, brush.Get());
+        }
+    }
+
+    // 底部極簡工具列（僅多頁或可展開四欄時顯示）
+    if (!hitButtons_.empty()) {
+        const float lineY = hitButtons_.front().rect.top - 4.0f;
+        brush->SetColor(palette.divider);
+        target_->DrawLine(D2D1::Point2F(kPaddingDip, lineY),
+                          D2D1::Point2F(widthDip_ - kPaddingDip, lineY), brush.Get(), 1.0f);
+
+        const UINT totalPages = (count() + pageSize() - 1) / pageSize();
+        const UINT currentPage = pageSize() ? (pageStart / pageSize() + 1) : 1;
+        if (metaFmt) {
+            const std::wstring pageText = std::to_wstring(currentPage) + L" / " + std::to_wstring(totalPages);
+            brush->SetColor(palette.textSecondary);
+            target_->DrawTextW(pageText.c_str(), static_cast<UINT32>(pageText.size()), metaFmt.Get(),
+                               D2D1::RectF(kPaddingDip + 6.0f, lineY + 2.0f, widthDip_ * 0.5f, lineY + kToolbarHeightDip),
+                               brush.Get());
+        }
+
+        for (size_t i = 0; i < hitButtons_.size(); ++i) {
+            const auto& btn = hitButtons_[i];
+            if (btn.enabled && static_cast<int>(i) == hoverButton_) {
+                brush->SetColor(palette.hoverBg);
+                target_->FillRoundedRectangle(D2D1::RoundedRect(btn.rect, 4.0f, 4.0f), brush.Get());
+            }
+            brush->SetColor(btn.enabled ? palette.textPrimary : palette.divider);
+            const wchar_t* label = L"";
+            if (btn.command == CandidateAction::PageBack) label = L"‹";
+            else if (btn.command == CandidateAction::PageForward) label = L"›";
+            else if (btn.command == CandidateAction::Expand) label = (columns > 1) ? L"收合" : L"展開";
+            if (btnFmt) {
+                target_->DrawTextW(label, static_cast<UINT32>(wcslen(label)), btnFmt.Get(), btn.rect, brush.Get());
+            }
+        }
+    }
+
+    // 錯誤提示條（如置頂寫入失敗重試提示）
+    if (!output.error.empty() && metaFmt) {
+        brush->SetColor(palette.errorText);
+        const D2D1_RECT_F errRect = D2D1::RectF(
+            kPaddingDip + 6.0f, heightDip_ - kPaddingDip - kErrorHeightDip,
+            widthDip_ - kPaddingDip - 6.0f, heightDip_ - kPaddingDip);
+        target_->DrawTextW(output.error.c_str(), static_cast<UINT32>(output.error.size()),
+                           metaFmt.Get(), errRect, brush.Get());
+    }
+
+    // 1px 細緻外框
+    brush->SetColor(palette.border);
+    target_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, widthDip_ - 0.5f, heightDip_ - 0.5f), brush.Get(), 1.0f);
+
+    if (target_->EndDraw() == D2DERR_RECREATE_TARGET) {
+        discardDeviceResources();
+    }
+    EndPaint(window_, &ps);
+}
+
+void CandidateWindow::onMouseMove(float dipX, float dipY) noexcept {
+    if (!trackingLeave_) {
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, window_, 0};
+        trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
+    }
+    int newCand = -1;
+    bool newStar = false;
+    int newBtn = -1;
+    for (size_t i = 0; i < hitItems_.size(); ++i) {
+        if (containsPoint(hitItems_[i].card, dipX, dipY)) {
+            newCand = static_cast<int>(i);
+            newStar = hitItems_[i].pinnable && containsPoint(hitItems_[i].star, dipX, dipY);
+            break;
+        }
+    }
+    if (newCand < 0) {
+        for (size_t i = 0; i < hitButtons_.size(); ++i) {
+            if (hitButtons_[i].enabled && containsPoint(hitButtons_[i].rect, dipX, dipY)) {
+                newBtn = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    if (newCand != hoverCandidate_ || newStar != hoverStar_ || newBtn != hoverButton_) {
+        hoverCandidate_ = newCand;
+        hoverStar_ = newStar;
+        hoverButton_ = newBtn;
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+}
+
+void CandidateWindow::onMouseLeave() noexcept {
+    trackingLeave_ = false;
+    if (hoverCandidate_ != -1 || hoverStar_ || hoverButton_ != -1) {
+        hoverCandidate_ = -1;
+        hoverStar_ = false;
+        hoverButton_ = -1;
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+}
+
+void CandidateWindow::onClick(float dipX, float dipY) noexcept {
+    if (!action || !count()) return;
+    for (const auto& item : hitItems_) {
+        if (containsPoint(item.card, dipX, dipY)) {
+            const bool pinClick = item.pinnable && containsPoint(item.star, dipX, dipY);
+            action(pinClick ? CandidateAction::Pin : CandidateAction::Select, item.index);
+            return;
+        }
+    }
+    for (const auto& btn : hitButtons_) {
+        if (btn.enabled && containsPoint(btn.rect, dipX, dipY)) {
+            action(btn.command, output.selected);
+            return;
+        }
+    }
+}
+
+void CandidateWindow::onWheel(short delta) noexcept {
+    if (!action || !count() || delta == 0) return;
+    action(delta > 0 ? CandidateAction::PageBack : CandidateAction::PageForward, output.selected);
 }
 
 LRESULT CALLBACK CandidateWindow::windowProc(HWND window, UINT message, WPARAM w, LPARAM l) noexcept {
-    auto self = reinterpret_cast<CandidateWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    auto* self = reinterpret_cast<CandidateWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (!self) return DefWindowProcW(window, message, w, l);
     try {
-        if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-        if (message == WM_PAINT) { self->paint(); return 0; }
-        if (message == WM_LBUTTONUP) { self->click(GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0; }
-        if (message == WM_NCDESTROY) {
-            self->window_ = nullptr;
-            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        switch (message) {
+            case WM_MOUSEACTIVATE:
+                return MA_NOACTIVATE;
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_PAINT:
+                self->paint();
+                return 0;
+            case WM_MOUSEMOVE: {
+                const float scale = 96.0f / static_cast<float>(self->dpi_ ? self->dpi_ : 96u);
+                self->onMouseMove(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale);
+                return 0;
+            }
+            case WM_MOUSELEAVE:
+                self->onMouseLeave();
+                return 0;
+            case WM_LBUTTONUP: {
+                const float scale = 96.0f / static_cast<float>(self->dpi_ ? self->dpi_ : 96u);
+                self->onClick(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale);
+                return 0;
+            }
+            case WM_MOUSEWHEEL:
+                self->onWheel(GET_WHEEL_DELTA_WPARAM(w));
+                return 0;
+            case WM_SETTINGCHANGE:
+                InvalidateRect(window, nullptr, FALSE);
+                return 0;
+            case WM_NCDESTROY:
+                self->discardDeviceResources();
+                self->window_ = nullptr;
+                SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+                return 0;
         }
-    } catch (...) { return 0; }
-    return CallWindowProcW(self->original_, window, message, w, l);
+    } catch (...) {
+        return 0;
+    }
+    return DefWindowProcW(window, message, w, l);
 }
 
-void CandidateWindow::paint() {
-    PAINTSTRUCT paint{};
-    const auto dc = BeginPaint(window_, &paint);
-    RECT client{};
-    GetClientRect(window_, &client);
-    FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
-    LOGFONTW font{};
-    font.lfHeight = -rowHeight_ * 57 / 100;
-    lstrcpyW(font.lfFaceName, L"Microsoft JhengHei UI");
-    HFONT face = CreateFontIndirectW(&font);
-    const auto oldFont = face ? SelectObject(dc, face) : nullptr;
-    SetBkMode(dc, TRANSPARENT);
-    const int cell = width_ / static_cast<int>(columns);
-    const auto visible = std::min(pageSize(), count() - start());
-    for (UINT i = 0; i < visible; ++i) {
-        const auto index = start() + i;
-        const auto& candidate = output.candidates[index];
-        const auto x = static_cast<LONG>(i / rows) * cell, y = static_cast<LONG>(i % rows) * rowHeight_;
-        RECT frame{x, y, x + cell, y + rowHeight_};
-        if (index == output.selected) FillRect(dc, &frame, GetSysColorBrush(COLOR_HIGHLIGHT));
-        SetTextColor(dc, GetSysColor(index == output.selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
-        RECT label{x + 8, y, x + cell - 27, y + rowHeight_};
-        const std::wstring title = (i % rows < 9 && i / rows == (output.selected-start()) / rows
-            ? std::to_wstring(i % rows + 1) + L"  " : L"") + candidate.label;
-        DrawTextW(dc, title.c_str(), -1, &label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        if (candidate.chinese && !output.reading.empty()) {
-            RECT star{x + cell - 26, y, x + cell, y + rowHeight_};
-            DrawTextW(dc, candidate.pinned ? L"★" : L"☆", 1, &star, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        }
-    }
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-    const auto top = static_cast<LONG>(std::min(rows, count()-start())) * rowHeight_;
-    const wchar_t* controls[] = { L"上一頁", L"下一頁", columns == 1 ? L"展開" : L"收合" };
-    for (int i = 0; i < 3; ++i) {
-        RECT rect{width_*i/3, top, width_*(i+1)/3, top + toolbarHeight_};
-        DrawTextW(dc, controls[i], -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-    }
-    if (!output.error.empty()) {
-        RECT error{8, top + toolbarHeight_, width_-8, height_};
-        DrawTextW(dc, output.error.c_str(), -1, &error, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    }
-    if (face) { SelectObject(dc, oldFont); DeleteObject(face); }
-    EndPaint(window_, &paint);
-}
-
-void CandidateWindow::click(int x, int y) {
-    if (!action || x < 0 || y < 0 || x >= width_ || !count()) return;
-    const int top = static_cast<int>(std::min(rows, count()-start())) * rowHeight_;
-    if (y >= top) {
-        if (y >= top + toolbarHeight_) return;
-        const CandidateAction actions[] = {CandidateAction::PageBack, CandidateAction::PageForward, CandidateAction::Expand};
-        action(actions[x*3/width_], output.selected);
-        return;
-    }
-    const int cell = width_ / static_cast<int>(columns);
-    if (cell <= 0 || x >= cell * static_cast<int>(columns)) return;
-    const UINT index = start() + static_cast<UINT>(x/cell)*rows + static_cast<UINT>(y/rowHeight_);
-    if (index >= count() || index >= start()+pageSize()) return;
-    const bool star = x%cell >= cell-27 && output.candidates[index].chinese && !output.reading.empty();
-    action(star ? CandidateAction::Pin : CandidateAction::Select, index);
-}
-}
+} // namespace esi

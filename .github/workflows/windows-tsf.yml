@@ -66,8 +66,9 @@ jobs:
         with:
           path: |
             target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib
+            target/x86_64-pc-windows-msvc/release/EasySmartInputHost.exe
             target/x86_64-pc-windows-msvc/release/resources
-          key: engine-x64-v1-${{ hashFiles('Cargo.*', 'rust-toolchain.toml', 'crates/**', 'resources/**', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'scripts/windows/build-engine.ps1', 'scripts/prepare-dictionaries.sh') }}
+          key: engine-x64-v2-${{ hashFiles('Cargo.*', 'rust-toolchain.toml', 'crates/**', 'resources/**', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'scripts/windows/build-engine.ps1', 'scripts/prepare-dictionaries.sh') }}
       - uses: actions/cache/restore@v4
         id: rust-cache
         if: steps.shared-engine.outputs.cache-hit != 'true'
@@ -96,8 +97,18 @@ jobs:
         with:
           path: |
             target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib
+            target/x86_64-pc-windows-msvc/release/EasySmartInputHost.exe
             target/x86_64-pc-windows-msvc/release/resources
           key: ${{ steps.shared-engine.outputs.cache-primary-key }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify and build Windows 11 settings UI
+        working-directory: windows/settings-ui
+        run: |
+          yarn install --frozen-lockfile
+          yarn typecheck
+          yarn build
       - name: Compile and exercise TSF and settings with MSVC
         env:
           ESI_ENGINE_CACHE_HIT: "true"

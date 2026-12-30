@@ -30,12 +30,14 @@ function Test-Installed([string]$ExpectedPath) {
     if ($actual -ne $ExpectedPath -or !(Test-Path -LiteralPath $actual)) {
         throw "Expected registered DLL at $ExpectedPath, found $actual"
     }
+    Get-Process EasySmartInputHost -ErrorAction SilentlyContinue | Stop-Process -Force
     $test = Start-Process $serviceTest -ArgumentList '--headless' -PassThru -NoNewWindow
     if (!$test.WaitForExit(30000)) {
         $test.Kill()
         throw 'Installed TSF smoke test timed out'
     }
     if ($test.ExitCode) { throw "Installed TSF test failed ($($test.ExitCode))" }
+    Get-Process EasySmartInputHost -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
 function Test-Profile([string]$Mode) {

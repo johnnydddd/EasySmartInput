@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Engine.h"
+#include "HostClient.h"
+#include "Profile.h"
 #include <functional>
 #include <optional>
 
@@ -15,6 +16,8 @@ class LocalAI {
     ULONGLONG due_ = 0, deadline_ = 0, lastUse_ = 0, retry_ = 0;
     bool ready_ = false, pending_ = false, waiting_ = false, current_ = false;
     unsigned phase_ = 0;
+    std::wstring tier_ = L"standard";
+    std::wstring provider_ = L"auto";
 
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM) noexcept;
     void poll();
@@ -26,6 +29,7 @@ public:
     std::function<std::optional<json::JsonObject>(unsigned)> request;
     std::function<void(const json::JsonObject&)> deliver;
     ~LocalAI() { close(); }
+    void configure(const std::wstring& tier, const std::wstring& provider) noexcept;
     void schedule() noexcept;
     void cancel() noexcept;
     void close() noexcept;

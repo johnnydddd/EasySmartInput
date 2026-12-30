@@ -17,6 +17,15 @@ bool installedFile(const std::filesystem::path& path) {
 }
 }
 
+void LocalAI::configure(const std::wstring& tier, const std::wstring& provider) noexcept {
+    if (tier_ == tier && provider_ == provider) return;
+    tier_ = tier.empty() ? L"standard" : tier;
+    provider_ = provider.empty() ? L"auto" : provider;
+    // 模型分級或運算裝置變更時卸載舊 Worker，於下次組字自動載入新設定
+    stop();
+    retry_ = 0;
+}
+
 void LocalAI::schedule() noexcept {
     cancel();
     pending_ = true;
@@ -59,8 +68,9 @@ void LocalAI::stop() noexcept {
 }
 
 bool LocalAI::launch() {
-    const auto worker = modulePath().parent_path() / L"resources" / L"ai" / L"EasySmartInputAI.exe";
-    const auto model = userDirectory() / L"Models" / L"ckip-onnx-v1";
+    const auto worker = installRootDirectory() / L"resources" / L"ai" / L"EasySmartInputAI.exe";
+    const auto folderName = (tier_ == L"advanced") ? L"macbert-large-onnx-v1" : L"ckip-onnx-v1";
+    const auto model = userDirectory() / L"Models" / folderName;
     if (!installedFile(model / L"model.onnx") || !installedFile(model / L"vocab.txt") || !installedFile(worker))
         return false;
     SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
@@ -93,7 +103,9 @@ bool LocalAI::launch() {
     startup.StartupInfo.hStdError = errors.value;
     startup.lpAttributeList = attributes;
     std::wstring command = L"\"" + worker.wstring() + L"\" \"" + model.wstring() + L"\"";
-    if (installedFile(model / L"use-directml")) command += L" --directml";
+    const bool wantDirectMl = (provider_ == L"directml") ||
+        (provider_ != L"cpu" && installedFile(model / L"use-directml"));
+    if (wantDirectMl) command += L" --directml";
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(worker.c_str(), command.data(), nullptr, nullptr, TRUE,
                         CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | BELOW_NORMAL_PRIORITY_CLASS,

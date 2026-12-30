@@ -1,0 +1,40 @@
+#include <winver.h>
+#include "Resource.h"
+
+IDI_PROFILE_ICON  ICON   "EasySmartInput.ico"
+IDR_SETTINGS_HTML RCDATA "../settings-ui/dist/index.html"
+
+#ifndef ESI_VERSION_MAJOR
+#define ESI_VERSION_MAJOR 0
+#define ESI_VERSION_MINOR 5
+#define ESI_VERSION_PATCH 24
+#define ESI_VERSION_BUILD 84
+#define ESI_VERSION_STR   "0.5.24.84"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION ESI_VERSION_MAJOR,ESI_VERSION_MINOR,ESI_VERSION_PATCH,ESI_VERSION_BUILD
+ PRODUCTVERSION ESI_VERSION_MAJOR,ESI_VERSION_MINOR,ESI_VERSION_PATCH,ESI_VERSION_BUILD
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040404b0"
+        BEGIN
+            VALUE "CompanyName",      "EasySmartInput"
+            VALUE "FileDescription",  "EasySmartInput 設定與背景服務"
+            VALUE "FileVersion",      ESI_VERSION_STR
+            VALUE "InternalName",     "EasySmartInput"
+            VALUE "ProductName",      "EasySmartInput"
+            VALUE "ProductVersion",   ESI_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0404, 1200
+    END
+END
