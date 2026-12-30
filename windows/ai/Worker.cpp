@@ -111,7 +111,8 @@ public:
         }
     }
 
-    Ort::Value predict(std::vector<int64_t> ids, std::array<int64_t, masks> positions) {
+    Ort::Value predict(std::vector<int64_t> ids, std::array<int64_t, masks> positions,
+                       bool punctuation = false) {
         const auto length = ids.size();
         if (length > maxSequence) throw std::runtime_error("Input too long");
         for (size_t bucket : {16u, 32u, 64u, 128u})
@@ -124,11 +125,12 @@ public:
             Ort::Value::CreateTensor<int64_t>(memory, positions.data(), positions.size(), positionShape, 1),
         };
         const char* names[] = {"input_ids", "mask_positions"};
-        const char* output[] = {"logits"};
+        const char* output[] = {punctuation ? "punctuation_logits" : "logits"};
         auto result = session_.Run(Ort::RunOptions(nullptr), names, inputs.data(), inputs.size(), output, 1);
         const auto shape = result[0].GetTensorTypeAndShapeInfo().GetShape();
-        if (shape != std::vector<int64_t>{1, masks, static_cast<int64_t>(vocabulary_.size())})
-            throw std::runtime_error("Invalid logits shape");
+        const auto expected = punctuation ? std::vector<int64_t>{1, dimensions[1], 6} :
+            std::vector<int64_t>{1, masks, static_cast<int64_t>(vocabulary_.size())};
+        if (shape != expected) throw std::runtime_error("Invalid logits shape");
         return std::move(result[0]);
     }
 
@@ -179,63 +181,57 @@ public:
         return reply;
     }
 
-    double probability(const float* logits, std::initializer_list<std::wstring_view> marks) const {
-        const double peak = *std::max_element(logits, logits + vocabulary_.size());
-        double denominator = 0, sum = 0;
-        for (size_t i = 0; i < vocabulary_.size(); ++i) denominator += std::exp(logits[i] - peak);
-        for (const auto mark : marks) {
-            const auto token = id(mark);
-            if (token >= 0) sum += std::exp(logits[token] - peak);
-        }
-        return denominator > 0 && std::isfinite(denominator) ? sum / denominator : 0;
-    }
-
     json::JsonObject punctuate(const json::JsonObject& request) {
         const std::wstring text(request.GetNamedString(L"text"));
         if (text.size() < 4 || text.size() > 48 || !std::all_of(text.begin(), text.end(), han))
             throw std::runtime_error("Unsupported punctuation context");
-        constexpr std::wstring_view starters[] = {L"晚點", L"明天", L"今天", L"稍後", L"馬上",
-            L"等等", L"大家", L"我們", L"你們", L"我再", L"你再", L"再回", L"記得", L"麻煩", L"有問題"};
-        size_t split = 0;
-        for (size_t i = 3; i + 3 <= text.size(); ++i) {
-            const auto rest = std::wstring_view(text).substr(i);
-            if (!std::any_of(std::begin(starters), std::end(starters), [&](auto word) {
-                return rest.substr(0, word.size()) == word;
-            })) continue;
-            const auto mid = static_cast<int>(text.size()/2);
-            if (!split || std::abs(static_cast<int>(i)-mid) < std::abs(static_cast<int>(split)-mid)) split = i;
-        }
         std::vector<int64_t> ids{cls_};
-        tokenize(std::wstring_view(text).substr(0, split ? split : text.size()), ids);
-        const auto internal = static_cast<int64_t>(ids.size());
-        if (split) {
-            ids.push_back(mask_);
-            tokenize(std::wstring_view(text).substr(split), ids);
-        }
-        const auto end = static_cast<int64_t>(ids.size());
-        ids.insert(ids.end(), {mask_, sep_});
-        const auto result = predict(std::move(ids), {end, internal, end, end});
+        tokenize(text, ids);
+        ids.push_back(sep_);
+        const auto result = predict(std::move(ids), {1, 1, 1, 1}, true);
         const auto logits = result.GetTensorData<float>();
-        const double period = probability(logits, {L"。", L"."});
-        const double question = probability(logits, {L"？", L"?"});
-        const double exclamation = probability(logits, {L"！", L"!"});
-        const double pause = probability(logits, {L"，", L",", L"、", L";", L"；", L":", L"："});
-        const bool comma = split && probability(logits + vocabulary_.size(), {L"，", L","}) >= 0.65;
-        const double endScore = period + question + exclamation;
+        const auto scores = [logits](size_t character) {
+            const float* row = logits + (character + 1) * 6;
+            const double peak = *std::max_element(row, row + 6);
+            std::array<double, 6> p{};
+            double total = 0;
+            for (size_t i = 0; i < p.size(); ++i) total += p[i] = std::exp(row[i] - peak);
+            if (!std::isfinite(total) || total <= 0) throw std::runtime_error("Invalid punctuation scores");
+            for (double& value : p) value /= total;
+            return p;
+        };
+        struct Break { size_t after; wchar_t mark; double probability; };
+        std::vector<Break> suggestions;
+        for (size_t i = 1; i + 2 < text.size(); ++i) {
+            const auto p = scores(i);
+            if (p[1] + p[5] >= 0.60 && 1 - p[0] >= 0.65)
+                suggestions.push_back({i + 1, p[1] >= p[5] ? L'，' : L'、', p[1] + p[5]});
+        }
+        std::sort(suggestions.begin(), suggestions.end(), [](auto a, auto b) { return a.probability > b.probability; });
+        std::vector<Break> selected;
+        for (const auto item : suggestions) {
+            if (selected.size() == 2) break;
+            if (selected.empty() || std::abs(static_cast<int>(item.after) - static_cast<int>(selected.front().after)) >= 2)
+                selected.push_back(item);
+        }
+        const auto last = scores(text.size()-1);
+        const bool strongBreak = !selected.empty() && selected.front().probability >= 0.70;
         wchar_t mark = 0;
-        if (question >= 0.20 && question >= period) mark = L'？';
-        else if ((endScore + pause >= 0.55 && endScore >= 0.13) || comma)
-            mark = question > period && question >= 0.12 ? L'？' :
-                exclamation > period && exclamation >= 0.22 ? L'！' : L'。';
+        if (last[3] >= 0.25 && last[3] >= last[2]) mark = L'？';
+        else if ((1 - last[0] >= 0.55 && last[2] + last[3] + last[4] >= 0.18) || strongBreak)
+            mark = last[3] > last[2] && last[3] >= 0.14 ? L'？' :
+                last[4] > last[2] && last[4] >= 0.24 ? L'！' : L'。';
         auto punctuated = text;
         if (mark) {
-            if (comma) punctuated.insert(split, 1, L'，');
+            std::sort(selected.begin(), selected.end(), [](auto a, auto b) { return a.after > b.after; });
+            for (const auto item : selected) punctuated.insert(item.after, 1, item.mark);
             punctuated += mark;
         }
         auto reply = event(L"apply_ai_punctuation");
         reply.SetNamedValue(L"punctuated", json::JsonValue::CreateStringValue(punctuated));
         return reply;
     }
+
 };
 
 void send(const json::JsonObject& reply) {

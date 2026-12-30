@@ -1,7 +1,7 @@
 name: Windows TSF checks
 on:
   push:
-    paths: ['windows/**', 'scripts/windows/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'version.json', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
+    paths: ['windows/**', 'scripts/windows/**', 'scripts/ai/**', 'scripts/prepare-dictionaries.sh', 'crates/**', 'resources/**', 'Cargo.*', 'version.json', 'rust-toolchain.toml', '.github/workflows/windows-tsf.yml']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -22,8 +22,34 @@ jobs:
           name: chewing-dictionaries
           path: resources/dictionaries/generated/
           if-no-files-found: error
+  ai-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v4
+        id: onnx
+        with:
+          path: target/ai-model
+          key: ckip-onnx-m4-${{ hashFiles('scripts/ai/build-onnx-model.py', 'scripts/ai/prepare-coreml-checkpoint.py', 'scripts/ai/punctuation_training.py') }}
+      - name: Build the verified CKIP ONNX model
+        if: steps.onnx.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.0
+          python -m pip install transformers==4.52.4 onnx==1.18.0 onnxruntime==1.22.0 numpy==2.2.6
+          python scripts/ai/prepare-coreml-checkpoint.py target/ckip target/ckip
+          python scripts/ai/build-onnx-model.py target/ckip target/ai-model/EasySmartInput-CKIP-ONNX-INT8.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasySmartInput-CKIP-ONNX-INT8
+          path: target/ai-model/
+          compression-level: 0
+          if-no-files-found: error
   windows:
-    needs: dictionaries
+    needs: [dictionaries, ai-model]
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -79,13 +105,19 @@ jobs:
           pwsh -NoProfile -File scripts/windows/build.ps1
       - name: Exercise registered service in an isolated Windows host
         run: ./scripts/windows/test-service.ps1
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasySmartInput-CKIP-ONNX-INT8
+          path: target/ai-model
+      - name: Exercise the real CKIP model on Windows
+        run: ./scripts/windows/test-ai.ps1
       - name: Package versioned Windows MSI
         run: ./scripts/windows/package.ps1 -BuildTestPackages
       - name: Verify MSI install, rollback, upgrade and removal
         run: ./scripts/windows/test-msi.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: EasySmartInput-Windows-x64-M3
+          name: EasySmartInput-Windows-x64-M4
           path: |
             target/windows-msi/EasySmartInput-*-windows-x64-preview.msi
             target/windows-msi/EasySmartInput-*-windows-x64-preview.msi.sha256

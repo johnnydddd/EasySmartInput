@@ -22,7 +22,10 @@ void LocalAI::schedule() noexcept {
     pending_ = true;
     phase_ = 0;
     due_ = GetTickCount64() + 90;
-    if (timer_) return;
+    if (timer_) {
+        SetTimer(timer_, 1, 30, nullptr);
+        return;
+    }
     timer_ = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE,
                              nullptr, nullptr, nullptr);
     if (timer_) {
@@ -183,6 +186,8 @@ LRESULT CALLBACK LocalAI::procedure(HWND window, UINT message, WPARAM w, LPARAM 
         }
         if (!self->pending_ && !self->process_ && self->timer_) {
             DestroyWindow(std::exchange(self->timer_, nullptr));
+        } else if (!self->waiting_ && !self->pending_ && self->timer_) {
+            SetTimer(self->timer_, 1, 500, nullptr);
         }
         return 0;
     }

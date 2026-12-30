@@ -11,22 +11,11 @@ import zipfile
 import onnx
 import torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
-from transformers import BertForMaskedLM
+from transformers import BertForMaskedLM, BertTokenizer
 
-LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.txt"
+from punctuation_training import DualHeadBert, train_punctuation_head
 
-
-class MaskedBert(torch.nn.Module):
-    def __init__(self, model):
-        super().__init__()
-        self.bert = model.bert
-        self.head = model.cls
-
-    def forward(self, input_ids, mask_positions):
-        hidden = self.bert.embeddings(input_ids)
-        bias = (input_ids == 0).to(hidden.dtype)[:, None, None, :] * -10000
-        encoded = self.bert.encoder(hidden, attention_mask=bias, return_dict=False)[0]
-        return self.head(torch.index_select(encoded, 1, mask_positions))
+LICENSE_URL = "https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/GPL-3.0-only.txt"
 
 
 def main():
@@ -34,6 +23,7 @@ def main():
     parser.add_argument("checkpoint", type=Path, help="Checkpoint staged by prepare-coreml-checkpoint.py")
     parser.add_argument("output", type=Path, help="Output ZIP")
     parser.add_argument("--fp32", action="store_true", help="Keep floating-point weights for GPU benchmarking")
+    parser.add_argument("--steps", type=int, default=240, help="Frozen-encoder punctuation training steps")
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -44,16 +34,21 @@ def main():
         ).eval()
         if model.config.pad_token_id != 0:
             raise ValueError("Expected CKIP padding ID zero")
+        torch.manual_seed(42)
+        tokenizer = BertTokenizer(vocab_file=str(args.checkpoint / "vocab.txt"), do_lower_case=True)
+        module = DualHeadBert(model, include_punctuation_head=True).eval()
+        module.init_punctuation_from_mlm(tokenizer)
+        train_punctuation_head(module, tokenizer, None, args.steps)
         source = work / "float.onnx"
         torch.onnx.export(
-            MaskedBert(model).eval(),
+            module,
             (torch.ones((1, 32), dtype=torch.int64), torch.arange(1, 5, dtype=torch.int64)),
             str(source),
             dynamo=False,
             opset_version=17,
             input_names=["input_ids", "mask_positions"],
-            output_names=["logits"],
-            dynamic_axes={"input_ids": {1: "sequence"}},
+            output_names=["logits", "punctuation_logits"],
+            dynamic_axes={"input_ids": {1: "sequence"}, "punctuation_logits": {1: "sequence"}},
         )
         target = work / "model.onnx"
         if args.fp32:
@@ -67,7 +62,7 @@ def main():
         (work / "MODEL-SOURCE.txt").write_text(
             "CKIP BERT, GPL-3.0, converted to ONNX by EasySmartInput.\n"
             "https://huggingface.co/ckiplab/bert-base-chinese/tree/efe27bb4a9373384e0120ffe1cf327714ceb61bf\n"
-            "Conversion: scripts/ai/prepare-coreml-checkpoint.py and scripts/ai/build-onnx-model.py.\n",
+            "Conversion: scripts/ai/prepare-coreml-checkpoint.py and scripts/ai/build-onnx-model.py, and scripts/ai/punctuation_training.py.\n",
             encoding="utf-8",
         )
         with zipfile.ZipFile(args.output, "w", compression=zipfile.ZIP_DEFLATED) as archive:

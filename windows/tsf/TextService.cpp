@@ -69,6 +69,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     std::unique_ptr<Engine> engine_;
     InputGate gate_;
     std::wstring original_;
+    std::wstring rendered_;
     bool secure_ = false;
     bool uiOnly_ = false;
     ComPtr<ITfRange> caret_;
@@ -209,6 +210,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         context_.Reset();
         engine_.reset();
         original_.clear();
+        rendered_.clear();
     }
 
     void finish() noexcept {
@@ -263,6 +265,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             panel_.rows = std::clamp(static_cast<UINT>(prefs.GetNamedNumber(L"candidate_page_size")), 3u, 12u);
         }
         auto output = engine_->apply(operation);
+        if (fromAi && output.composing && output.text == rendered_) return true;
         if (!output.handled && output.text.empty()) return false;
         if (!composition && output.composing) {
             wchar_t saved[4097];
@@ -288,6 +291,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         const auto& text = cancel ? original_ : output.text;
         winrt::check_hresult(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())));
         if (!edit.current()) return output.handled;
+        rendered_ = output.composing ? output.text : std::wstring{};
         if (!cancel) {
             if (output.composing) {
                 range->Collapse(cookie, TF_ANCHOR_START);

@@ -31,3 +31,4 @@ Copy-Item target/windows-ai/ort/LICENSE "$ai/ONNXRuntime-LICENSE.txt"
 Copy-Item target/windows-ai/ort/ThirdPartyNotices.txt "$ai/ONNXRuntime-ThirdPartyNotices.txt"
 Copy-Item target/windows-ai/dml/LICENSE.txt "$ai/DirectML-LICENSE.txt"
 Copy-Item target/windows-ai/dml/LICENSE-CODE.txt "$ai/DirectML-LICENSE-CODE.txt"
+Copy-Item scripts/windows/install-ai-model.ps1 $ai
