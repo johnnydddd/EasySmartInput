@@ -230,7 +230,7 @@ class Settings {
         dialog.lpstrFile = file;
         dialog.nMaxFile = ARRAYSIZE(file);
         dialog.lpstrDefExt = L"json";
-        dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_NOFOLLOWLINKS |
+        dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_NODEREFERENCELINKS |
             (restore ? OFN_FILEMUSTEXIST : 0);
         if (!(restore ? GetOpenFileNameW(&dialog) : GetSaveFileNameW(&dialog))) {
             if (CommDlgExtendedError()) throw std::runtime_error("Cannot open file dialog");
