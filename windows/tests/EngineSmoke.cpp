@@ -21,7 +21,7 @@ int main() {
             reinterpret_cast<const unsigned char*>(request.data()), request.size());
         if (!response.data) return 4;
         std::cout.write(reinterpret_cast<const char*>(response.data),
-                        static_cast<std::streamsize>(response.len)) << '\n';
+                        static_cast<std::streamsize>(response.len)) << '\n' << std::flush;
         esi_buffer_free(response);
     }
 }

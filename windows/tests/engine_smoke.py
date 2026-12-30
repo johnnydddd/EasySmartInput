@@ -38,3 +38,54 @@ with tempfile.TemporaryDirectory() as tmp:
     menu = run(folder, profile, keys("j6w;6fm41u/ ") + [{"type": "key", "key": "down"}])[-1]
     assert menu["candidates"][0]["display_text"] == "無糖去冰", menu
     print("C ABI, UTF-8 paths, persisted preferences and pack 21 passed")
+
+    def start():
+        proc = subprocess.Popen([driver.resolve()], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc.stdin.write((str(folder) + "\n" + str(profile) + "\n").encode())
+        proc.stdin.flush()
+        return proc
+
+    def send(proc, **event):
+        proc.stdin.write((json.dumps({"version": 1, "event": event}) + "\n").encode())
+        proc.stdin.flush()
+        reply = json.loads(proc.stdout.readline())
+        assert not reply.get("error"), reply
+        return reply
+
+    reader = start()
+    try:
+        assert not send(reader, type="get_settings")["pinned_candidates"]
+        run(folder, profile, [
+            {"type": "set_pinned_candidate", "reading": "su3", "text": "妳", "pinned": True},
+            {"type": "upsert_snippet", "trigger": "sigx", "expansion": "謝謝"},
+            {"type": "upsert_user_phrase", "reading": "ㄋㄧˇ ㄏㄠˇ", "text": "星河"},
+            {"type": "flush_user_data"},
+        ])
+        for key in keys("su3"):
+            send(reader, **key)
+        candidates = send(reader, type="key", key="down")["candidates"]
+        assert candidates[0]["text"] == "妳" and candidates[0]["is_pinned"], candidates
+        settings = send(reader, type="get_settings")
+        assert settings["snippets"][0]["trigger"] == "sigx"
+        assert settings["user_phrases"][0]["text"] == "星河"
+        path = root / "個人備份.json"
+        send(reader, type="export_backup", path=str(path))
+        original = json.loads(path.read_text(encoding="utf-8"))
+        duplicate_result = run(folder, profile, [{"type": "export_backup", "path": str(path)}])
+        assert duplicate_result[0]["error"] and original == json.loads(path.read_text(encoding="utf-8"))
+        destination = root / "還原 備份"
+        destination.mkdir()
+        result = run(folder, destination, [
+            {"type": "import_backup", "path": str(path)}, {"type": "get_backup"}
+        ])
+        assert result[-1]["backup"] == original
+        original["pinned_candidates"] = [{"reading": "", "text": "壞資料"}]
+        path.write_text(json.dumps(original), encoding="utf-8")
+        result = run(folder, destination, [
+            {"type": "import_backup", "path": str(path)}, {"type": "get_settings"}
+        ])
+        assert result[0]["error"] and result[1]["pinned_candidates"][0]["text"] == "妳"
+        print("Live process refresh, pins, snippets, phrases and portable backups passed")
+    finally:
+        reader.stdin.close()
+        reader.wait(timeout=15)
