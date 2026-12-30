@@ -23,6 +23,11 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 - Apple Silicon Mac（arm64），macOS 13 以上。選用的 Core ML 智慧選字需 macOS 14 以上。
 - 目前提供 ad hoc 簽署的開發版，尚未經 Apple 公證。實測環境為 Apple M4、macOS 26.2。
 
+| 平台 | 取得方式 |
+|---|---|
+| macOS Apple Silicon | GitHub Release 上的 DMG |
+| Windows 11 x64 | Windows M3 CI 測試包與 MSI。[安裝與驗收說明](windows/README.md) |
+
 ## 安裝
 
 1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、21 套專業詞庫和 Emoji 快選都包含在內。

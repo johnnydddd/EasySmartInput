@@ -3,6 +3,11 @@
 #include <winrt/base.h>
 #include <iostream>
 #include <fstream>
+#include <chrono>
+#include <iomanip>
+#include <psapi.h>
+#include <algorithm>
+#include <vector>
 
 using namespace esi;
 
@@ -29,6 +34,13 @@ int wmain(int argc, wchar_t** argv) try {
     ComPtr<ITfInputProcessorProfiles> profiles;
     check(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
                            IID_PPV_ARGS(&profiles)), "profiles");
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--check-unregistered") {
+        ComPtr<ITfInputProcessorProfileMgr> extended;
+        check(profiles.As(&extended), "profile manager");
+        TF_INPUTPROCESSORPROFILE entry{};
+        return extended->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId, profileId,
+                                    nullptr, &entry) == S_OK ? 5 : 0;
+    }
     BOOL enabled = FALSE;
     check(profiles->IsEnabledLanguageProfile(serviceId, language, profileId, &enabled), "profile lookup");
     if (!enabled) throw std::runtime_error("zh-TW profile disabled");
@@ -68,7 +80,9 @@ int wmain(int argc, wchar_t** argv) try {
         check(keys->GetForeground(&foreground), "foreground keyboard");
         if (foreground != serviceId) throw std::runtime_error("TIP not in foreground");
     }
+    std::vector<double> timings;
     auto press = [&](WPARAM vk, bool expected = true) {
+        const auto started = std::chrono::steady_clock::now();
         BOOL eaten = FALSE;
         if (headless) {
             check(host->sink->OnTestKeyDown(context.Get(), vk, 1, &eaten), "test key");
@@ -77,6 +91,8 @@ int wmain(int argc, wchar_t** argv) try {
             check(keys->TestKeyDown(vk, 1, &eaten), "test key");
             if (eaten) check(keys->KeyDown(vk, 1, &eaten), "key");
         }
+        if (eaten) timings.push_back(std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - started).count());
         if (!!eaten != expected) {
             std::cerr << "Unexpected key handling " << vk << ", expected " << expected << ", text length " << store->text.size() << std::endl;
             throw std::runtime_error("keystroke");
@@ -175,6 +191,28 @@ int wmain(int argc, wchar_t** argv) try {
         press('1');
         if (host->element) throw std::runtime_error("number key did not choose candidate");
         if (!host->updates) throw std::runtime_error("host did not receive UI updates");
+        press(VK_ESCAPE);
+        const size_t previous = timings.size();
+        const auto length = store->text.size();
+        for (int sequence = 0; sequence < 256; ++sequence) {
+            for (char c : std::string_view("SU3CL3")) press(c);
+            press(VK_RETURN);
+        }
+        if (store->text.size() != length + 512 ||
+            store->text.substr(store->text.size()-2) != L"你好")
+            throw std::runtime_error("continued input lost or duplicated committed text");
+        const auto cold = timings.front();
+        timings.erase(timings.begin(), timings.begin() + static_cast<std::ptrdiff_t>(previous));
+        std::sort(timings.begin(), timings.end());
+        PROCESS_MEMORY_COUNTERS memory{};
+        const bool measured = GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) != FALSE;
+        std::cout << std::fixed << std::setprecision(2) << "TSF metrics: "
+                  << timings.size() << " handled keys, first " << cold << " ms, p50 "
+                  << timings[(timings.size()-1)/2] << " ms, p95 "
+                  << timings[(timings.size()-1)*95/100] << " ms";
+        if (measured) std::cout << ", working set "
+                                << static_cast<double>(memory.WorkingSetSize) / 1048576 << " MiB";
+        std::cout << std::endl;
         check(service->Deactivate(), "deactivate");
     }
     else check(profilesEx->DeactivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, serviceId,

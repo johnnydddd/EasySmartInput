@@ -84,6 +84,12 @@ try {
         (Get-Content -LiteralPath $marker -Raw).Trim() -ne 'Keep this profile') {
         throw 'Upgrade or uninstall removed personal data'
     }
+    $profileCheck = Start-Process $serviceTest -ArgumentList '--check-unregistered' -PassThru -NoNewWindow
+    if (!$profileCheck.WaitForExit(15000)) {
+        $profileCheck.Kill()
+        throw 'TSF profile removal check timed out'
+    }
+    if ($profileCheck.ExitCode) { throw 'TSF language profile remains registered' }
     Write-Host 'Installer lifecycle and profile preservation passed'
 } finally {
     if ($hold -and !$hold.HasExited) {

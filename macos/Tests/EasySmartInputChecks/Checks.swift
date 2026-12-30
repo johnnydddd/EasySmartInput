@@ -84,11 +84,19 @@ struct EasySmartInputChecks {
                 "name": name, "size": 1024, "digest": "sha256:" + String(repeating: "a", count: 64),
                 "browser_download_url": "https://github.com/johnnydddd/EasySmartInput/releases/download/v0.4.12/" + name
             ]
-            let payload = try JSONSerialization.data(withJSONObject: ["tag_name": "v0.4.12", "draft": false, "prerelease": false, "assets": [asset]])
+            let windowsName = "EasySmartInput-0.4.12-windows-x64-preview.msi"
+            let windows: [String: Any] = [
+                "name": windowsName, "size": 2048, "digest": "sha256:" + String(repeating: "b", count: 64),
+                "browser_download_url": "https://github.com/johnnydddd/EasySmartInput/releases/download/v0.4.12/" + windowsName
+            ]
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "tag_name": "v0.4.12", "draft": false, "prerelease": false, "assets": [windows, asset]
+            ])
             guard case .available(let update) = try GitHubUpdateService.validateRelease(payload, version: newer) else {
                 throw CheckFailure.failed("Valid release was rejected")
             }
             try expect(update.sha256 == String(repeating: "a", count: 64), "Incorrect update digest")
+            try expect(update.downloadURL.lastPathComponent == name, "Mixed release did not select the macOS DMG")
             var invalid = asset
             invalid["browser_download_url"] = "https://example.com/" + name
             let unsafe = try JSONSerialization.data(withJSONObject: ["tag_name": "v0.4.12", "draft": false, "prerelease": false, "assets": [invalid]])

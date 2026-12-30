@@ -1,25 +1,23 @@
 # Windows TSF 原型
 
-M2 針對 Windows 11 x64 桌面程式提供繁體中文 TSF 文字服務、注音、中英混打、候選窗與設定程式。
+M3 提供 Windows 11 x64 桌面程式的 MSI 測試包，包含繁體中文輸入法、候選窗、設定程式與 21 組詞庫。
 
-## 隔離環境試裝
+## 安裝與實機驗收
 
-使用可還原的 Windows 測試機，先安裝繁體中文（台灣）語言及 Visual C++ x64 執行階段。將成功工作產生的 EasySmartInput-Windows-x64-M2 解壓至受管理員保護的固定目錄，例如 Program Files 下的 EasySmartInput。保留 DLL 旁的 resources 目錄。此開發版登錄系統層級 COM 類別。
+在 Windows 11 x64 測試機安裝繁體中文（台灣）與 Visual C++ x64 執行階段。若曾用 M2 ZIP 試裝，先從原目錄用系統管理員身分執行 `./register.ps1 -Remove`。
 
-在該目錄以系統管理員身分開啟 64 位元 PowerShell，執行 `./register.ps1`。在「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」確認 EasySmartInput，使用 Win＋Space 切換。若清單尚未更新，先登出再登入。
+1. 從成功的 GitHub Actions 工作下載 MSI 並核對 SHA-256。以系統管理員權限安裝。Windows 預覽包目前沒有發行簽章。
+2. 到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」，加入 EasySmartInput，再用 Win＋Space 切換。需要時登出再登入。
+3. 在記事本輸入 `su3cl3`，確認「你好」只送出一次。選取既有文字後輸入再按 Esc，確認原文恢復。
+4. 在 Edge 的一般欄位、密碼欄、VS Code、Word 與 Windows Terminal 檢查組字、候選和焦點切換。另用不同縮放的兩台螢幕檢查候選窗。這些桌面結果待實機驗收。
 
-1. 在記事本鍵入 `su3cl3`，確認「你好」只送出一次。選取既有文字後輸入再按 Esc，確認原文恢復。
-2. 在 Edge 的一般輸入欄依次鍵入 `g3m/4`、Shift＋A、Shift＋P、Shift＋I，確認「使用 API」。切到第二個輸入框後檢查沒有殘留組字。
-3. 使用空白測試密碼欄，確認按鍵交由宿主處理。測試 Ctrl＋C、Alt＋Tab、長按、第一聲及 Shift 標點。
-4. 移除時先切換至其他鍵盤、關閉使用中的應用程式，從原目錄執行 `./register.ps1 -Remove`。重新登入確認已移除後即可刪除程式目錄。個人資料位於 %LOCALAPPDATA%\EasySmartInput。
-
-[開發計畫與驗收條件](PLAN.md)
+可從 Windows「已安裝的應用程式」解除安裝。升級後，重新開啟先前正在使用輸入法的程式以載入新版。如果安裝程式提示重新啟動，請儲存工作後依提示處理。個人資料存在 %LOCALAPPDATA%\EasySmartInput，可在設定程式內備份。
 
 ## 選字與設定
 
 - 未確認文字按左鍵會選取最後一個字，繼續按方向鍵可移動。按 ↑ 或 ↓ 從第一頁開啟候選。
 - 候選開啟後可使用 1–9 選擇目前欄、Page Up／Down 換頁，或按右鍵展開四欄。滑鼠可點候選詞或星號。
-- 開啟同目錄的 EasySmartInputSettings.exe，可調整詞庫、標點、每欄候選數、快捷片語與個人中文詞庫，或移除置頂。偏好與置頂從下一次組字同步到其他程序。
+- 開啟開始選單的「EasySmartInput 設定」，可調整詞庫、標點、每欄候選數、快捷片語與個人中文詞庫，或移除置頂。偏好與置頂從下一次組字同步到其他程序。
 - 匯出會寫入新的 JSON 檔案，還原前會確認是否取代目前的偏好和個人資料。沿用 macOS 的備份格式。備份會保留 macOS 的快捷鍵設定，Windows 原型使用本頁列出的按鍵。
 
 ## Windows x64 建置驗證
@@ -31,6 +29,12 @@ pwsh -NoProfile -File scripts/windows/build.ps1
 ~~~
 
 腳本會編譯兩個 TSF 測試程式、執行 Rust 工作區測試，接著將 C++ 測試程式連結至 Rust 靜態庫。在暫存目錄以中文及含空格的路徑驗證缺檔處理、注音、混打、偏好持久化與第 21 組詞庫。Rust 回傳的混打文字為「使用API」，平台層再套用中英間距。
+
+## MSI 建置與驗證
+
+完成 Windows x64 建置後，以 PowerShell 執行 `./scripts/windows/package.ps1`。腳本用固定版本 WiX 製作版本化 MSI，輸出至 target/windows-msi。若本機有發行憑證，傳入 `-SigningThumbprint` 並提供 Windows SDK 的 signtool.exe，腳本會簽署及驗證安裝包與執行檔。
+
+CI 用同一套程式組裝基準版及故障注入包。測試安裝、注入失敗後復原、舊 DLL 仍載入時升級、拒絕降版、移除登錄及保留個人資料。測試宿主也記錄第一鍵延遲、暖機後按鍵 p50／p95 和程序工作集。實機的畫面更新、長時間使用及五種應用程式的資源占用需另外量測。
 
 ## 測試範圍
 
