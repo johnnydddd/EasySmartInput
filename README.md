@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.26](https://img.shields.io/badge/source-v0.5.26-2563eb)](version.json)
+[![原始碼版本 v0.5.27](https://img.shields.io/badge/source-v0.5.27-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -241,8 +241,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.26",
-  "build": 86
+  "version": "0.5.27",
+  "build": 87
 }
 ```
 

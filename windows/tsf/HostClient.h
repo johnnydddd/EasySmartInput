@@ -72,7 +72,7 @@ class HostClient {
     bool ensureConnected();
     bool connectOnce();
     void disconnect() noexcept;
-    void launchHostIfNeeded() noexcept;
+    bool launchHostIfNeeded() noexcept;
     std::optional<json::JsonObject> roundTrip(const json::JsonObject& request);
     static std::wstring currentUserPipeName();
     static bool writeAll(HANDLE handle, const void* data, DWORD size) noexcept;

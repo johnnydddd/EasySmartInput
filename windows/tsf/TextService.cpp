@@ -36,13 +36,11 @@ public:
     HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie cookie) noexcept override {
         TF_SELECTION selection{};
         ULONG fetched = 0;
-        if (context_->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) != S_OK ||
-            !fetched || !selection.range) {
-            *out_ = Field::Editable;
-            return S_OK;
-        }
         ComPtr<ITfRange> range;
-        range.Attach(selection.range);
+        if (context_->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) == S_OK &&
+            fetched && selection.range) {
+            range.Attach(selection.range);
+        }
         *out_ = inspectField(context_.Get(), range.Get(), cookie);
         return S_OK;
     }
@@ -207,10 +205,12 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 comp->SetValue(client_, &v);
             }
         };
-        // 對應 <ime_cmodes.h> 之 TF_CONVERSIONMODE_ALPHANUMERIC (0x0) 與 TF_CONVERSIONMODE_NATIVE (0x1)
+        // 對應 <ime_cmodes.h> 之 TF_CONVERSIONMODE_ALPHANUMERIC (0x0) 與 TF_CONVERSIONMODE_NATIVE (0x1)。
+        // 現代 TSF 輸入法維持 OPENCLOSE=1，僅透過 INPUTMODE_CONVERSION 區分中／英，
+        // 避免英文模式將 OPENCLOSE 設為 0 時讓 CUAS／Qt 誤判輸入法已關閉而阻擋文字送出。
         constexpr DWORD kConversionModeAlphanumeric = 0x0000;
         constexpr DWORD kConversionModeNative = 0x0001;
-        setDword(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, english ? 0 : 1);
+        setDword(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
         setDword(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
                  english ? kConversionModeAlphanumeric : kConversionModeNative);
     }
@@ -249,6 +249,28 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         }
     }
 
+    void clearDisplayAttributes(ITfContext* context, TfEditCookie cookie, ITfRange* compositionRange) noexcept {
+        if (!context || !compositionRange) return;
+        ComPtr<ITfProperty> prop;
+        if (SUCCEEDED(context->GetProperty(GUID_PROP_ATTRIBUTE, &prop)) && prop) {
+            prop->Clear(cookie, compositionRange);
+        }
+    }
+
+    static ComPtr<ITfRange> queryInsertRange(ITfContext* context, TfEditCookie cookie) noexcept {
+        ComPtr<ITfInsertAtSelection> inserter;
+        if (FAILED(context->QueryInterface(IID_PPV_ARGS(&inserter))) || !inserter) return {};
+        ComPtr<ITfRange> range;
+        if (SUCCEEDED(inserter->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, &range)) && range) {
+            return range;
+        }
+        range.Reset();
+        if (SUCCEEDED(inserter->InsertTextAtSelection(cookie, 0, L"", 0, &range)) && range) {
+            return range;
+        }
+        return {};
+    }
+
     void bindContext(ITfContext* context) {
         if (context == context_.Get()) return;
         finish();
@@ -277,23 +299,26 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     void toggleModeNow() {
         auto context = context_;
         if (!context || secure_) return;
+        ComPtr<TextService> self(this);
         BOOL ignored = FALSE;
         KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Printable},
-            [&](TfEditCookie cookie, const InputGate::Edit& edit) {
-                return applyEvent(context.Get(), cookie, edit, makeJsonEvent(L"toggle_input_mode"));
+            [self, context](TfEditCookie cookie, const InputGate::Edit& edit) {
+                const bool handled = self->applyEvent(context.Get(), cookie, edit, makeJsonEvent(L"toggle_input_mode"));
+                self->syncSystemModeIndicators(true);
+                return handled;
             }, &ignored);
-        syncSystemModeIndicators(true);
     }
 
     void confirmSnippet(const std::wstring& trigger) {
         auto context = context_;
         if (!context || secure_ || trigger.empty()) return;
+        ComPtr<TextService> self(this);
         BOOL ignored = FALSE;
         KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Editing, true},
-            [&](TfEditCookie cookie, const InputGate::Edit& edit) {
+            [self, context, trigger](TfEditCookie cookie, const InputGate::Edit& edit) {
                 auto op = makeJsonEvent(L"confirm_snippet");
                 op.SetNamedValue(L"trigger", json::JsonValue::CreateStringValue(trigger));
-                return applyEvent(context.Get(), cookie, edit, op);
+                return self->applyEvent(context.Get(), cookie, edit, op);
             }, &ignored);
     }
 
@@ -335,22 +360,23 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 result = response->GetNamedObject(field);
                 result->SetNamedValue(L"task", json::JsonValue::CreateStringValue(punctuation ? L"punctuate" : L"rank"));
                 return true;
-            }, &ignored);
+            }, &ignored, false);
         return result;
     }
 
     void deliverAi(const json::JsonObject& operation) {
         auto context = context_;
         if (!context) return;
+        ComPtr<TextService> self(this);
         BOOL ignored = FALSE;
         KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Editing, true},
-            [&](TfEditCookie cookie, const InputGate::Edit& edit) {
-                if (!aiAccess(context.Get(), cookie, edit)) { ai_.cancel(); return false; }
+            [self, context, operation](TfEditCookie cookie, const InputGate::Edit& edit) {
+                if (!self->aiAccess(context.Get(), cookie, edit)) { self->ai_.cancel(); return false; }
                 if (operation.GetNamedString(L"type") == L"apply_ai_punctuation") {
-                    (void)host_.sendRawEvent(operation, true);
+                    (void)self->host_.sendRawEvent(operation, true);
                     return true;
                 }
-                return applyEvent(context.Get(), cookie, edit, operation, true);
+                return self->applyEvent(context.Get(), cookie, edit, operation, true);
             }, &ignored);
     }
 
@@ -390,11 +416,12 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     void candidate(CandidateAction action, UINT index) {
         auto context = context_;
         if (!context || !panel_.count() || index >= panel_.count()) return;
+        ComPtr<TextService> self(this);
         BOOL ignored = FALSE;
         const HRESULT hr = KeyEditSession::dispatch(context.Get(), client_, gate_,
-            {Key::CandidateNavigation, true, true}, [&](TfEditCookie cookie, const InputGate::Edit& edit) {
-                auto output = host_.candidateCommand(makeCandidateCommand(action, index));
-                return output && applyOutput(context.Get(), cookie, edit, std::move(*output), false, false);
+            {Key::CandidateNavigation, true, true}, [self, context, action, index](TfEditCookie cookie, const InputGate::Edit& edit) {
+                auto output = self->host_.candidateCommand(makeCandidateCommand(action, index));
+                return output && self->applyOutput(context.Get(), cookie, edit, std::move(*output), false, false);
             }, &ignored);
         if (FAILED(hr) && panel_.count()) {
             panel_.output.error = L"暫時無法修改，請再試一次";
@@ -431,7 +458,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             KeyEditSession::dispatch(context.Get(), client_, cleanup, {Key::Editing, true},
                 [composition](TfEditCookie cookie, const InputGate::Edit&) {
                     return SUCCEEDED(composition->EndComposition(cookie));
-                }, &ignored);
+                }, &ignored, false);
         } catch (...) {}
     }
 
@@ -473,33 +500,55 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     bool applyOutput(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit,
                      Output output, bool fromAi, bool scheduleAiCandidate) {
         if (!fromAi) ai_.cancel();
-        TF_SELECTION selection{};
-        ULONG fetched = 0;
-        if (context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) != S_OK ||
-            !fetched || !selection.range) return false;
-        ComPtr<ITfRange> range;
-        range.Attach(selection.range);
-        if (inspectField(context, range.Get(), cookie) != Field::Editable || !edit.current()) {
+        const bool transitory = isTransitoryContext(context);
+
+        ComPtr<ITfRange> selectionRange;
+        {
+            TF_SELECTION selection{};
+            ULONG fetched = 0;
+            if (context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) == S_OK &&
+                fetched && selection.range) {
+                selectionRange.Attach(selection.range);
+            }
+        }
+        if (inspectField(context, selectionRange.Get(), cookie) != Field::Editable || !edit.current()) {
             if (edit.current()) finish();
             return false;
         }
+
         auto composition = composition_;
+        ComPtr<ITfRange> range;
         if (composition) {
             ComPtr<ITfRange> marked;
-            winrt::check_hresult(composition->GetRange(&marked));
-            LONG startDifference = 0, endDifference = 0;
-            winrt::check_hresult(range->CompareStart(cookie, caret_ ? caret_.Get() : marked.Get(),
-                                                    caret_ ? TF_ANCHOR_START : TF_ANCHOR_END, &startDifference));
-            winrt::check_hresult(range->CompareEnd(cookie, caret_ ? caret_.Get() : marked.Get(),
-                                                  TF_ANCHOR_END, &endDifference));
-            if (startDifference || endDifference) {
+            if (FAILED(composition->GetRange(&marked)) || !marked) {
                 resetComposition();
                 composition->EndComposition(cookie);
                 return false;
             }
+            // 原生 TSF 文件若偵測到游標已移動離開上次組字區，先同步結束舊組字避免覆寫錯位；
+            // CUAS（TS_SS_TRANSITORY，如 Qt／LINE）由宿主透過 OnCompositionTerminated／OnSetFocus 管理組字生命週期。
+            if (!transitory && selectionRange) {
+                LONG startDifference = 0, endDifference = 0;
+                const HRESULT cmpStart = selectionRange->CompareStart(
+                    cookie, caret_ ? caret_.Get() : marked.Get(),
+                    caret_ ? TF_ANCHOR_START : TF_ANCHOR_END, &startDifference);
+                const HRESULT cmpEnd = selectionRange->CompareEnd(
+                    cookie, caret_ ? caret_.Get() : marked.Get(),
+                    TF_ANCHOR_END, &endDifference);
+                if (SUCCEEDED(cmpStart) && SUCCEEDED(cmpEnd) && (startDifference || endDifference)) {
+                    if (host_.hasSession()) {
+                        (void)host_.handleEvent(makeJsonEvent(L"reset"));
+                    }
+                    resetComposition();
+                    clearDisplayAttributes(context, cookie, marked.Get());
+                    composition->EndComposition(cookie);
+                    return false;
+                }
+            }
             range = marked;
         }
         if (!edit.current()) return false;
+
         const auto& prefs = host_.preferences();
         ai_.configure(prefs.aiModelTier, prefs.aiExecutionProvider);
         panel_.rows = prefs.candidatePageSize;
@@ -511,54 +560,117 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (fromAi && output.composing && output.text == rendered_) return true;
         if (!output.handled && output.text.empty()) return false;
 
-        if (!composition && output.composing) {
-            wchar_t saved[4097];
-            ULONG length = 0;
-            winrt::check_hresult(range->GetText(cookie, 0, saved, ARRAYSIZE(saved), &length));
-            if (length == ARRAYSIZE(saved)) { resetComposition(); return false; }
-            original_.assign(saved, length);
+        // 無活躍組字且無文字需要寫入時（例如僅切換中英模式），直接更新 UI，避免 SetText("") 誤刪既有選取文字
+        if (!composition && !output.composing && output.text.empty()) {
+            panel_.clear();
+            snippetPanel_.hide();
+            aiHintPanel_.hide();
+            return output.handled;
+        }
+
+        // 無論進入預編輯組字或直接送出單字／數字／標點／英文，皆統一建立 TSF Composition，
+        // 讓走 CUAS（IMM32 橋接，例如 Qt／LINE）的程式能完整收到 WM_IME_COMPOSITION 與 GCS_RESULTSTR。
+        bool directInserted = false;
+        if (!composition) {
+            if (transitory) {
+                range = queryInsertRange(context, cookie);
+                if (!range) range = selectionRange;
+            } else {
+                range = selectionRange;
+                if (!range) range = queryInsertRange(context, cookie);
+            }
+            if (!range) return false;
+
+            original_.clear();
+            if (!transitory && output.composing) {
+                wchar_t saved[4097];
+                ULONG length = 0;
+                if (SUCCEEDED(range->GetText(cookie, 0, saved, ARRAYSIZE(saved), &length))) {
+                    if (length == ARRAYSIZE(saved)) {
+                        resetComposition();
+                        return false;
+                    }
+                    original_.assign(saved, length);
+                }
+            }
+
             ComPtr<ITfContextComposition> owner;
-            winrt::check_hresult(context->QueryInterface(IID_PPV_ARGS(&owner)));
-            if (!edit.current()) return false;
-            winrt::check_hresult(owner->StartComposition(cookie, range.Get(), this, &composition));
-            if (!composition || !edit.current()) {
-                if (composition) composition->EndComposition(cookie);
+            if (SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&owner))) && owner) {
+                if (!edit.current()) return false;
+                HRESULT startHr = owner->StartComposition(cookie, range.Get(), this, &composition);
+                if ((FAILED(startHr) || !composition) && !transitory) {
+                    if (auto fallbackRange = queryInsertRange(context, cookie)) {
+                        range = fallbackRange;
+                        startHr = owner->StartComposition(cookie, range.Get(), this, &composition);
+                    }
+                }
+                if (SUCCEEDED(startHr) && composition) {
+                    if (!edit.current()) {
+                        composition->EndComposition(cookie);
+                        resetComposition();
+                        return false;
+                    }
+                    composition_ = composition;
+                    range.Reset();
+                    winrt::check_hresult(composition->GetRange(&range));
+                } else if (output.composing) {
+                    resetComposition();
+                    return false;
+                }
+            } else if (output.composing) {
                 resetComposition();
                 return false;
             }
-            composition_ = composition;
-            range.Reset();
-            winrt::check_hresult(composition->GetRange(&range));
         }
         if (!edit.current()) return false;
 
         const bool cancel = composition && !output.composing && output.text.empty();
         const auto& text = cancel ? original_ : output.text;
-        winrt::check_hresult(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())));
+        if (!composition && !output.composing) {
+            ComPtr<ITfInsertAtSelection> inserter;
+            ComPtr<ITfRange> inserted;
+            if (SUCCEEDED(context->QueryInterface(IID_PPV_ARGS(&inserter))) && inserter &&
+                SUCCEEDED(inserter->InsertTextAtSelection(
+                    cookie, 0, text.data(), static_cast<LONG>(text.size()), &inserted)) && inserted) {
+                range = inserted;
+                directInserted = true;
+            }
+        }
+        if (!directInserted) {
+            winrt::check_hresult(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())));
+        }
         if (!edit.current()) return output.handled;
 
         rendered_ = output.composing ? output.text : std::wstring{};
 
-        // 為未確認組字套用虛線底線與句中選取粗實線底線
-        if (output.composing && composition) {
+        // 為未確認組字套用虛線底線與句中選取粗實線底線；結束組字前先清除屬性避免底線殘留
+        if (composition) {
             ComPtr<ITfRange> compRange;
             if (SUCCEEDED(composition->GetRange(&compRange)) && compRange) {
-                applyDisplayAttributes(context, cookie, compRange.Get(), output.selectionStart, output.caret);
+                if (output.composing) {
+                    applyDisplayAttributes(context, cookie, compRange.Get(), output.selectionStart, output.caret);
+                } else {
+                    clearDisplayAttributes(context, cookie, compRange.Get());
+                }
             }
         }
 
+        ComPtr<ITfRange> caretRange;
+        if (FAILED(range->Clone(&caretRange)) || !caretRange) {
+            caretRange = range;
+        }
         if (!cancel) {
             if (output.composing) {
-                range->Collapse(cookie, TF_ANCHOR_START);
+                caretRange->Collapse(cookie, TF_ANCHOR_START);
                 LONG shifted = 0;
-                range->ShiftEnd(cookie, static_cast<LONG>(output.caret), &shifted, nullptr);
-                range->ShiftStart(cookie, static_cast<LONG>(output.selectionStart), &shifted, nullptr);
+                caretRange->ShiftEnd(cookie, static_cast<LONG>(output.caret), &shifted, nullptr);
+                caretRange->ShiftStart(cookie, static_cast<LONG>(output.selectionStart), &shifted, nullptr);
             } else {
-                range->Collapse(cookie, TF_ANCHOR_END);
+                caretRange->Collapse(cookie, TF_ANCHOR_END);
             }
         }
 
-        TF_SELECTION caretSel{range.Get(),
+        TF_SELECTION caretSel{caretRange.Get(),
             {output.composing && output.selectionStart != output.caret ? TF_AE_END : TF_AE_NONE, FALSE}};
         if (edit.current()) context->SetSelection(cookie, 1, &caretSel);
 
@@ -570,7 +682,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 composition->EndComposition(cookie);
             } else if (output.composing) {
                 caret_.Reset();
-                range->Clone(&caret_);
+                caretRange->Clone(&caret_);
             }
             if (edit.current()) {
                 const bool handled = output.handled;
@@ -585,16 +697,16 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 panel_.output = std::move(output);
                 try {
                     auto manager = manager_;
-                    if (manager) panel_.update(manager.Get(), context, range.Get(), cookie, uiOnly_);
+                    if (manager) panel_.update(manager.Get(), context, caretRange.Get(), cookie, uiOnly_);
                 } catch (...) { panel_.clear(); }
                 if (!uiOnly_ && composingNow && !hasCandidates && !snippetTrigger.empty()) {
-                    snippetPanel_.update(context, range.Get(), cookie, snippetTrigger, snippetExpansion);
+                    snippetPanel_.update(context, caretRange.Get(), cookie, snippetTrigger, snippetExpansion);
                 } else {
                     snippetPanel_.hide();
                 }
                 if (!uiOnly_ && composingNow && !hasCandidates &&
                     host_.preferences().showAiHint && !aiText.empty()) {
-                    aiHintPanel_.showNotice(context, range.Get(), cookie, aiKind, aiText);
+                    aiHintPanel_.showNotice(context, caretRange.Get(), cookie, aiKind, aiText);
                 } else if (!composingNow || hasCandidates) {
                     aiHintPanel_.hide();
                 }
@@ -703,7 +815,14 @@ public:
             if (shiftDown_) shiftDirty_ = true;
             bindContext(context);
             auto key = keyForContext(context, vk);
-            *eaten = key.has_value() && gate_.test(key->state) ? TRUE : FALSE;
+            if (!key.has_value() || !gate_.test(key->state)) {
+                return S_OK;
+            }
+            // 常駐宿主無法連線時絕不在 OnTestKeyDown 吃鍵，避免 CUAS 將按鍵轉為 VK_PROCESSKEY 鎖死輸入
+            if (!host_.hasSession() && !host_.openSession(currentProcessFileName())) {
+                return S_OK;
+            }
+            *eaten = TRUE;
         } catch (...) {
             *eaten = FALSE;
         }
@@ -731,9 +850,12 @@ public:
             bindContext(context);
             auto key = keyForContext(context, vk);
             if (!key) return S_OK;
-            const HRESULT hr = KeyEditSession::dispatch(context, client_, gate_, key->state,
-                [&](TfEditCookie cookie, const InputGate::Edit& edit) {
-                    return applyKey(context, cookie, edit, vk, *key);
+            ComPtr<TextService> self(this);
+            ComPtr<ITfContext> ctx(context);
+            const Stroke stroke = *key;
+            const HRESULT hr = KeyEditSession::dispatch(context, client_, gate_, stroke.state,
+                [self, ctx, vk, stroke](TfEditCookie cookie, const InputGate::Edit& edit) {
+                    return self->applyKey(ctx.Get(), cookie, edit, vk, stroke);
                 }, eaten);
             if (FAILED(hr)) finish();
         } catch (...) { finish(); }
@@ -794,7 +916,12 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* composition) noexcept override {
-        if (composition == composition_.Get()) resetComposition();
+        if (composition == composition_.Get()) {
+            if (host_.hasSession()) {
+                try { (void)host_.handleEvent(makeJsonEvent(L"reset")); } catch (...) {}
+            }
+            resetComposition();
+        }
         return S_OK;
     }
 

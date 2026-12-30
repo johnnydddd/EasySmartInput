@@ -6,13 +6,33 @@
 
 // In-memory host. MSCTF supplies the real context, ranges, edit locks and composition.
 class TextStore final : public Microsoft::WRL::RuntimeClass<
-    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, ITextStoreACP, ITfInputScope> {
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+    ITextStoreACP, ITfContextOwnerCompositionSink, ITfInputScope> {
     esi::ComPtr<ITextStoreACPSink> sink_;
     bool requested_ = false;
 public:
     std::wstring text;
     TS_SELECTION_ACP selection{0, 0, {TS_AE_NONE, FALSE}};
     InputScope scope = IS_DEFAULT;
+    DWORD staticFlags = TS_SS_NOHIDDENTEXT;
+    bool failGetSelectionWithoutComposition = false;
+    bool requireCompositionForSetText = false;
+    int activeCompositions = 0;
+    int compositionStarts = 0;
+    int compositionEnds = 0;
+
+    STDMETHOD(OnStartComposition)(ITfCompositionView*, BOOL* ok) override {
+        if (ok) *ok = TRUE;
+        ++activeCompositions;
+        ++compositionStarts;
+        return S_OK;
+    }
+    STDMETHOD(OnUpdateComposition)(ITfCompositionView*, ITfRange*) override { return S_OK; }
+    STDMETHOD(OnEndComposition)(ITfCompositionView*) override {
+        if (activeCompositions > 0) --activeCompositions;
+        ++compositionEnds;
+        return S_OK;
+    }
 
     STDMETHOD(AdviseSink)(REFIID iid, IUnknown* sink, DWORD) override {
         if (iid != IID_ITextStoreACPSink) return E_NOINTERFACE;
@@ -26,7 +46,7 @@ public:
         return S_OK;
     }
     STDMETHOD(GetStatus)(TS_STATUS* status) override {
-        *status = {0, TS_SS_NOHIDDENTEXT};
+        *status = {0, staticFlags};
         return S_OK;
     }
     STDMETHOD(QueryInsert)(LONG start, LONG end, ULONG, LONG* a, LONG* b) override {
@@ -35,6 +55,10 @@ public:
         return S_OK;
     }
     STDMETHOD(GetSelection)(ULONG, ULONG count, TS_SELECTION_ACP* out, ULONG* fetched) override {
+        if (failGetSelectionWithoutComposition && activeCompositions == 0) {
+            *fetched = 0;
+            return TS_E_NOSELECTION;
+        }
         *fetched = count ? 1 : 0;
         if (count) *out = selection;
         return S_OK;
@@ -61,6 +85,7 @@ public:
     }
     STDMETHOD(SetText)(DWORD, LONG start, LONG end, const WCHAR* replacement, ULONG size,
                        TS_TEXTCHANGE* change) override {
+        if (requireCompositionForSetText && activeCompositions == 0) return E_FAIL;
         if (start < 0 || start > end || end > static_cast<LONG>(text.size())) return TS_E_INVALIDPOS;
         text.replace(start, end - start, replacement ? replacement : L"", size);
         auto after = start + static_cast<LONG>(size);

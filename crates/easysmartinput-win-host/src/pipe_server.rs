@@ -181,10 +181,14 @@ pub fn current_user_sid() -> io::Result<String> {
 }
 
 /// 建構允許目前使用者與 AppContainer（Win11 新版記事本／UWP／Edge）連線的 SDDL。
+/// 同時設定 Low Mandatory Level SACL，避免宿主由較高權限啟動或目標程式處於低完整性層級時，
+/// 在 Mandatory Integrity Control 檢查被拒絕連線。
 fn build_pipe_security_descriptor(user_sid: &str) -> io::Result<SecurityDescriptor> {
-    // D: DACL — 允許目前使用者 SID、ALL APPLICATION PACKAGES (AC) 與
-    // ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-2) 讀寫此管線。
-    let sddl = format!("D:(A;;GRGW;;;{user_sid})(A;;GRGW;;;AC)(A;;GRGW;;;S-1-15-2-2)");
+    // D: DACL — 僅允許目前使用者 SID、ALL APPLICATION PACKAGES (AC) 與
+    // ALL RESTRICTED APPLICATION PACKAGES (S-1-15-2-2) 讀寫此管線；
+    // S: SACL — Low Mandatory Level (LW) 允許同使用者的低／中／高完整性與沙盒程序連線。
+    let sddl =
+        format!("D:(A;;GRGW;;;{user_sid})(A;;GRGW;;;AC)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)");
     let wide = to_wide_null(&sddl);
     let mut sd = ptr::null_mut();
     let ok = unsafe {

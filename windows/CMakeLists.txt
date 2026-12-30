@@ -36,6 +36,8 @@ add_library(EasySmartInput SHARED
   tsf/Service.def)
 target_link_libraries(EasySmartInput PRIVATE
   windowsapp ole32 oleaut32 uuid user32 gdi32 advapi32 kernel32 shell32 d2d1 dwrite dwmapi)
+# 靜態連結 CRT（/MT），避免注入 LINE 等自帶舊版 vcruntime140／msvcp140 DLL 或缺少 x86 Redist 的宿主程序時載入失敗
+set_property(TARGET EasySmartInput PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
 if(ESI_TSF_ONLY)
   return()

@@ -5,6 +5,7 @@
 #include <msctf.h>
 #include <inputscope.h>
 #include <wrl/client.h>
+#include <cwchar>
 
 namespace esi {
 
@@ -39,21 +40,43 @@ inline Field classifyScopes(const InputScope* scopes, UINT count) noexcept {
     return Field::Editable;
 }
 
-// 須在 TSF 讀取鎖內呼叫。同時核對唯讀旗標、傳統 Win32 ES_PASSWORD 視窗樣式與 InputScope。
+// 僅傳統 Win32 Edit／RichEdit 類別的樣式低 16 位元 0x0020 才代表 ES_PASSWORD。
+// 其他類別（例如 Qt 自繪視窗、Dialog 的 DS_LOCALEDIT、Button 的 BS_LEFTTEXT）
+// 皆重用相同位元，不得將非編輯框視窗誤判為密碼欄位。
+inline bool isEditControlClassName(const wchar_t* className) noexcept {
+    if (!className || !className[0]) return false;
+    return _wcsicmp(className, L"Edit") == 0 ||
+           _wcsnicmp(className, L"RichEdit", 8) == 0;
+}
+
+inline bool isTransitoryContext(ITfContext* context) noexcept {
+    if (!context) return false;
+    TF_STATUS status{};
+    return SUCCEEDED(context->GetStatus(&status)) &&
+           ((status.dwStaticFlags & TS_SS_TRANSITORY) != 0);
+}
+
+// 須在 TSF 讀取鎖內呼叫。同時核對唯讀旗標、傳統 Win32 Edit/RichEdit 的 ES_PASSWORD 樣式與 InputScope。
+// 允許 range 為 nullptr（CUAS 暫時性上下文於組字前可能尚未提供選取範圍）。
 inline Field inspectField(ITfContext* context, ITfRange* range, TfEditCookie cookie) noexcept {
-    if (!context || !range) return Field::Unknown;
+    if (!context) return Field::Unknown;
     TF_STATUS status{};
     if (FAILED(context->GetStatus(&status))) return Field::Unknown;
     if (status.dwDynamicFlags & TS_SD_READONLY) return Field::ReadOnly;
 
-    // 雙重保護：針對未設定 TSF InputScope 的傳統 Win32 密碼框檢查 ES_PASSWORD 樣式
+    // 雙重保護：針對未設定 TSF InputScope 的傳統 Win32 Edit／RichEdit 密碼框檢查 ES_PASSWORD 樣式
     Microsoft::WRL::ComPtr<ITfContextView> view;
     HWND hostWindow = nullptr;
     if (SUCCEEDED(context->GetActiveView(&view)) && view && SUCCEEDED(view->GetWnd(&hostWindow)) && hostWindow) {
-        if ((GetWindowLongW(hostWindow, GWL_STYLE) & ES_PASSWORD) != 0) {
+        wchar_t className[64]{};
+        if (GetClassNameW(hostWindow, className, ARRAYSIZE(className)) > 0 &&
+            isEditControlClassName(className) &&
+            (GetWindowLongW(hostWindow, GWL_STYLE) & ES_PASSWORD) != 0) {
             return Field::Password;
         }
     }
+
+    if (!range) return Field::Editable;
 
     Microsoft::WRL::ComPtr<ITfReadOnlyProperty> property;
     if (FAILED(context->GetAppProperty(GUID_PROP_INPUTSCOPE, &property)) || !property)

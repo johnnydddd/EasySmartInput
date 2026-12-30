@@ -77,14 +77,14 @@ bool HostClient::connectOnce() {
     return false;
 }
 
-void HostClient::launchHostIfNeeded() noexcept {
+bool HostClient::launchHostIfNeeded() noexcept {
     const ULONGLONG now = GetTickCount64();
-    if (lastLaunchAttempt_ && now - lastLaunchAttempt_ < kLaunchCooldownMs) return;
+    if (lastLaunchAttempt_ && now - lastLaunchAttempt_ < kLaunchCooldownMs) return false;
     lastLaunchAttempt_ = now;
     try {
         const auto hostExe = installRootDirectory() / L"EasySmartInputHost.exe";
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(hostExe, ec)) return;
+        if (!std::filesystem::is_regular_file(hostExe, ec)) return false;
         std::wstring command = L"\"" + hostExe.wstring() + L"\"";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -94,15 +94,17 @@ void HostClient::launchHostIfNeeded() noexcept {
                            hostExe.parent_path().c_str(), &startup, &child)) {
             CloseHandle(child.hThread);
             CloseHandle(child.hProcess);
+            return true;
         }
     } catch (...) {}
+    return false;
 }
 
 bool HostClient::ensureConnected() {
     if (pipe_ != INVALID_HANDLE_VALUE) return true;
     if (connectOnce()) return true;
-    launchHostIfNeeded();
-    // 給予剛啟動的常駐宿主短暫初始化時間，逾時即安全退讓不卡鍵盤
+    if (!launchHostIfNeeded()) return false;
+    // 僅於本次確實新啟動常駐宿主時短暫等待管線就緒，冷卻期間不重複阻塞鍵盤
     for (int wait = 0; wait < 20; ++wait) {
         Sleep(25);
         if (connectOnce()) return true;

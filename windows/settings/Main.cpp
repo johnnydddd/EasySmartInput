@@ -85,7 +85,7 @@ class SettingsApp {
     ComPtr<ICoreWebView2Controller> controller_;
     ComPtr<ICoreWebView2> webview_;
     bool micaEnabled_ = false;
-    std::wstring version_ = L"0.5.26";
+    std::wstring version_ = L"0.5.27";
     int build_ = 86;
 
     void loadCatalogAndVersion() {

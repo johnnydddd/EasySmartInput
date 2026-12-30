@@ -259,6 +259,50 @@ int wmain(int argc, wchar_t** argv) try {
     context.Swap(passwordContext);
     press(VK_RETURN, false);
     check(passwordDocument->Pop(TF_POPF_ALL), "pop password");
+
+    // 模擬 CUAS 暫時性上下文（如 Qt／LINE 等 IMM32 橋接桌面程式）：
+    // 未建立組字前 GetSelection 回傳 TS_E_NOSELECTION，且所有寫入（含組字與直接送字）皆須經由 Composition 完成。
+    {
+        ComPtr<ITfDocumentMgr> cuasDocument;
+        check(manager->CreateDocumentMgr(&cuasDocument), "cuas document");
+        auto cuasStore = Microsoft::WRL::Make<TextStore>();
+        cuasStore->staticFlags = TS_SS_NOHIDDENTEXT | TS_SS_TRANSITORY;
+        cuasStore->failGetSelectionWithoutComposition = true;
+        cuasStore->requireCompositionForSetText = true;
+        ComPtr<ITfContext> cuasContext;
+        check(cuasDocument->CreateContext(client, 0, static_cast<ITextStoreACP*>(cuasStore.Get()),
+                                          &cuasContext, &cookie), "cuas context");
+        check(cuasDocument->Push(cuasContext.Get()), "push cuas");
+        if (headless) check(host->sink->OnSetFocus(FALSE), "blur before cuas");
+        check(manager->SetFocus(cuasDocument.Get()), "focus cuas");
+        context.Swap(cuasContext);
+        if (headless) check(host->sink->OnSetFocus(TRUE), "focus cuas sink");
+
+        // 1. 中文組字與送出
+        for (char c : std::string_view("SU3CL3")) press(c);
+        if (cuasStore->text != L"你好") throw std::runtime_error("CUAS preedit failed");
+        press(VK_RETURN);
+        if (cuasStore->text != L"你好" || cuasStore->activeCompositions != 0)
+            throw std::runtime_error("CUAS commit did not end composition cleanly");
+
+        // 2. 非組字直接送出數字鍵（須自動包在 StartComposition -> SetText -> EndComposition 內）
+        const int startsBeforeDigit = cuasStore->compositionStarts;
+        const int endsBeforeDigit = cuasStore->compositionEnds;
+        press(VK_NUMPAD7);
+        if (cuasStore->text != L"你好7" ||
+            cuasStore->compositionStarts <= startsBeforeDigit ||
+            cuasStore->compositionEnds <= endsBeforeDigit ||
+            cuasStore->activeCompositions != 0) {
+            throw std::runtime_error("CUAS direct commit did not go through composition lifecycle");
+        }
+
+        // 3. 切回原文件還原後續測試
+        if (headless) check(host->sink->OnSetFocus(FALSE), "blur cuas");
+        check(manager->SetFocus(document.Get()), "restore document after cuas");
+        context.Swap(cuasContext);
+        if (headless) check(host->sink->OnSetFocus(TRUE), "focus main after cuas");
+        check(cuasDocument->Pop(TF_POPF_ALL), "pop cuas");
+    }
     if (headless) {
         press('G');
         press('4');
