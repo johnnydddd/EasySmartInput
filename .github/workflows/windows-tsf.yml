@@ -64,7 +64,7 @@ jobs:
 
   windows:
     needs: [dictionaries, ai-model]
-    if: ${{ !failure() && !cancelled() && needs.dictionaries.result == 'success' && (needs.ai-model.result == 'success' || needs.ai-model.result == 'skipped') }}
+    if: ${{ always() && !cancelled() && needs.dictionaries.result == 'success' && (needs.ai-model.result == 'success' || needs.ai-model.result == 'skipped') }}
     runs-on: windows-2022
     timeout-minutes: 25
     env:
