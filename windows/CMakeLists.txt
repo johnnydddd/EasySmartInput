@@ -9,7 +9,11 @@ if(NOT ESI_TSF_ONLY AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 
 set(CMAKE_CXX_STANDARD 17)
-add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+add_compile_options(
+  $<$<COMPILE_LANGUAGE:CXX>:/W4>
+  $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
+  $<$<COMPILE_LANGUAGE:CXX>:/EHsc>
+  $<$<COMPILE_LANGUAGE:RC>:/c65001>)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # Thin TSF Client DLL（支援 x64 與 x86 雙架構）：
@@ -41,7 +45,7 @@ endif()
 set(engine "${CMAKE_CURRENT_SOURCE_DIR}/../target/x86_64-pc-windows-msvc/release/easysmartinput_ffi.lib")
 
 add_executable(ServiceSmoke tsf/InputScopeGuids.cpp tests/ServiceSmoke.cpp)
-target_link_libraries(ServiceSmoke PRIVATE windowsapp ole32 oleaut32 uuid shell32)
+target_link_libraries(ServiceSmoke PRIVATE windowsapp ole32 oleaut32 uuid user32 advapi32 shell32)
 
 set(webview2 "${CMAKE_CURRENT_SOURCE_DIR}/../target/windows-webview2/sdk/build/native")
 add_executable(EasySmartInputSettings WIN32
@@ -51,7 +55,7 @@ add_executable(EasySmartInputSettings WIN32
   resources/App.rc)
 target_include_directories(EasySmartInputSettings PRIVATE "${webview2}/include")
 target_link_libraries(EasySmartInputSettings PRIVATE "${engine}"
-  "${webview2}/x64/WebView2LoaderStatic.lib"
+  "${webview2}/x64/WebView2Loader.dll.lib"
   windowsapp ole32 oleaut32 uuid user32 gdi32 comdlg32 dwmapi winhttp version
   ws2_32 userenv bcrypt ntdll advapi32 kernel32 shell32 synchronization)
 

@@ -138,8 +138,8 @@ void ModeToastWindow::paint() noexcept {
     target_->Clear(palette.surface);
     if (fmt) {
         brush->SetColor(palette.textPrimary);
-        target_->DrawTextW(message_.c_str(), static_cast<UINT32>(message_.size()), fmt.Get(),
-                           D2D1::RectF(12.0f, 0.0f, widthDip_ - 12.0f, heightDip_), brush.Get());
+        res.drawText(target_.Get(), message_, fmt.Get(),
+                     D2D1::RectF(12.0f, 0.0f, widthDip_ - 12.0f, heightDip_), brush.Get());
     }
     brush->SetColor(palette.border);
     target_->DrawRectangle(D2D1::RectF(0.5f, 0.5f, widthDip_ - 0.5f, heightDip_ - 0.5f), brush.Get(), 1.0f);

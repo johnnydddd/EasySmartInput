@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force "$out/x86" | Out-Null
 rustc -Vv
 Write-Host "Windows SDK $env:WindowsSDKVersion"
 foreach ($test in 'InputGateTests', 'EditSessionTests') {
-    cl.exe /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "windows/tests/$test.cpp" "/Fe:$out/$test.exe" "/Fo:$out/$test.obj" ole32.lib uuid.lib
+    cl.exe /nologo /std:c++17 /EHsc /W4 /WX /utf-8 "windows/tests/$test.cpp" "/Fe:$out/$test.exe" "/Fo:$out/$test.obj" ole32.lib uuid.lib user32.lib
     & "$out/$test.exe"
 }
 if ($env:ESI_ENGINE_CACHE_HIT -ne 'true') {
@@ -39,6 +39,7 @@ cmake --build target/windows --config Release
 Copy-Item target/windows/Release/EasySmartInput.dll $out
 Copy-Item scripts/windows/register.ps1 $out
 Copy-Item target/windows/Release/EasySmartInputSettings.exe $out
+Copy-Item target/windows-webview2/sdk/build/native/x64/WebView2Loader.dll $out
 
 # 2. 建置 32 位元 Thin TSF DLL（供 32 位元桌面應用程式連線同一 Per-User Host）
 cmake -S windows -B target/windows-x86 -A Win32 -DESI_TSF_ONLY=ON

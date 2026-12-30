@@ -9,8 +9,7 @@ namespace esi {
 // 單擊左鍵切換中英混打與全英文模式，右鍵開啟快速設定與標點選單。
 class LangBarButton final : public Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-    ITfLangBarItemButton,
-    ITfLangBarItem,
+    Microsoft::WRL::ChainInterfaces<ITfLangBarItemButton, ITfLangBarItem>,
     ITfSource> {
     ComPtr<ITfLangBarItemSink> sink_;
     bool englishMode_ = false;

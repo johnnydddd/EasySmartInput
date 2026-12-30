@@ -50,6 +50,12 @@ public:
         bool wrap = false) const noexcept;
 
     float measureTextWidth(const std::wstring& text, IDWriteTextFormat* format, float maxWidth = 1000.0f) const noexcept;
+
+    // 統一以 IDWriteTextLayout + DrawTextLayout 繪製文字，徹底避開 Win32 DrawText 巨集衝突
+    void drawText(ID2D1RenderTarget* target, const std::wstring& text,
+                  IDWriteTextFormat* format, const D2D1_RECT_F& rect,
+                  ID2D1Brush* brush,
+                  D2D1_DRAW_TEXT_OPTIONS options = D2D1_DRAW_TEXT_OPTIONS_CLIP) const noexcept;
 };
 
 // 讀取系統是否啟用深色模式與系統強調色，回傳對應 Fluent 2 色票

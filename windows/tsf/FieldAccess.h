@@ -23,7 +23,6 @@ inline Field classifyScopes(const InputScope* scopes, UINT count) noexcept {
             case IS_DIGITS:
             case IS_NUMBER:
             case IS_NUMBER_FULLWIDTH:
-            case IS_NUMBER_HALFWIDTH:
             case IS_ONECHAR:
             case IS_TELEPHONE_FULLTELEPHONENUMBER:
             case IS_TELEPHONE_COUNTRYCODE:

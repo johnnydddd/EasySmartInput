@@ -95,6 +95,22 @@ float RenderResources::measureTextWidth(
     return std::ceil(metrics.widthIncludingTrailingWhitespace);
 }
 
+void RenderResources::drawText(
+    ID2D1RenderTarget* target, const std::wstring& text,
+    IDWriteTextFormat* format, const D2D1_RECT_F& rect,
+    ID2D1Brush* brush, D2D1_DRAW_TEXT_OPTIONS options) const noexcept {
+    if (!dwrite_ || !target || !format || !brush || text.empty()) return;
+    const float w = std::max(0.0f, rect.right - rect.left);
+    const float h = std::max(0.0f, rect.bottom - rect.top);
+    if (w <= 0.0f || h <= 0.0f) return;
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(dwrite_->CreateTextLayout(
+            text.c_str(), static_cast<UINT32>(text.size()), format, w, h, &layout))) {
+        return;
+    }
+    target->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout.Get(), brush, options);
+}
+
 bool isSystemDarkMode() noexcept {
     DWORD light = 1;
     DWORD size = sizeof(light);

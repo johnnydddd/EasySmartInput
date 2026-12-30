@@ -436,7 +436,7 @@ void CandidateWindow::paint() noexcept {
             target_->FillRoundedRectangle(D2D1::RoundedRect(badgeRect, 4.0f, 4.0f), brush.Get());
             brush->SetColor(selected ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f) : palette.badgeText);
             const std::wstring digit = std::to_wstring(row + 1);
-            target_->DrawTextW(digit.c_str(), static_cast<UINT32>(digit.size()), numFmt.Get(), badgeRect, brush.Get());
+            res.drawText(target_.Get(), digit, numFmt.Get(), badgeRect, brush.Get());
             textLeft += badgeSize + 8.0f;
         } else if (!horizontal) {
             textLeft += 24.0f;
@@ -447,9 +447,8 @@ void CandidateWindow::paint() noexcept {
             const float textRight = item.pinnable ? (item.star.left - 2.0f) : (item.card.right - 8.0f);
             const D2D1_RECT_F textRect = D2D1::RectF(textLeft, item.card.top, std::max(textLeft, textRight), item.card.bottom);
             brush->SetColor(palette.textPrimary);
-            target_->DrawTextW(cand.label.c_str(), static_cast<UINT32>(cand.label.size()),
-                               labelFmt.Get(), textRect, brush.Get(),
-                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            res.drawText(target_.Get(), cand.label, labelFmt.Get(), textRect, brush.Get(),
+                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
 
         // 已置頂或滑鼠移入時顯示置頂星號
@@ -459,8 +458,7 @@ void CandidateWindow::paint() noexcept {
                 target_->FillRoundedRectangle(D2D1::RoundedRect(item.star, 4.0f, 4.0f), brush.Get());
             }
             brush->SetColor(cand.pinned ? palette.starActive : palette.starInactive);
-            const wchar_t* glyph = cand.pinned ? L"★" : L"☆";
-            target_->DrawTextW(glyph, 1, starFmt.Get(), item.star, brush.Get());
+            res.drawText(target_.Get(), cand.pinned ? L"★" : L"☆", starFmt.Get(), item.star, brush.Get());
         }
     }
 
@@ -476,9 +474,9 @@ void CandidateWindow::paint() noexcept {
         if (metaFmt) {
             const std::wstring pageText = std::to_wstring(currentPage) + L" / " + std::to_wstring(totalPages);
             brush->SetColor(palette.textSecondary);
-            target_->DrawTextW(pageText.c_str(), static_cast<UINT32>(pageText.size()), metaFmt.Get(),
-                               D2D1::RectF(kPaddingDip + 6.0f, lineY + 2.0f, widthDip_ * 0.5f, lineY + kToolbarHeightDip),
-                               brush.Get());
+            res.drawText(target_.Get(), pageText, metaFmt.Get(),
+                         D2D1::RectF(kPaddingDip + 6.0f, lineY + 2.0f, widthDip_ * 0.5f, lineY + kToolbarHeightDip),
+                         brush.Get());
         }
 
         for (size_t i = 0; i < hitButtons_.size(); ++i) {
@@ -493,7 +491,7 @@ void CandidateWindow::paint() noexcept {
             else if (btn.command == CandidateAction::PageForward) label = L"›";
             else if (btn.command == CandidateAction::Expand) label = (columns > 1) ? L"收合" : L"展開";
             if (btnFmt) {
-                target_->DrawTextW(label, static_cast<UINT32>(wcslen(label)), btnFmt.Get(), btn.rect, brush.Get());
+                res.drawText(target_.Get(), label, btnFmt.Get(), btn.rect, brush.Get());
             }
         }
     }
@@ -504,8 +502,7 @@ void CandidateWindow::paint() noexcept {
         const D2D1_RECT_F errRect = D2D1::RectF(
             kPaddingDip + 6.0f, heightDip_ - kPaddingDip - kErrorHeightDip,
             widthDip_ - kPaddingDip - 6.0f, heightDip_ - kPaddingDip);
-        target_->DrawTextW(output.error.c_str(), static_cast<UINT32>(output.error.size()),
-                           metaFmt.Get(), errRect, brush.Get());
+        res.drawText(target_.Get(), output.error, metaFmt.Get(), errRect, brush.Get());
     }
 
     // 1px 細緻外框

@@ -144,14 +144,14 @@ void SnippetWindow::paint() noexcept {
     const std::wstring header = L"快捷片語 · " + trigger_;
     if (titleFmt) {
         brush->SetColor(palette.textSecondary);
-        target_->DrawTextW(header.c_str(), static_cast<UINT32>(header.size()), titleFmt.Get(),
-                           D2D1::RectF(14.0f, 10.0f, widthDip_ - 14.0f, 28.0f), brush.Get());
+        res.drawText(target_.Get(), header, titleFmt.Get(),
+                     D2D1::RectF(14.0f, 10.0f, widthDip_ - 14.0f, 28.0f), brush.Get());
     }
     if (bodyFmt) {
         brush->SetColor(palette.textPrimary);
-        target_->DrawTextW(expansion_.c_str(), static_cast<UINT32>(expansion_.size()), bodyFmt.Get(),
-                           D2D1::RectF(14.0f, 32.0f, widthDip_ - 14.0f, heightDip_ - 44.0f),
-                           brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        res.drawText(target_.Get(), expansion_, bodyFmt.Get(),
+                     D2D1::RectF(14.0f, 32.0f, widthDip_ - 14.0f, heightDip_ - 44.0f),
+                     brush.Get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     // 強調色 Tab 插入按鈕
@@ -161,15 +161,13 @@ void SnippetWindow::paint() noexcept {
     target_->FillRoundedRectangle(D2D1::RoundedRect(confirmButton_, 5.0f, 5.0f), brush.Get());
     if (btnFmt) {
         brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
-        constexpr wchar_t label[] = L"Tab 插入";
-        target_->DrawTextW(label, ARRAYSIZE(label) - 1, btnFmt.Get(), confirmButton_, brush.Get());
+        res.drawText(target_.Get(), L"Tab 插入", btnFmt.Get(), confirmButton_, brush.Get());
     }
     if (hintFmt) {
         brush->SetColor(palette.textSecondary);
-        constexpr wchar_t esc[] = L"Esc 關閉";
-        target_->DrawTextW(esc, ARRAYSIZE(esc) - 1, hintFmt.Get(),
-                           D2D1::RectF(112.0f, confirmButton_.top, widthDip_ - 14.0f, confirmButton_.bottom),
-                           brush.Get());
+        res.drawText(target_.Get(), L"Esc 關閉", hintFmt.Get(),
+                     D2D1::RectF(112.0f, confirmButton_.top, widthDip_ - 14.0f, confirmButton_.bottom),
+                     brush.Get());
     }
 
     brush->SetColor(palette.border);

@@ -46,6 +46,7 @@
               <Shortcut Id="SettingsShortcut" Directory="ProgramMenuFolder" Name="EasySmartInput 設定"
                         Advertise="yes" WorkingDirectory="VersionFolder" Icon="BrandIcon" />
             </File>
+            <File Id="WebView2LoaderDll" Source="$(var.Payload)\WebView2Loader.dll" />
           </Component>
         </Directory>
       </Directory>

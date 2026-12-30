@@ -141,8 +141,8 @@ void AIHintWindow::paint() noexcept {
 
     if (fmt) {
         brush->SetColor(palette.textPrimary);
-        target_->DrawTextW(label_.c_str(), static_cast<UINT32>(label_.size()), fmt.Get(),
-                           D2D1::RectF(21.0f, 0.0f, widthDip_ - 8.0f, heightDip_), brush.Get());
+        res.drawText(target_.Get(), label_, fmt.Get(),
+                     D2D1::RectF(21.0f, 0.0f, widthDip_ - 8.0f, heightDip_), brush.Get());
     }
 
     brush->SetColor(palette.border);
