@@ -12,16 +12,7 @@ foreach ($test in 'InputGateTests', 'EditSessionTests') {
     & "$out/$test.exe"
 }
 if ($env:ESI_ENGINE_CACHE_HIT -ne 'true') {
-    cargo test --locked --workspace
-    $messages = cargo build --locked --release --target $target -p easysmartinput-ffi --message-format=json-render-diagnostics
-    $build = @($messages | ConvertFrom-Json | Where-Object {
-        $_.reason -eq 'build-script-executed' -and $_.package_id -match 'easysmartinput-core'
-    })
-    if ($build.Count -ne 1) { throw 'Expected one generated domain index' }
-    Copy-Item "$($build[0].out_dir)/domains.bin" "$resources/dictionaries"
-    Copy-Item resources/english-terms.txt,THIRD_PARTY_NOTICES.md,LICENSE $resources
-    Copy-Item resources/dictionaries/domains.json,resources/dictionaries/developer.csv "$resources/dictionaries"
-    Copy-Item -Recurse -Force resources/dictionaries/generated "$resources/dictionaries"
+    & "$PSScriptRoot/build-engine.ps1"
 }
 cl.exe /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /MD windows/tests/EngineSmoke.cpp "/Fe:$out/EngineSmoke.exe" "/Fo:$out/EngineSmoke.obj" "$out/easysmartinput_ffi.lib" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib ole32.lib shell32.lib synchronization.lib
 python windows/tests/engine_smoke.py "$out/EngineSmoke.exe" $resources

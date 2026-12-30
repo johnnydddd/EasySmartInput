@@ -12,6 +12,14 @@ try {
         throw 'TSF smoke test timed out'
     }
     if ($test.ExitCode) { throw "TSF smoke test failed ($($test.ExitCode))" }
+    $settings = Start-Process './target/x86_64-pc-windows-msvc/release/EasySmartInputSettings.exe' `
+        -ArgumentList '--check-controls' -PassThru
+    if (!$settings.WaitForExit(30000)) {
+        $settings.Kill()
+        throw 'Settings window check timed out'
+    }
+    if ($settings.ExitCode) { throw "Settings window check failed ($($settings.ExitCode))" }
+    Write-Host 'Settings created with all 21 domain packs'
 } finally {
     & $register -Remove
     if (Test-Path $key) { throw 'COM class is still registered' }

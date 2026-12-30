@@ -303,7 +303,7 @@ public:
     explicit Settings(std::filesystem::path folder)
         : resources_(std::move(folder)), engine_(resources_, userDirectory()) {}
 
-    int run(HINSTANCE instance, int show) {
+    int run(HINSTANCE instance, int show, bool checkControls) {
         const wchar_t className[] = L"EasySmartInputSettings";
         WNDCLASSW windowClass{};
         windowClass.hInstance = instance;
@@ -320,6 +320,12 @@ public:
             style, CW_USEDEFAULT, CW_USEDEFAULT, size.right-size.left, size.bottom-size.top,
             nullptr, nullptr, instance, this);
         if (!window) return 1;
+        if (checkControls) {
+            const bool loaded = ListView_GetItemCount(control(Packs)) == 21 &&
+                SendMessageW(control(Library), CB_GETCOUNT, 0, 0) == 3;
+            DestroyWindow(window);
+            return loaded ? 0 : 2;
+        }
         ShowWindow(window, show);
         MSG message{};
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -333,7 +339,7 @@ public:
 };
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) try {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int show) try {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES};
@@ -343,7 +349,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) try {
     if (!length || length == path.size()) return 1;
     path.resize(length);
     Settings settings(std::filesystem::path(path).parent_path() / L"resources");
-    return settings.run(instance, show);
+    return settings.run(instance, show, std::wstring_view(arguments) == L"--check-controls");
 } catch (...) {
     MessageBoxW(nullptr, L"無法載入 EasySmartInput 詞庫或個人資料。", L"EasySmartInput 設定", MB_ICONERROR);
     return 1;
