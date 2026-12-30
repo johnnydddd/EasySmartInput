@@ -1,5 +1,6 @@
 #pragma once
 #include "Service.h"
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
 #include <cstdint>
 #include <optional>
