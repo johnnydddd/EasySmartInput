@@ -2,6 +2,7 @@
 #include "FieldAccess.h"
 #include "KeyEditSession.h"
 #include "Engine.h"
+#include "LocalAI.h"
 #include "../ui/CandidateWindow.h"
 #include <optional>
 
@@ -73,6 +74,66 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     ComPtr<ITfRange> caret_;
     CandidateWindow panel_;
 
+    LocalAI ai_;
+    bool aiEnabled_ = false;
+
+    bool aiAccess(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit) {
+        if (!edit.current() || !engine_ || !composition_ || !caret_ || panel_.count() || secure_)
+            return false;
+        TF_SELECTION selection{};
+        ULONG fetched = 0;
+        if (context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) != S_OK ||
+            !fetched || !selection.range) return false;
+        ComPtr<ITfRange> range;
+        range.Attach(selection.range);
+        LONG start = 0, end = 0;
+        auto caret = caret_;
+        if (!caret || !edit.current() ||
+            FAILED(range->CompareStart(cookie, caret.Get(), TF_ANCHOR_START, &start)) ||
+            FAILED(range->CompareEnd(cookie, caret.Get(), TF_ANCHOR_END, &end)) ||
+            start || end || inspectField(context, range.Get(), cookie) != Field::Editable ||
+            !edit.current()) return false;
+        const auto prefs = engine_->send(event(L"get_preferences")).GetNamedObject(L"preferences");
+        return prefs.GetNamedBoolean(L"ai_candidate_ranking_enabled") && edit.current();
+    }
+
+    std::optional<json::JsonObject> requestAi(unsigned phase) {
+        auto context = context_;
+        std::optional<json::JsonObject> result;
+        if (!context) return result;
+        BOOL ignored = FALSE;
+        KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Editing, true},
+            [&](TfEditCookie cookie, const InputGate::Edit& edit) {
+                if (!aiAccess(context.Get(), cookie, edit)) { ai_.cancel(); return false; }
+                const bool punctuation = phase == 2;
+                auto query = event(punctuation ? L"get_ai_punctuation_request" :
+                    phase == 0 ? L"get_ai_request" : L"get_ai_backward_request");
+                if (phase == 1) query.SetNamedValue(L"index", json::JsonValue::CreateNumberValue(1));
+                const auto response = engine_->send(query, true);
+                const auto field = punctuation ? L"ai_punctuation_request" : L"ai_ranking_request";
+                if (!isValue(response, field, json::JsonValueType::Object)) return false;
+                result = response.GetNamedObject(field);
+                result->SetNamedValue(L"task", json::JsonValue::CreateStringValue(punctuation ? L"punctuate" : L"rank"));
+                return true;
+            }, &ignored);
+        return result;
+    }
+
+    void deliverAi(const json::JsonObject& operation) {
+        auto context = context_;
+        if (!context) return;
+        BOOL ignored = FALSE;
+        KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Editing, true},
+            [&](TfEditCookie cookie, const InputGate::Edit& edit) {
+                if (!aiAccess(context.Get(), cookie, edit)) { ai_.cancel(); return false; }
+                if (operation.GetNamedString(L"type") == L"apply_ai_punctuation") {
+                    engine_->send(operation, true);
+                    return true;
+                }
+                return apply(context.Get(), cookie, edit, operation, true);
+            }, &ignored);
+    }
+
     json::JsonObject candidateEvent(CandidateAction action, UINT index) {
         if (action == CandidateAction::Cancel) return Engine::key(L"escape");
         if (action == CandidateAction::Expand) {
@@ -140,6 +201,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
 
     void reset() noexcept {
         gate_.blur();
+        ai_.cancel();
+        aiEnabled_ = false;
         panel_.clear();
         caret_.Reset();
         composition_.Reset();
@@ -164,7 +227,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         } catch (...) {}
     }
 
-    bool apply(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit, const json::JsonObject& operation) {
+    bool apply(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit, const json::JsonObject& operation, bool fromAi = false) {
+        if (!fromAi) ai_.cancel();
         TF_SELECTION selection{};
         ULONG fetched = 0;
         if (context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) != S_OK ||
@@ -195,6 +259,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (!engine_) engine_ = std::make_unique<Engine>(modulePath().parent_path() / L"resources", userDirectory());
         if (!composition) {
             const auto prefs = engine_->send(event(L"get_preferences")).GetNamedObject(L"preferences");
+            aiEnabled_ = prefs.GetNamedBoolean(L"ai_candidate_ranking_enabled");
             panel_.rows = std::clamp(static_cast<UINT>(prefs.GetNamedNumber(L"candidate_page_size")), 3u, 12u);
         }
         auto output = engine_->apply(operation);
@@ -246,11 +311,15 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             }
             if (edit.current()) {
                 const bool handled = output.handled;
+                const bool schedule = !fromAi && handled && output.composing && output.candidates.empty() &&
+                    operation.GetNamedString(L"type") == L"key" &&
+                    (operation.GetNamedString(L"key") == L"character" || operation.GetNamedString(L"key") == L"space");
                 panel_.output = std::move(output);
                 try {
                     auto manager = manager_;
                     if (manager) panel_.update(manager.Get(), context, range.Get(), cookie, uiOnly_);
                 } catch (...) { panel_.clear(); }
+                if (edit.current() && aiEnabled_ && schedule) ai_.schedule();
                 return handled;
             }
         }
@@ -260,6 +329,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
 public:
     TextService() {
         panel_.action = [this](CandidateAction action, UINT index) { candidate(action, index); };
+        ai_.request = [this](unsigned phase) { return requestAi(phase); };
+        ai_.deliver = [this](const json::JsonObject& result) { deliverAi(result); };
     }
 
     HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* manager, TfClientId client) noexcept override {
@@ -286,6 +357,7 @@ public:
         return hr;
     }
     HRESULT STDMETHODCALLTYPE Deactivate() noexcept override {
+        ai_.close();
         finish();
         ComPtr<ITfKeystrokeMgr> keys;
         ComPtr<ITfSource> source;

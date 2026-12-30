@@ -20,6 +20,7 @@ function Sign-PackageFile([string]$Path) {
 Sign-PackageFile "$payload/EasySmartInput.dll"
 Sign-PackageFile "$payload/EasySmartInputSettings.exe"
 Sign-PackageFile $actions
+Sign-PackageFile "$payload/resources/ai/EasySmartInputAI.exe"
 $generated = Join-Path $output 'Resources.wxs'
 python scripts/windows/wix-resources.py "$payload/resources" $generated
 function Build-Msi([string]$Version, [string]$Name, [int]$ForceRollback) {

@@ -142,6 +142,8 @@ pub enum InputEvent {
     },
     UpdateTypingPreferences {
         domains: u32,
+        #[serde(default)]
+        ai_candidate_ranking_enabled: Option<bool>,
         punctuation_width: PunctuationWidth,
         emoji_enabled: bool,
         snippets_enabled: bool,

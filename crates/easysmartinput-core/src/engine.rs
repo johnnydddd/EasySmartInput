@@ -231,6 +231,7 @@ impl Engine {
             }
             InputEvent::UpdateTypingPreferences {
                 domains,
+                ai_candidate_ranking_enabled,
                 punctuation_width,
                 emoji_enabled,
                 snippets_enabled,
@@ -251,6 +252,9 @@ impl Engine {
                     preferences.emoji_enabled = emoji_enabled;
                     preferences.snippets_enabled = snippets_enabled;
                     preferences.candidate_page_size = candidate_page_size;
+                    if let Some(enabled) = ai_candidate_ranking_enabled {
+                        preferences.ai_candidate_ranking_enabled = enabled;
+                    }
                     self.store.update_preferences(preferences)
                 });
                 self.settings_response(result.err())

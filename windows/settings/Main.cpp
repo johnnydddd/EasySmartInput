@@ -8,7 +8,7 @@
 namespace {
 using namespace esi;
 enum Control { Packs = 100, Punctuation, Emoji, Snippets, Rows, Save, Library,
-               Entries, Reading, Text, Upsert, Remove, Export, Import, Reload, NewEntry };
+               Entries, Reading, Text, Upsert, Remove, Export, Import, Reload, NewEntry, LocalAi };
 
 class Settings {
     std::filesystem::path resources_;
@@ -92,7 +92,8 @@ class Settings {
             Text, 278, 382, 331, 57, WS_EX_CLIENTEDGE);
         button(L"新增／更新", Upsert, 278, 446, 104);
         button(L"移除", Remove, 390, 446, 92);
-        button(L"新增一筆", NewEntry, 16, 489, 112);
+        add(L"BUTTON", L"啟用本機 AI", WS_TABSTOP | BS_AUTOCHECKBOX, LocalAi, 16, 489, 115, 24);
+        button(L"新增一筆", NewEntry, 146, 486, 112);
         button(L"匯出備份", Export, 278, 489, 155);
         button(L"還原備份", Import, 453, 489, 156);
         loadCatalog();
@@ -132,6 +133,7 @@ class Settings {
         SendMessageW(control(Rows), CB_SETCURSEL, static_cast<WPARAM>(prefs.GetNamedNumber(L"candidate_page_size")) - 3, 0);
         CheckDlgButton(window_, Emoji, prefs.GetNamedBoolean(L"emoji_enabled") ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(window_, Snippets, prefs.GetNamedBoolean(L"snippets_enabled") ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(window_, LocalAi, prefs.GetNamedBoolean(L"ai_candidate_ranking_enabled") ? BST_CHECKED : BST_UNCHECKED);
         loadEntries(settings);
     }
 
@@ -169,11 +171,16 @@ class Settings {
             punctuation[std::min<size_t>(selected(Punctuation, CB_GETCURSEL), 2)]));
         update.SetNamedValue(L"candidate_page_size", json::JsonValue::CreateNumberValue(
             std::min<size_t>(selected(Rows, CB_GETCURSEL), 9) + 3));
-        for (const auto& field : {std::pair{Emoji, L"emoji_enabled"}, std::pair{Snippets, L"snippets_enabled"}})
+        for (const auto& field : {std::pair{Emoji, L"emoji_enabled"}, std::pair{Snippets, L"snippets_enabled"},
+                                  std::pair{LocalAi, L"ai_candidate_ranking_enabled"}})
             update.SetNamedValue(field.second, json::JsonValue::CreateBooleanValue(
                 IsDlgButtonChecked(window_, field.first) == BST_CHECKED));
         persist(update);
-        notify(L"設定已儲存，從下次組字生效。");
+        std::error_code error;
+        const bool hasModel = std::filesystem::is_regular_file(
+            userDirectory() / L"Models" / L"ckip-onnx-v1" / L"model.onnx", error);
+        notify(IsDlgButtonChecked(window_, LocalAi) == BST_CHECKED && !hasModel ?
+            L"設定已儲存。安裝 ONNX 模型後就能使用本機 AI。" : L"設定已儲存，從下次組字生效。");
     }
 
     void persist(const json::JsonObject& update) {

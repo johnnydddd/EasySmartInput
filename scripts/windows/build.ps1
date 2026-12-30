@@ -16,8 +16,18 @@ if ($env:ESI_ENGINE_CACHE_HIT -ne 'true') {
 }
 cl.exe /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /MD windows/tests/EngineSmoke.cpp "/Fe:$out/EngineSmoke.exe" "/Fo:$out/EngineSmoke.obj" "$out/easysmartinput_ffi.lib" ws2_32.lib userenv.lib bcrypt.lib ntdll.lib advapi32.lib kernel32.lib ole32.lib shell32.lib synchronization.lib
 python windows/tests/engine_smoke.py "$out/EngineSmoke.exe" $resources
+& "$PSScriptRoot/prepare-ai-runtime.ps1"
 cmake -S windows -B target/windows -A x64
 cmake --build target/windows --config Release
 Copy-Item target/windows/Release/EasySmartInput.dll $out
 Copy-Item scripts/windows/register.ps1 $out
 Copy-Item target/windows/Release/EasySmartInputSettings.exe $out
+
+$ai = (New-Item -ItemType Directory -Force "$resources/ai").FullName
+Copy-Item target/windows/Release/EasySmartInputAI.exe $ai
+Copy-Item target/windows-ai/ort/runtimes/win-x64/native/*.dll $ai
+Copy-Item target/windows-ai/dml/bin/x64-win/DirectML.dll $ai
+Copy-Item target/windows-ai/ort/LICENSE "$ai/ONNXRuntime-LICENSE.txt"
+Copy-Item target/windows-ai/ort/ThirdPartyNotices.txt "$ai/ONNXRuntime-ThirdPartyNotices.txt"
+Copy-Item target/windows-ai/dml/LICENSE.txt "$ai/DirectML-LICENSE.txt"
+Copy-Item target/windows-ai/dml/LICENSE-CODE.txt "$ai/DirectML-LICENSE-CODE.txt"
