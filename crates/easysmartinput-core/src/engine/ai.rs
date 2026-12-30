@@ -246,14 +246,8 @@ impl Engine {
         {
             return self.response(true, None);
         }
-        let previous: String = self
-            .buffer
-            .state
-            .preedit
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
+        let preedit_chars: Vec<char> = self.buffer.state.preedit.chars().collect();
+        let previous: String = preedit_chars[start..end].iter().collect();
         // Preserve a recognized developer term against a replacement that
         // changes only part of it. Whole-word alternatives may still compete.
         let splits_technical_word = self.resources.technical_words.iter().any(|word| {
@@ -267,17 +261,25 @@ impl Engine {
                     start < word_end && end > word_start && (start > word_start || end < word_end)
                 })
         });
+        // 保護字典已成詞的完整多字詞（例如「詳細」、「資訊」），禁止單字 AI 將其拆成無意義非詞組合（如「降細」、「資迅」）。
+        let splits_phrase = end - start == 1
+            && choice != 0
+            && label
+                .chars()
+                .next()
+                .is_some_and(|ch| self.splits_dictionary_phrase(&preedit_chars, &spans, start, ch));
         let kind = if choice != 0
             && (!self.ai.learned_target || (probability >= 0.95 && margin >= 0.70))
             && sufficient_ai_confidence(
                 label.chars().count(),
-                request.left.chars().count(),
-                request.right.chars().count(),
+                semantic_unit_count(&request.left),
+                semantic_unit_count(&request.right),
                 probability,
                 margin,
             )
             && previous != *label
             && !splits_technical_word
+            && !splits_phrase
         {
             for (span, character) in spans[start..end].iter().zip(label.chars()) {
                 self.ai.choices.insert(span.start, character);
@@ -403,6 +405,128 @@ impl Engine {
         }
         self.response(true, None)
     }
+
+    /// 檢查指定多字視窗的文字是否確實收錄於詞庫（完整詞彙而非零散拼字）。
+    pub(super) fn is_dictionary_phrase(
+        &mut self,
+        spans: &[std::ops::Range<usize>],
+        start: usize,
+        end: usize,
+        text: &str,
+    ) -> bool {
+        if end <= start + 1 || end > spans.len() {
+            return false;
+        }
+        let range = spans[start].start..spans[end - 1].end;
+        let Ok(decoded) = self.backend.decode(&self.buffer.raw[range]) else {
+            return false;
+        };
+        decoded.candidate_labels.iter().any(|label| label == text)
+    }
+
+    /// 判斷將 `pos` 的單字替換成 `replacement` 是否會拆毀既有完整字典多字詞且未形成新詞。
+    pub(super) fn splits_dictionary_phrase(
+        &mut self,
+        chars: &[char],
+        spans: &[std::ops::Range<usize>],
+        pos: usize,
+        replacement: char,
+    ) -> bool {
+        if pos >= chars.len() || spans.len() < chars.len() || chars[pos] == replacement {
+            return false;
+        }
+        // 常見單字文法／功能同音字（如「在／再」、「的／得／地」、「未／衛」）允許依語境切換。
+        if is_function_homophone(chars[pos]) || is_function_homophone(replacement) {
+            return false;
+        }
+        let mut intact_windows: Vec<(usize, usize)> = Vec::new();
+        for len in [2usize, 3] {
+            let min_start = pos.saturating_sub(len - 1);
+            let max_start = pos.min(chars.len().saturating_sub(len));
+            for w_start in min_start..=max_start {
+                let w_end = w_start + len;
+                if w_end > chars.len() || !chars[w_start..w_end].iter().all(|c| is_han(*c)) {
+                    continue;
+                }
+                let word: String = chars[w_start..w_end].iter().collect();
+                if self.is_dictionary_phrase(spans, w_start, w_end, &word) {
+                    intact_windows.push((w_start, w_end));
+                }
+            }
+        }
+        if intact_windows.is_empty() {
+            return false;
+        }
+        // 若替換後能維持原本視窗為合法詞，或與鄰字組成新的合法多字詞，則允許替換。
+        for len in [2usize, 3] {
+            let min_start = pos.saturating_sub(len - 1);
+            let max_start = pos.min(chars.len().saturating_sub(len));
+            for w_start in min_start..=max_start {
+                let w_end = w_start + len;
+                if w_end > chars.len() || !chars[w_start..w_end].iter().all(|c| is_han(*c)) {
+                    continue;
+                }
+                let mut mutated: String = String::with_capacity((w_end - w_start) * 3);
+                for (idx, &ch) in chars[w_start..w_end].iter().enumerate() {
+                    mutated.push(if w_start + idx == pos {
+                        replacement
+                    } else {
+                        ch
+                    });
+                }
+                if self.is_dictionary_phrase(spans, w_start, w_end, &mutated) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// 計算脈絡的語意單位數：每個漢字算 1 單位，每段連續 ASCII 英文／數字詞算 1 單位，忽略空白。
+/// 避免單一英文前綴（如「API 」）被誤計為 4 個字元而提前觸發高風險單字替換。
+fn semantic_unit_count(text: &str) -> usize {
+    let mut units = 0;
+    let mut in_ascii_word = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            in_ascii_word = false;
+        } else if ch.is_ascii_alphanumeric() {
+            if !in_ascii_word {
+                units += 1;
+                in_ascii_word = true;
+            }
+        } else {
+            in_ascii_word = false;
+            units += 1;
+        }
+    }
+    units
+}
+
+fn is_function_homophone(ch: char) -> bool {
+    matches!(
+        ch,
+        '的' | '得'
+            | '地'
+            | '在'
+            | '再'
+            | '已'
+            | '以'
+            | '未'
+            | '不'
+            | '沒'
+            | '做'
+            | '作'
+            | '像'
+            | '向'
+            | '那'
+            | '哪'
+            | '他'
+            | '她'
+            | '它'
+            | '牠'
+    )
 }
 fn sufficient_ai_confidence(
     length: usize,

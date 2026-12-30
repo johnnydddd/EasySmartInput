@@ -49,6 +49,9 @@ struct Ranker {
     let sep: Int32
     let mask: Int32
     let hasPunctuationHead: Bool
+    /// 偵測是否為簡體中文預訓練骨幹（如 hfl/chinese-macbert-large），
+    /// 避免對繁體特有字產生先驗機率懲罰而誤選簡繁同形錯字（例如「詳細」誤選「降系」）。
+    let usesSimplifiedPretraining: Bool
     private let periodIDs: [Int]
     private let questionIDs: [Int]
     private let exclamationIDs: [Int]
@@ -73,11 +76,18 @@ struct Ranker {
         let loaded = try MLModel(contentsOf: compiled, configuration: configuration)
         model = loaded
         hasPunctuationHead = loaded.modelDescription.outputDescriptionsByName["punctuation_logits"] != nil
+        usesSimplifiedPretraining = loadedManifest.model.lowercased().contains("macbert")
         periodIDs = ["。", "."].compactMap { loadedTokenizer.id($0).map(Int.init) }
         questionIDs = ["？", "?"].compactMap { loadedTokenizer.id($0).map(Int.init) }
         exclamationIDs = ["！", "!"].compactMap { loadedTokenizer.id($0).map(Int.init) }
         commaIDs = ["，", ","].compactMap { loadedTokenizer.id($0).map(Int.init) }
         pauseIDs = ["，", ",", "、", ";", "；", ":", "："].compactMap { loadedTokenizer.id($0).map(Int.init) }
+    }
+
+    private static func toSimplified(_ text: String) -> String {
+        let mutable = NSMutableString(string: text)
+        CFStringTransform(mutable, nil, "Traditional-Simplified" as CFString, false)
+        return mutable as String
     }
 
     func choose(_ request: Request) throws -> Decision {
@@ -93,13 +103,36 @@ struct Ranker {
               options.allSatisfy({ $0.unicodeScalars.count == length }) else {
             throw WorkerError.invalidRequest
         }
-        let candidates = options.map { option in
+
+        // 若為簡體預訓練骨幹，將前後文與候選字詞對齊為簡體再查分；
+        // 若不同繁體候選轉簡後撞字（例如「裡面／里面」、「後面／后面」），簡體模型無法安全分辨，直接保留原詞。
+        let evalLeft: String
+        let evalRight: String
+        let evalOptions: [String]
+        if usesSimplifiedPretraining {
+            let simplifiedOptions = options.map(Self.toSimplified)
+            if Set(simplifiedOptions).count != count ||
+               !simplifiedOptions.allSatisfy({ $0.unicodeScalars.count == length }) {
+                var probs = [Double](repeating: 0, count: count)
+                probs[0] = 1.0
+                return Decision(revision: request.revision, choice: 0, probability: 0.5, margin: 0, probabilities: probs)
+            }
+            evalLeft = Self.toSimplified(leftText)
+            evalRight = Self.toSimplified(rightText)
+            evalOptions = simplifiedOptions
+        } else {
+            evalLeft = leftText
+            evalRight = rightText
+            evalOptions = options
+        }
+
+        let candidates = evalOptions.map { option in
             option.unicodeScalars.map { tokenizer.id(String($0)) ?? tokenizer.unknown }
         }
         guard !candidates[0].contains(tokenizer.unknown) else { throw WorkerError.invalidRequest }
 
-        let left = tokenizer.encode(leftText)
-        let ids = [cls] + left + Array(repeating: mask, count: length) + tokenizer.encode(rightText) + [sep]
+        let left = tokenizer.encode(evalLeft)
+        let ids = [cls] + left + Array(repeating: mask, count: length) + tokenizer.encode(evalRight) + [sep]
         guard let size = [16, 32, 64, 128].first(where: { $0 >= ids.count }) else {
             throw WorkerError.invalidRequest
         }

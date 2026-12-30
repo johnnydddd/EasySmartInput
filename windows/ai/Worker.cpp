@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 
 using namespace esi;
 namespace {
@@ -21,10 +22,25 @@ class Ranker {
     Ort::Session session_{nullptr};
     std::map<std::wstring, int64_t, std::less<>> vocabulary_;
     int64_t cls_, sep_, mask_, unknown_;
+    bool usesSimplifiedPretraining_ = false;
+
+    static std::wstring toSimplified(std::wstring_view text) {
+        if (text.empty()) return {};
+        const int needed = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_SIMPLIFIED_CHINESE,
+            text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr, 0);
+        if (needed <= 0) return std::wstring(text);
+        std::wstring result(static_cast<size_t>(needed), L'\0');
+        const int written = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_SIMPLIFIED_CHINESE,
+            text.data(), static_cast<int>(text.size()), result.data(), needed, nullptr, nullptr, 0);
+        return written > 0 ? result : std::wstring(text);
+    }
 public:
     const wchar_t* provider = L"CPU";
 
     Ranker(const std::filesystem::path& folder, bool tryGpu) {
+        auto folderLower = folder.filename().wstring();
+        for (auto& ch : folderLower) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+        usesSimplifiedPretraining_ = folderLower.find(L"macbert") != std::wstring::npos;
         std::ifstream file(folder / L"vocab.txt", std::ios::binary);
         std::string line;
         int64_t index = 0;
@@ -137,16 +153,40 @@ public:
     json::JsonObject rank(const json::JsonObject& request) {
         const auto options = request.GetNamedArray(L"options");
         if (options.Size() < 2 || options.Size() > 6) throw std::runtime_error("Invalid candidate count");
-        const auto left = request.GetNamedString(L"left");
-        const auto right = request.GetNamedString(L"right");
-        if (left.size() > 96 || right.size() > 96) throw std::runtime_error("Context too long");
+        const std::wstring rawLeft(request.GetNamedString(L"left"));
+        const std::wstring rawRight(request.GetNamedString(L"right"));
+        if (rawLeft.size() > 96 || rawRight.size() > 96) throw std::runtime_error("Context too long");
         const auto length = options.GetStringAt(0).size();
         if (!length || length > masks) throw std::runtime_error("Invalid candidate");
+
+        std::wstring evalLeft = rawLeft;
+        std::wstring evalRight = rawRight;
+        std::vector<std::wstring> evalOptions;
+        evalOptions.reserve(options.Size());
+        for (const auto& option : options) evalOptions.emplace_back(option.GetString());
+        if (usesSimplifiedPretraining_) {
+            std::set<std::wstring> seen;
+            bool distinct = true;
+            for (auto& word : evalOptions) {
+                word = toSimplified(word);
+                if (word.size() != length || !seen.insert(word).second) distinct = false;
+            }
+            if (!distinct) {
+                auto reply = event(L"apply_ai_ranking");
+                reply.SetNamedValue(L"choice", json::JsonValue::CreateNumberValue(0));
+                reply.SetNamedValue(L"probability", json::JsonValue::CreateNumberValue(0.5));
+                reply.SetNamedValue(L"margin", json::JsonValue::CreateNumberValue(0.0));
+                return reply;
+            }
+            evalLeft = toSimplified(rawLeft);
+            evalRight = toSimplified(rawRight);
+        }
+
         std::vector<int64_t> ids{cls_};
-        tokenize(left, ids);
+        tokenize(evalLeft, ids);
         const auto first = static_cast<int64_t>(ids.size());
         ids.insert(ids.end(), length, mask_);
-        tokenize(right, ids);
+        tokenize(evalRight, ids);
         ids.push_back(sep_);
         std::array<int64_t, masks> positions{};
         positions.fill(first);
@@ -154,8 +194,7 @@ public:
         const auto result = predict(std::move(ids), positions);
         const auto logits = result.GetTensorData<float>();
         std::vector<double> scores;
-        for (const auto& option : options) {
-            const auto word = option.GetString();
+        for (const auto& word : evalOptions) {
             if (word.size() != length) throw std::runtime_error("Unequal candidate length");
             double score = 0;
             for (size_t i = 0; i < length; ++i) {

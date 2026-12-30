@@ -258,17 +258,27 @@ impl Engine {
         }
         let spans = self.prefix_spans();
         let mut text: Vec<char> = self.buffer.state.preedit.chars().collect();
+        let mut stale_ai_starts: Vec<usize> = Vec::new();
         for (index, span) in spans.iter().enumerate() {
-            if let Some(choice) = self
-                .editor
-                .manual_choices
-                .get(&span.start)
-                .or_else(|| self.ai.choices.get(&span.start))
-            {
-                if is_han(text[index]) {
-                    text[index] = *choice;
+            if index >= text.len() || !is_han(text[index]) {
+                continue;
+            }
+            if let Some(&manual) = self.editor.manual_choices.get(&span.start) {
+                text[index] = manual;
+            } else if let Some(&ai_choice) = self.ai.choices.get(&span.start) {
+                // 若後續輸入已由詞庫新組成完整多字詞，而舊的單字 AI 覆寫會拆毀該詞，
+                // 應清除過期 AI 覆寫以防止錯字骨牌鎖死。
+                if ai_choice != text[index]
+                    && self.splits_dictionary_phrase(&text, &spans, index, ai_choice)
+                {
+                    stale_ai_starts.push(span.start);
+                } else {
+                    text[index] = ai_choice;
                 }
             }
+        }
+        for start in stale_ai_starts {
+            self.ai.choices.remove(&start);
         }
         let text: String = text.into_iter().collect();
         if text != self.buffer.state.preedit {

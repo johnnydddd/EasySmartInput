@@ -6,12 +6,19 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+
 permissions:
   contents: read
+
+# 同分支連續推送時自動取消舊排隊任務（master 與正式發布除外），避免浪費執行時間
+concurrency:
+  group: windows-tsf-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.event_name != 'workflow_call' }}
+
 jobs:
   dictionaries:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -24,7 +31,11 @@ jobs:
           name: chewing-dictionaries
           path: resources/dictionaries/generated/
           if-no-files-found: error
+
+  # 僅在 PR、master、手動觸發或正式 Release 流程建置／上傳 118 MiB CKIP ONNX 模型，
+  # 一般功能分支快速驗證跳過模型搬運以大幅縮短等待時間
   ai-model:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -50,10 +61,14 @@ jobs:
           path: target/ai-model/
           compression-level: 0
           if-no-files-found: error
+
   windows:
     needs: [dictionaries, ai-model]
+    if: ${{ !failure() && !cancelled() && needs.dictionaries.result == 'success' && (needs.ai-model.result == 'success' || needs.ai-model.result == 'skipped') }}
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 25
+    env:
+      FULL_VALIDATION: ${{ github.event_name != 'push' || github.ref == 'refs/heads/master' }}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -61,6 +76,7 @@ jobs:
         with:
           name: chewing-dictionaries
           path: resources/dictionaries/generated
+
       - uses: actions/cache/restore@v4
         id: shared-engine
         with:
@@ -69,6 +85,7 @@ jobs:
             target/x86_64-pc-windows-msvc/release/EasySmartInputHost.exe
             target/x86_64-pc-windows-msvc/release/resources
           key: engine-x64-v2-${{ hashFiles('Cargo.*', 'rust-toolchain.toml', 'crates/**', 'resources/**', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'scripts/windows/build-engine.ps1', 'scripts/prepare-dictionaries.sh') }}
+
       - uses: actions/cache/restore@v4
         id: rust-cache
         if: steps.shared-engine.outputs.cache-hit != 'true'
@@ -78,12 +95,23 @@ jobs:
             target/debug
             target/x86_64-pc-windows-msvc/release
           key: windows-msvc-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'crates/**/Cargo.toml') }}
+
+      # 快取 WebView2 SDK、ONNX Runtime / DirectML 與 WiX 6 CLI，免去每次重抓 NuGet 與安裝工具
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/windows-webview2
+            target/windows-ai
+            target/windows-msi/tool
+          key: windows-deps-v1-${{ hashFiles('scripts/windows/prepare-webview2.ps1', 'scripts/windows/prepare-ai-runtime.ps1', 'scripts/windows/package.ps1') }}
+
       - name: Build and test the Rust engine
         if: steps.shared-engine.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           pwsh -NoProfile -File scripts/windows/build-engine.ps1
+
       - uses: actions/cache/save@v4
         if: steps.shared-engine.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true'
         with:
@@ -92,6 +120,7 @@ jobs:
             target/debug
             target/x86_64-pc-windows-msvc/release
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+
       - uses: actions/cache/save@v4
         if: steps.shared-engine.outputs.cache-hit != 'true'
         with:
@@ -100,15 +129,23 @@ jobs:
             target/x86_64-pc-windows-msvc/release/EasySmartInputHost.exe
             target/x86_64-pc-windows-msvc/release/resources
           key: ${{ steps.shared-engine.outputs.cache-primary-key }}
-      - uses: actions/setup-node@v4
+
+      - name: Setup Node for settings UI (when dist missing or full validation)
+        if: env.FULL_VALIDATION == 'true' || hashFiles('windows/settings-ui/dist/index.html') == ''
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'yarn'
+          cache-dependency-path: windows/settings-ui/yarn.lock
+
       - name: Verify and build Windows 11 settings UI
+        if: env.FULL_VALIDATION == 'true' || hashFiles('windows/settings-ui/dist/index.html') == ''
         working-directory: windows/settings-ui
         run: |
           yarn install --frozen-lockfile
           yarn typecheck
           yarn build
+
       - name: Compile and exercise TSF and settings with MSVC
         env:
           ESI_ENGINE_CACHE_HIT: "true"
@@ -116,18 +153,32 @@ jobs:
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           pwsh -NoProfile -File scripts/windows/build.ps1
+
       - name: Exercise registered service in an isolated Windows host
         run: ./scripts/windows/test-service.ps1
+
       - uses: actions/download-artifact@v4
+        if: env.FULL_VALIDATION == 'true'
         with:
           name: EasySmartInput-CKIP-ONNX-INT8
           path: target/ai-model
+
       - name: Exercise the real CKIP model on Windows
+        if: env.FULL_VALIDATION == 'true'
         run: ./scripts/windows/test-ai.ps1
-      - name: Package versioned Windows MSI
+
+      - name: Package versioned Windows MSI (fast branch build)
+        if: env.FULL_VALIDATION != 'true'
+        run: ./scripts/windows/package.ps1
+
+      - name: Package versioned Windows MSI (full release & upgrade test set)
+        if: env.FULL_VALIDATION == 'true'
         run: ./scripts/windows/package.ps1 -BuildTestPackages
+
       - name: Verify MSI install, rollback, upgrade and removal
+        if: env.FULL_VALIDATION == 'true'
         run: ./scripts/windows/test-msi.ps1
+
       - uses: actions/upload-artifact@v4
         with:
           name: EasySmartInput-Windows-x64-M4
@@ -135,6 +186,7 @@ jobs:
             target/windows-msi/EasySmartInput-*-windows-x64-preview.msi
             target/windows-msi/EasySmartInput-*-windows-x64-preview.msi.sha256
           if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

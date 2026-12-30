@@ -519,3 +519,63 @@ fn backward_review_with_learned_homophones_and_long_context() {
         Some(corrected.preedit.as_str())
     );
 }
+
+#[test]
+fn ai_does_not_split_intact_dictionary_phrases_like_xiangxi_zixun_ye() {
+    let (mut e, _temp) = engine();
+    enable(&mut e);
+    // 模擬輸入「API 詳細資訊頁」，確保詞庫已組成的「詳細」與「資訊」絕不會被 AI 單字拆毀為「降系資迅」
+    let typed = type_text(&mut e, "API vu;6vu4");
+    assert_eq!(typed.preedit, "API 詳細");
+    // 嘗試對「詳」送出高信心錯誤單字替換「降」：必須遭到字典詞保護擋下
+    if let Some(req) = e
+        .handle(InputEvent::GetAiBackwardRequest { index: 1 })
+        .ai_ranking_request
+    {
+        if let Some(idx) = req.options.iter().position(|o| o == "降") {
+            let applied = e.handle(InputEvent::ApplyAiRanking {
+                revision: req.revision,
+                choice: idx,
+                probability: 0.99,
+                margin: 0.98,
+            });
+            assert_eq!(applied.preedit, "API 詳細");
+            assert_eq!(
+                applied.ai_selection_notice.unwrap().kind,
+                AiSelectionKind::Retained
+            );
+        }
+    }
+    // 繼續輸入「資訊頁」並嘗試對「細→系」、「訊→迅」進行高信心錯誤單字替換
+    for c in "y vmp4u,4".chars() {
+        e.handle(InputEvent::Key(if c == ' ' {
+            KeyStroke::space()
+        } else {
+            KeyStroke::character(c)
+        }));
+    }
+    for (distance, bad_char) in [(3usize, "系"), (1usize, "迅")] {
+        if let Some(req) = e
+            .handle(InputEvent::GetAiBackwardRequest { index: distance })
+            .ai_ranking_request
+        {
+            if let Some(idx) = req.options.iter().position(|o| o == bad_char) {
+                let applied = e.handle(InputEvent::ApplyAiRanking {
+                    revision: req.revision,
+                    choice: idx,
+                    probability: 0.99,
+                    margin: 0.98,
+                });
+                assert_eq!(applied.preedit, "API 詳細資訊頁");
+                assert_eq!(
+                    applied.ai_selection_notice.unwrap().kind,
+                    AiSelectionKind::Retained
+                );
+            }
+        }
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("API 詳細資訊頁")
+    );
+}
