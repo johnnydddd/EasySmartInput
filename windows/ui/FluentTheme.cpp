@@ -122,7 +122,20 @@ bool isSystemDarkMode() noexcept {
     return false;
 }
 
+static FluentPalette readPalette() noexcept;
+
 FluentPalette currentPalette() noexcept {
+    // 每次按鍵都會重繪候選窗；登錄檔讀取結果快取 1 秒，避免每鍵重複查詢
+    thread_local FluentPalette cached{};
+    thread_local ULONGLONG cachedAt = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (cachedAt && now - cachedAt < 1000) return cached;
+    cached = readPalette();
+    cachedAt = now;
+    return cached;
+}
+
+static FluentPalette readPalette() noexcept {
     const bool dark = isSystemDarkMode();
     const D2D1_COLOR_F accent = readSystemAccentColor(dark);
     FluentPalette p{};
@@ -164,6 +177,10 @@ FluentPalette currentPalette() noexcept {
 
 void applyFluentWindowChrome(HWND window, bool dark, bool smallCorner) noexcept {
     if (!window) return;
+    // 同一視窗、同一設定只需套用一次；重複設定毛玻璃背景會每鍵觸發 DWM 重新合成
+    const auto signature = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(1 + (dark ? 2 : 0) + (smallCorner ? 4 : 0)));
+    if (GetPropW(window, L"EasySmartInputChrome") == signature) return;
+    SetPropW(window, L"EasySmartInputChrome", signature);
     // DWMWA_USE_IMMERSIVE_DARK_MODE (20)
     const BOOL darkValue = dark ? TRUE : FALSE;
     (void)DwmSetWindowAttribute(window, 20, &darkValue, sizeof(darkValue));

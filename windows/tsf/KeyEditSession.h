@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InputGate.h"
+#include "Diag.h"
 #include <windows.h>
 #include <msctf.h>
 #include <wrl.h>
@@ -43,14 +44,19 @@ public:
             auto session = Microsoft::WRL::Make<KeyEditSession>(gate, key, std::move(apply));
             if (!session) return E_OUTOFMEMORY;
             HRESULT result = E_FAIL;
+            diag::Stopwatch watch;
             HRESULT request = context->RequestEditSession(
                 client, session.Get(), TF_ES_SYNC | TF_ES_READWRITE, &result);
+            diag::log(L"RequestEditSession(sync): request=0x%08X result=0x%08X %.2fms",
+                static_cast<unsigned>(request), static_cast<unsigned>(result), watch.ms());
             // 部分宿主（如 Qt／CUAS 或正處理重繪的 Chromium）會拒絕同步鎖並回傳 TF_E_SYNCHRONOUS。
             // 同步失敗時 DoEditSession 尚未執行，直接以 TF_ES_ASYNCDONTCARE 退讓排入佇列避免丟字。
             if (allowAsyncFallback && SUCCEEDED(request) && result == TF_E_SYNCHRONOUS) {
                 result = E_FAIL;
                 request = context->RequestEditSession(
                     client, session.Get(), TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &result);
+                diag::log(L"RequestEditSession(async fallback): request=0x%08X result=0x%08X",
+                    static_cast<unsigned>(request), static_cast<unsigned>(result));
                 if (SUCCEEDED(request) && result == TF_S_ASYNC) {
                     *eaten = TRUE;
                     return TF_S_ASYNC;

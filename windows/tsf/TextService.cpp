@@ -3,6 +3,7 @@
 #include "FieldAccess.h"
 #include "HostClient.h"
 #include "KeyEditSession.h"
+#include "Diag.h"
 #include "LangBar.h"
 #include "LocalAI.h"
 #include "../ui/AIHintWindow.h"
@@ -196,6 +197,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     ULONGLONG shiftDownTick_ = 0;
     bool lastEnglishMode_ = false;
     bool modeTracked_ = false;
+    ULONGLONG fieldCheckedAt_ = 0;
 
     void launchSettingsApp() noexcept {
         try {
@@ -312,7 +314,18 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     }
 
     void refreshContextField(ITfContext* context, bool isNewContext) {
+        diag::Stopwatch refreshWatch;
         Field detected = Field::Editable;
+        TF_STATUS traced{};
+        const HRESULT statusHr = context->GetStatus(&traced);
+        struct RefreshLog {
+            diag::Stopwatch& watch; Field& field; HRESULT hr; TF_STATUS& status; bool fresh;
+            ~RefreshLog() {
+                diag::log(L"refreshContextField: new=%d field=%d statusHr=0x%08X static=0x%X dynamic=0x%X %.2fms",
+                    fresh ? 1 : 0, static_cast<int>(field), static_cast<unsigned>(hr),
+                    status.dwStaticFlags, status.dwDynamicFlags, watch.ms());
+            }
+        } refreshLog{refreshWatch, detected, statusHr, traced, isNewContext};
         if (secure_) {
             detected = Field::Password;
         } else {
@@ -347,7 +360,12 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (context == context_.Get()) {
             // Chromium（Edge／VS Code）與 Qt（LINE）整個視窗共用同一個 ITfContext*；
             // 未組字時須即時重驗欄位狀態，避免曾停留在唯讀區或密碼欄就永久鎖死成全英文。
-            if (context && !composition_) {
+            // OnTestKeyDown 與 OnKeyDown 會連續呼叫；欄位已確認可編輯時 250 毫秒內不重複建立同步讀取工作階段，
+            // 否則 Chromium／Qt 每個按鍵都要多付出兩次跨行程往返。
+            const ULONGLONG now = GetTickCount64();
+            if (context && !composition_ &&
+                (currentField_ != Field::Editable || now - fieldCheckedAt_ >= 250)) {
+                fieldCheckedAt_ = now;
                 refreshContextField(context, false);
             }
             return;
@@ -568,9 +586,17 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         const bool isPrintableSchedule = !fromAi &&
             operation.GetNamedString(L"type") == L"key" &&
             (operation.GetNamedString(L"key") == L"character" || operation.GetNamedString(L"key") == L"space");
+        diag::Stopwatch hostWatch;
         auto output = host_.handleEvent(operation, true);
-        if (!output) return false;
-        return applyOutput(context, cookie, edit, std::move(*output), fromAi, isPrintableSchedule);
+        const double hostMs = hostWatch.ms();
+        if (!output) {
+            diag::log(L"applyEvent: host failed after %.2fms", hostMs);
+            return false;
+        }
+        diag::Stopwatch applyWatch;
+        const bool applied = applyOutput(context, cookie, edit, std::move(*output), fromAi, isPrintableSchedule);
+        diag::log(L"applyEvent: host=%.2fms applyOutput=%.2fms result=%d", hostMs, applyWatch.ms(), applied ? 1 : 0);
+        return applied;
     }
 
     bool applyOutput(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit,
@@ -587,7 +613,10 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 selectionRange.Attach(selection.range);
             }
         }
-        if (inspectField(context, selectionRange.Get(), cookie) != Field::Editable || !edit.current()) {
+        const Field inspected = inspectField(context, selectionRange.Get(), cookie);
+        if (inspected != Field::Editable || !edit.current()) {
+            diag::log(L"applyOutput: rejected field=%d current=%d transitory=%d", static_cast<int>(inspected),
+                edit.current() ? 1 : 0, transitory ? 1 : 0);
             if (edit.current()) finish();
             return false;
         }
@@ -825,6 +854,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* manager, TfClientId client, DWORD flags) noexcept override {
+        diag::log(L"ActivateEx flags=0x%X", flags);
         if (!manager || manager_) return E_INVALIDARG;
         ComPtr<ITfSource> source;
         ComPtr<ITfKeystrokeMgr> keys;
@@ -894,6 +924,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM lParam, BOOL* eaten) noexcept override {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
+        diag::KeyTrace trace{L"TestKeyDown", vk, eaten};
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk)) {
@@ -910,6 +941,10 @@ public:
             if (shiftDown_) shiftDirty_ = true;
             bindContext(context);
             auto key = keyForContext(context, vk);
+            diag::log(L"TestKeyDown detail: hasKey=%d field=%d composing=%d session=%d english=%d transitory=%d ctxSame=%d",
+                key.has_value() ? 1 : 0, static_cast<int>(currentField_), composition_ ? 1 : 0,
+                host_.hasSession() ? 1 : 0, host_.englishMode() ? 1 : 0,
+                isTransitoryContext(context) ? 1 : 0, context == context_.Get() ? 1 : 0);
             if (!key.has_value() || !gate_.test(key->state)) {
                 return S_OK;
             }
@@ -927,6 +962,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) noexcept override {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
+        diag::KeyTrace trace{L"KeyDown", vk, eaten};
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk)) return S_OK;
