@@ -36,9 +36,7 @@
             </Component>
           </Directory>
           <Component Id="HostService" Guid="*" Bitness="always64">
-            <File Id="HostExe" Source="$(var.Payload)\EasySmartInputHost.exe" KeyPath="yes" />
-            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run"
-                           Name="EasySmartInputHost" Type="string" Value="&quot;[#HostExe]&quot;" />
+            <File Id="HostExe" Source="$(var.Payload)\EasySmartInputHost.exe" />
           </Component>
           <Component Id="Settings" Guid="*" Bitness="always64">
             <File Id="SettingsExe" Source="$(var.Payload)\EasySmartInputSettings.exe" KeyPath="yes">
