@@ -14,6 +14,7 @@ public:
     std::wstring text;
     TS_SELECTION_ACP selection{0, 0, {TS_AE_NONE, FALSE}};
     InputScope scope = IS_DEFAULT;
+    DWORD dynamicFlags = 0;
     DWORD staticFlags = TS_SS_NOHIDDENTEXT;
     bool failGetSelectionWithoutComposition = false;
     bool requireCompositionForSetText = false;
@@ -46,7 +47,7 @@ public:
         return S_OK;
     }
     STDMETHOD(GetStatus)(TS_STATUS* status) override {
-        *status = {0, staticFlags};
+        *status = {dynamicFlags, staticFlags};
         return S_OK;
     }
     STDMETHOD(QueryInsert)(LONG start, LONG end, ULONG, LONG* a, LONG* b) override {

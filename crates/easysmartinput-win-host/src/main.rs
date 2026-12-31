@@ -39,17 +39,27 @@ fn parse_args() -> (PathBuf, PathBuf) {
 
 fn main() {
     let (resources, user_data) = parse_args();
-    let actor = match HostActor::spawn(resources, user_data) {
-        Ok(actor) => actor,
-        Err(error) => {
-            eprintln!("無法初始化 EasySmartInputHost：{error}");
-            std::process::exit(1);
-        }
-    };
 
     #[cfg(windows)]
     {
-        if let Err(error) = easysmartinput_win_host::pipe_server::serve(actor.handle()) {
+        // 先搶下單例鎖並建立 Named Pipe，讓 TSF 客戶端在詞庫初始化期間即可連線等待，
+        // 若已有常駐宿主正在執行，也不必浪費磁碟 I/O 重複載入 37 MB 詞庫。
+        let prebound = match easysmartinput_win_host::pipe_server::PreboundPipeServer::bind() {
+            Ok(Some(server)) => server,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("EasySmartInputHost Named Pipe 綁定失敗：{error}");
+                std::process::exit(2);
+            }
+        };
+        let actor = match HostActor::spawn(resources, user_data) {
+            Ok(actor) => actor,
+            Err(error) => {
+                eprintln!("無法初始化 EasySmartInputHost：{error}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(error) = prebound.serve(actor.handle()) {
             eprintln!("EasySmartInputHost Named Pipe 伺服器錯誤：{error}");
             std::process::exit(2);
         }
@@ -57,6 +67,13 @@ fn main() {
 
     #[cfg(not(windows))]
     {
+        let actor = match HostActor::spawn(resources, user_data) {
+            Ok(actor) => actor,
+            Err(error) => {
+                eprintln!("無法初始化 EasySmartInputHost：{error}");
+                std::process::exit(1);
+            }
+        };
         // 非 Windows 平台僅用於建置與協定測試驗證
         let _ = actor
             .handle()

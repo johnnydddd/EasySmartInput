@@ -6,7 +6,7 @@
 
 原生 macOS／Windows 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字與標點
 
-[![原始碼版本 v0.5.29](https://img.shields.io/badge/source-v0.5.29-2563eb)](version.json)
+[![原始碼版本 v0.5.30](https://img.shields.io/badge/source-v0.5.30-2563eb)](version.json)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -22,7 +22,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 ## 系統需求
 
 - **macOS**：Apple Silicon Mac（arm64），macOS 13 以上；選用的 Core ML 智慧選字需 macOS 14 以上。目前提供 ad hoc 簽署的開發版，尚未經 Apple 公證（實測環境為 Apple M4、macOS 26.2）。
-- **Windows**：Windows 11 x64（MSI 同時安裝 64 位元與 32 位元 TSF 服務，支援 x64／x86 與 AppContainer 沙盒 App）；選用的 ONNX 智慧選字支援 DirectML GPU 自動加速與 CPU 回退。
+- **Windows**：Windows 11 x64（MSI 同時安裝 64 位元與 32 位元 TSF 服務，支援 x64／x86 與 AppContainer 沙盒 App）；選用的 ONNX 智慧選字預設採用低優先權 CPU INT8 高速推論（亦支援手動切換 DirectML GPU）。
 
 | 平台 | 取得方式 |
 |---|---|
@@ -243,8 +243,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.29",
-  "build": 89
+  "version": "0.5.30",
+  "build": 90
 }
 ```
 

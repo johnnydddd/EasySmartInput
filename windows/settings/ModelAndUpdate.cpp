@@ -240,7 +240,7 @@ void ModelAndUpdateManager::refreshFromDiskLocked() noexcept {
         if (isInstalled(folder)) {
             tp.state = L"installed";
             tp.progress = 1.0;
-            tp.activeProvider = fileExists(folder / L"use-directml") ? L"DirectML / 自動" : L"CPU";
+            tp.activeProvider = fileExists(folder / L"use-directml") ? L"DirectML GPU" : L"CPU INT8";
             tp.error.clear();
         } else if (tp.state != L"failed") {
             tp.state = L"not_installed";
@@ -279,7 +279,9 @@ json::JsonObject ModelAndUpdateManager::statusJson() {
 }
 
 void ModelAndUpdateManager::syncProviderPreference(const std::wstring& provider) {
-    const bool wantDml = (provider == L"auto" || provider == L"directml");
+    // 動態 INT8 量化模型於「自動」模式預設採用最佳化純 CPU 整數推論，避免 DirectML 跨裝置拷貝拖慢桌面；
+    // 僅於使用者明確選擇 DirectML 時寫入標記。
+    const bool wantDml = (provider == L"directml");
     std::error_code ec;
     for (bool adv : {false, true}) {
         const auto folder = modelFolder(userDir_, adv);
@@ -322,9 +324,6 @@ bool ModelAndUpdateManager::installZipArchive(
         outError = L"壓縮檔缺少 model.onnx 或 vocab.txt";
         return false;
     }
-
-    // 預設啟用自動 DirectML 嘗試（推論程序失敗時自動退回 CPU）
-    { std::ofstream f(staging / L"use-directml", std::ios::binary | std::ios::trunc); }
 
     const auto destination = modelFolder(userDir_, advanced);
     std::filesystem::remove_all(destination, ec);

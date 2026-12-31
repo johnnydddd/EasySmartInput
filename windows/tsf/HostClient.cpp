@@ -104,8 +104,8 @@ bool HostClient::ensureConnected() {
     if (pipe_ != INVALID_HANDLE_VALUE) return true;
     if (connectOnce()) return true;
     if (!launchHostIfNeeded()) return false;
-    // 僅於本次確實新啟動常駐宿主時短暫等待管線就緒，冷卻期間不重複阻塞鍵盤
-    for (int wait = 0; wait < 20; ++wait) {
+    // 常駐宿主啟動後會立即預先綁定管線；給予充裕上限涵蓋首次防毒掃描，一旦連上即刻返回
+    for (int wait = 0; wait < 60; ++wait) {
         Sleep(25);
         if (connectOnce()) return true;
     }

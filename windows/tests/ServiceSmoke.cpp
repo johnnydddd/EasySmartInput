@@ -296,7 +296,39 @@ int wmain(int argc, wchar_t** argv) try {
             throw std::runtime_error("CUAS direct commit did not go through composition lifecycle");
         }
 
-        // 3. 切回原文件還原後續測試
+        // 3. 驗證同一個 ITfContext*（如 Edge／VS Code／LINE）由唯讀或密碼狀態切回可編輯後，不會鎖死在英文
+        cuasStore->dynamicFlags = TS_SD_READONLY;
+        press('S', false);
+        cuasStore->dynamicFlags = 0;
+        for (char c : std::string_view("SU3")) press(c);
+        if (cuasStore->text != L"你好7你") throw std::runtime_error("Same ITfContext stuck in ReadOnly after focus moved to input");
+
+        // 4. 驗證組字期間收到同一 DocumentMgr 的 OnSetFocus 或 OnPushContext（LINE／CUAS 常見通知）不會中斷組字
+        if (headless) {
+            ComPtr<ITfThreadMgrEventSink> threadSink;
+            check(service.As(&threadSink), "thread event sink");
+            check(threadSink->OnSetFocus(cuasDocument.Get(), cuasDocument.Get()), "same docmgr focus");
+            check(threadSink->OnPushContext(context.Get()), "push context notification");
+        } else {
+            check(manager->SetFocus(cuasDocument.Get()), "re-focus same cuas document");
+        }
+        for (char c : std::string_view("CL3")) press(c);
+        press(VK_RETURN);
+        if (cuasStore->text != L"你好7你好" || cuasStore->activeCompositions != 0) {
+            throw std::runtime_error("Same-DocumentMgr focus or push notification killed active composition");
+        }
+
+        // 5. 驗證同一個 ITfContext* 切換密碼欄與一般欄可即時恢復組字
+        cuasStore->scope = IS_PASSWORD;
+        press('S', false);
+        cuasStore->scope = IS_DEFAULT;
+        for (char c : std::string_view("SU3")) press(c);
+        press(VK_RETURN);
+        if (cuasStore->text != L"你好7你好你") {
+            throw std::runtime_error("Same ITfContext stuck after leaving password field");
+        }
+
+        // 6. 切回原文件還原後續測試
         if (headless) check(host->sink->OnSetFocus(FALSE), "blur cuas");
         check(manager->SetFocus(document.Get()), "restore document after cuas");
         context.Swap(cuasContext);

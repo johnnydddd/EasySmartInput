@@ -18,6 +18,8 @@ class LocalAI {
     unsigned phase_ = 0;
     std::wstring tier_ = L"standard";
     std::wstring provider_ = L"auto";
+    std::wstring scheduledText_;
+    std::wstring evaluatedText_;
 
     static LRESULT CALLBACK procedure(HWND, UINT, WPARAM, LPARAM) noexcept;
     void poll();
@@ -30,7 +32,7 @@ public:
     std::function<void(const json::JsonObject&)> deliver;
     ~LocalAI() { close(); }
     void configure(const std::wstring& tier, const std::wstring& provider) noexcept;
-    void schedule() noexcept;
+    void schedule(const std::wstring& composedText) noexcept;
     void cancel() noexcept;
     void close() noexcept;
 };

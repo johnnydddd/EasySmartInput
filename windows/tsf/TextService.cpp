@@ -22,7 +22,33 @@ struct Stroke {
 };
 
 bool down(int key) { return (GetKeyState(key) & 0x8000) != 0; }
+bool asyncDown(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 bool isShiftKey(WPARAM vk) { return vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT; }
+bool anyMouseButtonDown() {
+    return down(VK_LBUTTON) || down(VK_RBUTTON) || down(VK_MBUTTON) ||
+           down(VK_XBUTTON1) || down(VK_XBUTTON2) ||
+           asyncDown(VK_LBUTTON) || asyncDown(VK_RBUTTON) || asyncDown(VK_MBUTTON);
+}
+bool anyNonShiftModifierDown() {
+    return down(VK_CONTROL) || down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN) ||
+           asyncDown(VK_CONTROL) || asyncDown(VK_MENU) || asyncDown(VK_LWIN) || asyncDown(VK_RWIN);
+}
+
+// 僅於組字包含至少 2 個已完成漢字且無未完成注音符號時才排程背景 AI，
+// 避免在拼打單一注音符號期間頻繁喚醒計時器與跨行程推論。
+bool shouldScheduleAi(const std::wstring& text) noexcept {
+    size_t hanCount = 0;
+    for (wchar_t c : text) {
+        if ((c >= 0x3105 && c <= 0x312F) ||
+            c == 0x02CA || c == 0x02C7 || c == 0x02CB || c == 0x02D9) {
+            return false;
+        }
+        if ((c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF)) {
+            ++hanCount;
+        }
+    }
+    return hanCount >= 2;
+}
 
 // 在 TSF 讀取鎖內偵測目前游標欄位的屬性，供 OnTestKeyDown 與 OnKeyDown 共享一致判定。
 class FieldInspectSession final : public Microsoft::WRL::RuntimeClass<
@@ -67,6 +93,11 @@ std::optional<Stroke> translate(WPARAM vk, bool composing, bool englishMode) {
             case VK_OEM_6:      return Stroke{{Key::Printable}, L"literal", L']', false};
             default: return {};
         }
+    }
+
+    // 全英文模式且無活躍組字時，按鍵直接交由系統與應用程式原生處理，零 IPC 延遲亦不干擾自動完成／遊戲／LINE Enter 送出
+    if (englishMode && !composing) {
+        return {};
     }
 
     if (composing) {
@@ -153,6 +184,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
 
     std::wstring original_;
     std::wstring rendered_;
+    Field currentField_ = Field::Unknown;
     bool secure_ = false;
     bool uiOnly_ = false;
     bool shiftDown_ = false;
@@ -196,23 +228,31 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         ComPtr<ITfCompartmentMgr> compMgr;
         if (FAILED(manager_.As(&compMgr))) return;
 
-        auto setDword = [&](REFGUID guid, DWORD val) {
+        auto setDwordIfChanged = [&](REFGUID guid, DWORD val) {
             ComPtr<ITfCompartment> comp;
             if (SUCCEEDED(compMgr->GetCompartment(guid, &comp)) && comp) {
-                VARIANT v{};
-                v.vt = VT_I4;
-                v.lVal = static_cast<LONG>(val);
-                comp->SetValue(client_, &v);
+                VARIANT cur{};
+                VariantInit(&cur);
+                const bool same = SUCCEEDED(comp->GetValue(&cur)) &&
+                                  cur.vt == VT_I4 &&
+                                  cur.lVal == static_cast<LONG>(val);
+                VariantClear(&cur);
+                if (!same) {
+                    VARIANT v{};
+                    v.vt = VT_I4;
+                    v.lVal = static_cast<LONG>(val);
+                    comp->SetValue(client_, &v);
+                }
             }
         };
         // 對應 <ime_cmodes.h> 之 TF_CONVERSIONMODE_ALPHANUMERIC (0x0) 與 TF_CONVERSIONMODE_NATIVE (0x1)。
-        // 現代 TSF 輸入法維持 OPENCLOSE=1，僅透過 INPUTMODE_CONVERSION 區分中／英，
-        // 避免英文模式將 OPENCLOSE 設為 0 時讓 CUAS／Qt 誤判輸入法已關閉而阻擋文字送出。
+        // 僅於現值實際不同時才寫入 Compartment，避免每鍵重送 WM_IME_NOTIFY (IMN_SETOPENSTATUS / IMN_SETCONVERSIONMODE)
+        // 導致 Qt／LINE 等 CUAS 宿主在組字中途重置輸入狀態。
         constexpr DWORD kConversionModeAlphanumeric = 0x0000;
         constexpr DWORD kConversionModeNative = 0x0001;
-        setDword(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
-        setDword(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
-                 english ? kConversionModeAlphanumeric : kConversionModeNative);
+        setDwordIfChanged(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, 1);
+        setDwordIfChanged(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION,
+                          english ? kConversionModeAlphanumeric : kConversionModeNative);
     }
 
     void registerDisplayAttributeAtoms() noexcept {
@@ -264,49 +304,80 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         if (SUCCEEDED(inserter->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, &range)) && range) {
             return range;
         }
-        range.Reset();
-        if (SUCCEEDED(inserter->InsertTextAtSelection(cookie, 0, L"", 0, &range)) && range) {
-            return range;
-        }
         return {};
     }
 
+    void refreshContextField(ITfContext* context, bool isNewContext) {
+        Field detected = Field::Editable;
+        if (secure_) {
+            detected = Field::Password;
+        } else {
+            TF_STATUS status{};
+            if (FAILED(context->GetStatus(&status))) {
+                detected = Field::Unknown;
+            } else if ((status.dwDynamicFlags & TS_SD_READONLY) != 0) {
+                detected = Field::ReadOnly;
+            } else {
+                auto inspector = Microsoft::WRL::Make<FieldInspectSession>(context, &detected);
+                HRESULT sessionResult = S_OK;
+                if (inspector) {
+                    const HRESULT reqHr = context->RequestEditSession(
+                        client_, inspector.Get(), TF_ES_SYNC | TF_ES_READ, &sessionResult);
+                    if (FAILED(reqHr) || sessionResult == TF_E_SYNCHRONOUS) {
+                        detected = Field::Editable;
+                    }
+                }
+            }
+        }
+        if (isNewContext || detected != currentField_) {
+            currentField_ = detected;
+            gate_.focus(detected);
+            if (detected == Field::Editable) {
+                host_.focusApp(currentProcessFileName());
+                syncSystemModeIndicators();
+            }
+        }
+    }
+
     void bindContext(ITfContext* context) {
-        if (context == context_.Get()) return;
+        if (context == context_.Get()) {
+            // Chromium（Edge／VS Code）與 Qt（LINE）整個視窗共用同一個 ITfContext*；
+            // 未組字時須即時重驗欄位狀態，避免曾停留在唯讀區或密碼欄就永久鎖死成全英文。
+            if (context && !composition_) {
+                refreshContextField(context, false);
+            }
+            return;
+        }
         finish();
         panel_.resetAnchor();
         snippetPanel_.resetAnchor();
         aiHintPanel_.resetAnchor();
         if (!context) return;
         context_ = context;
-        Field detected = Field::Editable;
-        if (!secure_) {
-            auto inspector = Microsoft::WRL::Make<FieldInspectSession>(context, &detected);
-            HRESULT sessionResult = S_OK;
-            if (inspector) {
-                context->RequestEditSession(client_, inspector.Get(), TF_ES_SYNC | TF_ES_READ, &sessionResult);
-            }
-        } else {
-            detected = Field::Password;
-        }
-        gate_.focus(detected);
-        if (detected == Field::Editable) {
-            host_.focusApp(currentProcessFileName());
-            syncSystemModeIndicators();
-        }
+        currentField_ = Field::Unknown;
+        refreshContextField(context, true);
     }
 
     void toggleModeNow() {
+        if (secure_) return;
         auto context = context_;
-        if (!context || secure_) return;
-        ComPtr<TextService> self(this);
-        BOOL ignored = FALSE;
-        KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Printable},
-            [self, context](TfEditCookie cookie, const InputGate::Edit& edit) {
-                const bool handled = self->applyEvent(context.Get(), cookie, edit, makeJsonEvent(L"toggle_input_mode"));
-                self->syncSystemModeIndicators(true);
-                return handled;
-            }, &ignored);
+        if (context && composition_) {
+            ComPtr<TextService> self(this);
+            BOOL ignored = FALSE;
+            KeyEditSession::dispatch(context.Get(), client_, gate_, {Key::Printable},
+                [self, context](TfEditCookie cookie, const InputGate::Edit& edit) {
+                    const bool handled = self->applyEvent(context.Get(), cookie, edit, makeJsonEvent(L"toggle_input_mode"));
+                    self->syncSystemModeIndicators(true);
+                    return handled;
+                }, &ignored);
+            return;
+        }
+        if (host_.handleEvent(makeJsonEvent(L"toggle_input_mode"))) {
+            panel_.clear();
+            snippetPanel_.hide();
+            aiHintPanel_.hide();
+            syncSystemModeIndicators(true);
+        }
     }
 
     void confirmSnippet(const std::wstring& trigger) {
@@ -437,6 +508,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         caret_.Reset();
         composition_.Reset();
         context_.Reset();
+        currentField_ = Field::Unknown;
         original_.clear();
         rendered_.clear();
         shiftDown_ = false;
@@ -575,6 +647,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             if (transitory) {
                 range = queryInsertRange(context, cookie);
                 if (!range) range = selectionRange;
+                if (!range) (void)context->GetEnd(cookie, &range);
             } else {
                 range = selectionRange;
                 if (!range) range = queryInsertRange(context, cookie);
@@ -612,7 +685,11 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                     }
                     composition_ = composition;
                     range.Reset();
-                    winrt::check_hresult(composition->GetRange(&range));
+                    if (FAILED(composition->GetRange(&range)) || !range) {
+                        composition->EndComposition(cookie);
+                        resetComposition();
+                        return false;
+                    }
                 } else if (output.composing) {
                     resetComposition();
                     return false;
@@ -637,7 +714,17 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             }
         }
         if (!directInserted) {
-            winrt::check_hresult(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())));
+            if (FAILED(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())))) {
+                if (composition) composition->EndComposition(cookie);
+                resetComposition();
+                return false;
+            }
+            if (composition) {
+                // 顯式同步 ITfComposition 兩端錨點以包覆寫入後的範圍，防止 TF_GRAVITY_BACKWARD
+                // 或 CUAS／Qt 暫時性上下文於後續按鍵退化為空範圍而疊字或掉字。
+                (void)composition->ShiftStart(cookie, range.Get());
+                (void)composition->ShiftEnd(cookie, range.Get());
+            }
         }
         if (!edit.current()) return output.handled;
 
@@ -687,7 +774,9 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             if (edit.current()) {
                 const bool handled = output.handled;
                 const bool schedule = scheduleAiCandidate && handled && output.composing &&
-                    output.candidates.empty() && !output.englishMode;
+                    output.candidates.empty() && !output.englishMode &&
+                    shouldScheduleAi(output.text);
+                const std::wstring composedForAi = schedule ? output.text : std::wstring{};
                 const std::wstring snippetTrigger = output.snippetTrigger;
                 const std::wstring snippetExpansion = output.snippetExpansion;
                 const std::wstring aiKind = output.aiNoticeKind;
@@ -710,7 +799,9 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 } else if (!composingNow || hasCandidates) {
                     aiHintPanel_.hide();
                 }
-                if (edit.current() && host_.preferences().aiEnabled && schedule) ai_.schedule();
+                if (edit.current() && host_.preferences().aiEnabled && schedule) {
+                    ai_.schedule(composedForAi);
+                }
                 return handled;
             }
         }
@@ -803,11 +894,11 @@ public:
         try {
             if (isShiftKey(vk)) {
                 const bool isRepeat = (lParam & 0x40000000) != 0;
-                if (!isRepeat && !down(VK_CONTROL) && !down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN)) {
+                if (!isRepeat && !anyNonShiftModifierDown() && !anyMouseButtonDown()) {
                     shiftDown_ = true;
                     shiftDirty_ = false;
                     shiftDownTick_ = GetTickCount64();
-                } else if (isRepeat) {
+                } else {
                     shiftDirty_ = true;
                 }
                 return S_OK;
@@ -868,7 +959,8 @@ public:
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk) && shiftDown_) {
-                const bool tapped = !shiftDirty_ && (GetTickCount64() - shiftDownTick_ <= 600);
+                if (anyNonShiftModifierDown() || anyMouseButtonDown()) shiftDirty_ = true;
+                const bool tapped = !shiftDirty_ && (GetTickCount64() - shiftDownTick_ <= 350);
                 const auto& modeKey = host_.preferences().windowsModeToggleKey;
                 if (tapped && (modeKey == L"shift_tap" || modeKey == L"both")) {
                     bindContext(context);
@@ -893,7 +985,8 @@ public:
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk) && shiftDown_) {
-                const bool tapped = !shiftDirty_ && (GetTickCount64() - shiftDownTick_ <= 600);
+                if (anyNonShiftModifierDown() || anyMouseButtonDown()) shiftDirty_ = true;
+                const bool tapped = !shiftDirty_ && (GetTickCount64() - shiftDownTick_ <= 350);
                 shiftDown_ = false;
                 shiftDirty_ = false;
                 const auto& modeKey = host_.preferences().windowsModeToggleKey;
@@ -926,13 +1019,32 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL active) noexcept override {
+        shiftDown_ = false;
+        shiftDirty_ = false;
         if (!active) finish();
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) noexcept override { finish(); return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* dimFocus, ITfDocumentMgr*) noexcept override {
+        shiftDown_ = false;
+        shiftDirty_ = false;
+        if (!dimFocus) {
+            finish();
+            return S_OK;
+        }
+        // 若焦點仍位於目前活躍 context 所屬的同一個 DocumentMgr（例如 CUAS／Qt 組字通知或無焦點浮動視窗更新），
+        // 必須保留進行中的組字，不可誤呼叫 finish() 中斷輸入。
+        if (context_) {
+            ComPtr<ITfDocumentMgr> currentDoc;
+            if (SUCCEEDED(context_->GetDocumentMgr(&currentDoc)) && currentDoc.Get() == dimFocus) {
+                return S_OK;
+            }
+        }
+        finish();
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) noexcept override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) noexcept override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) noexcept override { finish(); return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) noexcept override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* context) noexcept override {
         if (context == context_.Get()) finish();
         return S_OK;

@@ -87,6 +87,7 @@ public:
 
     void createCpuSession(const std::filesystem::path& model) {
         Ort::SessionOptions options;
+        options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
         options.SetIntraOpNumThreads(2);
         options.SetInterOpNumThreads(1);
         options.SetExecutionMode(ORT_SEQUENTIAL);
@@ -282,6 +283,7 @@ void send(const json::JsonObject& reply) {
 
 int wmain(int argc, wchar_t** argv) try {
     if (argc < 2 || argc > 3) return 2;
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     winrt::init_apartment();
     Ranker ranker(argv[1], argc == 3 && std::wstring_view(argv[2]) == L"--directml");
     auto ready = event(L"ready");

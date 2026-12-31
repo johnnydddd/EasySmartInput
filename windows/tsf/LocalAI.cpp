@@ -23,16 +23,22 @@ void LocalAI::configure(const std::wstring& tier, const std::wstring& provider) 
     provider_ = provider.empty() ? L"auto" : provider;
     // 模型分級或運算裝置變更時卸載舊 Worker，於下次組字自動載入新設定
     stop();
+    evaluatedText_.clear();
     retry_ = 0;
 }
 
-void LocalAI::schedule() noexcept {
+void LocalAI::schedule(const std::wstring& composedText) noexcept {
+    if (!composedText.empty() && composedText == evaluatedText_) {
+        return;
+    }
     cancel();
+    scheduledText_ = composedText;
     pending_ = true;
     phase_ = 0;
-    due_ = GetTickCount64() + 90;
+    // 220ms 去抖動：連續高速打字期間完全不發起 IPC 或 ONNX 推論，停頓時才執行一次
+    due_ = GetTickCount64() + 220;
     if (timer_) {
-        SetTimer(timer_, 1, 30, nullptr);
+        SetTimer(timer_, 1, 60, nullptr);
         return;
     }
     timer_ = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE,
@@ -41,17 +47,19 @@ void LocalAI::schedule() noexcept {
         SetWindowLongPtrW(timer_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         original_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(timer_, GWLP_WNDPROC,
             reinterpret_cast<LONG_PTR>(procedure)));
-        if (!original_ || !SetTimer(timer_, 1, 30, nullptr)) close();
+        if (!original_ || !SetTimer(timer_, 1, 60, nullptr)) close();
     }
 }
 
 void LocalAI::cancel() noexcept {
     pending_ = false;
     current_ = false;
+    scheduledText_.clear();
 }
 
 void LocalAI::close() noexcept {
     cancel();
+    evaluatedText_.clear();
     if (timer_) DestroyWindow(std::exchange(timer_, nullptr));
     stop();
 }
@@ -103,8 +111,9 @@ bool LocalAI::launch() {
     startup.StartupInfo.hStdError = errors.value;
     startup.lpAttributeList = attributes;
     std::wstring command = L"\"" + worker.wstring() + L"\" \"" + model.wstring() + L"\"";
-    const bool wantDirectMl = (provider_ == L"directml") ||
-        (provider_ != L"cpu" && installedFile(model / L"use-directml"));
+    // 動態 INT8 量化（DynamicQuantizeLinear / MatMulInteger）在 DirectML 會產生大量 GPU↔CPU 同步搬運並卡頓 DWM；
+    // 「自動」預設使用高效能低優先權純 CPU INT8 推論，僅於使用者明確指定 DirectML 時才啟用 GPU。
+    const bool wantDirectMl = (provider_ == L"directml");
     if (wantDirectMl) command += L" --directml";
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(worker.c_str(), command.data(), nullptr, nullptr, TRUE,
@@ -152,7 +161,7 @@ void LocalAI::poll() {
                 throw std::runtime_error("AI response too large");
             }
         }
-        if (process_ && !pending_ && !waiting_ && now > lastUse_ + 120000) stop();
+        if (process_ && !pending_ && !waiting_ && now > lastUse_ + 60000) stop();
     }
 
     if (!pending_ || waiting_ || now < due_ || now < retry_ || !request) return;
@@ -183,6 +192,7 @@ void LocalAI::poll() {
         deadline_ = now + 3000;
         return;
     }
+    evaluatedText_ = scheduledText_;
     pending_ = false;
 }
 
@@ -199,7 +209,7 @@ LRESULT CALLBACK LocalAI::procedure(HWND window, UINT message, WPARAM w, LPARAM 
         if (!self->pending_ && !self->process_ && self->timer_) {
             DestroyWindow(std::exchange(self->timer_, nullptr));
         } else if (!self->waiting_ && !self->pending_ && self->timer_) {
-            SetTimer(self->timer_, 1, 500, nullptr);
+            SetTimer(self->timer_, 1, 1000, nullptr);
         }
         return 0;
     }

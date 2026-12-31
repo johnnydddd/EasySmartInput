@@ -212,9 +212,16 @@ pub fn pipe_name_for_current_user() -> io::Result<(String, String)> {
 }
 
 /// 嘗試取得單例互斥鎖；若已有常駐宿主正在執行則回傳 `Ok(None)`。
+/// 套用與管線一致的低完整性相容安全描述元，避免管理員與一般權限行程互鎖拒絕存取。
 pub fn acquire_single_instance_mutex(user_sid: &str) -> io::Result<Option<OwnedHandle>> {
+    let sd = build_pipe_security_descriptor(user_sid)?;
+    let attrs = SecurityAttributes {
+        length: std::mem::size_of::<SecurityAttributes>() as Dword,
+        security_descriptor: sd.0,
+        inherit_handle: 0,
+    };
     let name = to_wide_null(&format!(r"Local\EasySmartInput.Host.v1.{user_sid}"));
-    let handle = unsafe { CreateMutexW(ptr::null(), 1, name.as_ptr()) };
+    let handle = unsafe { CreateMutexW(&attrs, 1, name.as_ptr()) };
     if handle.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -228,24 +235,44 @@ pub fn acquire_single_instance_mutex(user_sid: &str) -> io::Result<Option<OwnedH
     Ok(Some(OwnedHandle(handle)))
 }
 
-/// 啟動 Named Pipe 伺服器主迴圈，直到收到 `Shutdown` 請求。
-pub fn serve(host: HostHandle) -> io::Result<()> {
-    let (pipe_name, user_sid) = pipe_name_for_current_user()?;
-    let Some(_instance_guard) = acquire_single_instance_mutex(&user_sid)? else {
-        return Ok(());
-    };
+/// 預先搶下單例互斥鎖並建立第一個 Named Pipe 實例，讓客戶端在詞庫載入期間即可連線等待，
+/// 消除冷啟動或防毒掃描超過數百毫秒時首次打字落空變成純英文的競態。
+pub struct PreboundPipeServer {
+    _instance_guard: OwnedHandle,
+    sd: SecurityDescriptor,
+    wide_pipe: Vec<u16>,
+    first_pipe: Option<Handle>,
+}
 
-    let wide_pipe = to_wide_null(&pipe_name);
-    let sd = build_pipe_security_descriptor(&user_sid)?;
-    let stop_flag = Arc::new(AtomicBool::new(false));
+unsafe impl Send for PreboundPipeServer {}
 
-    while !stop_flag.load(Ordering::Acquire) {
+impl Drop for PreboundPipeServer {
+    fn drop(&mut self) {
+        if let Some(pipe) = self.first_pipe.take() {
+            if !pipe.is_null() && pipe != INVALID_HANDLE_VALUE {
+                unsafe {
+                    CloseHandle(pipe);
+                }
+            }
+        }
+    }
+}
+
+impl PreboundPipeServer {
+    /// 建立單例鎖與首個管線實例；若已有宿主在執行則回傳 `Ok(None)`。
+    pub fn bind() -> io::Result<Option<Self>> {
+        let (pipe_name, user_sid) = pipe_name_for_current_user()?;
+        let Some(instance_guard) = acquire_single_instance_mutex(&user_sid)? else {
+            return Ok(None);
+        };
+        let wide_pipe = to_wide_null(&pipe_name);
+        let sd = build_pipe_security_descriptor(&user_sid)?;
         let attrs = SecurityAttributes {
             length: std::mem::size_of::<SecurityAttributes>() as Dword,
             security_descriptor: sd.0,
             inherit_handle: 0,
         };
-        let pipe = unsafe {
+        let first_pipe = unsafe {
             CreateNamedPipeW(
                 wide_pipe.as_ptr(),
                 PIPE_ACCESS_DUPLEX,
@@ -257,82 +284,129 @@ pub fn serve(host: HostHandle) -> io::Result<()> {
                 &attrs,
             )
         };
-        if pipe == INVALID_HANDLE_VALUE {
+        if first_pipe == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-
-        let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
-        if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
-            unsafe {
-                CloseHandle(pipe);
-            }
-            continue;
-        }
-
-        let host_ref = host.clone();
-        let stop_ref = Arc::clone(&stop_flag);
-        let wake_pipe = wide_pipe.clone();
-        // 安全移交原始 Handle 至工作執行緒，避免跨執行緒指標 Send 限制
-        let raw_addr = pipe as usize;
-        thread::spawn(move || {
-            let handle = raw_addr as RawHandle;
-            let mut stream = unsafe { File::from_raw_handle(handle) };
-            let mut owned_sessions: Vec<u64> = Vec::new();
-            let mut triggered_shutdown = false;
-
-            loop {
-                let request: HostRequest = match read_frame(&mut stream) {
-                    Ok(Some(req)) => req,
-                    Ok(None) | Err(_) => break,
-                };
-                let is_shutdown = matches!(request, HostRequest::Shutdown);
-                let response = host_ref.send(request);
-                if is_shutdown {
-                    stop_ref.store(true, Ordering::Release);
-                    triggered_shutdown = true;
-                }
-                if let HostResponse::SessionOpened { session_id, .. } = &response {
-                    owned_sessions.push(*session_id);
-                }
-                if write_frame(&mut stream, &response).is_err() {
-                    break;
-                }
-                if stop_ref.load(Ordering::Acquire) {
-                    break;
-                }
-            }
-
-            // 連線中斷時自動清理該連線開啟的所有會話，防止宿主崩潰造成記憶體殘留
-            for session_id in owned_sessions {
-                let _ = host_ref.send(HostRequest::CloseSession { session_id });
-            }
-            unsafe {
-                FlushFileBuffers(handle);
-                DisconnectNamedPipe(handle);
-            }
-            drop(stream);
-
-            // 若收到優雅關閉指令，輕觸管線以立即喚醒主迴圈的 ConnectNamedPipe
-            if triggered_shutdown {
-                const GENERIC_READ: Dword = 0x8000_0000;
-                const OPEN_EXISTING: Dword = 3;
-                unsafe {
-                    let probe = CreateFileW(
-                        wake_pipe.as_ptr(),
-                        GENERIC_READ,
-                        0,
-                        ptr::null(),
-                        OPEN_EXISTING,
-                        0,
-                        ptr::null_mut(),
-                    );
-                    if !probe.is_null() && probe != INVALID_HANDLE_VALUE {
-                        CloseHandle(probe);
-                    }
-                }
-            }
-        });
+        Ok(Some(Self {
+            _instance_guard: instance_guard,
+            sd,
+            wide_pipe,
+            first_pipe: Some(first_pipe),
+        }))
     }
 
-    Ok(())
+    /// 進入主接受迴圈，直到收到 `Shutdown` 請求。
+    pub fn serve(mut self, host: HostHandle) -> io::Result<()> {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        while !stop_flag.load(Ordering::Acquire) {
+            let pipe = if let Some(first) = self.first_pipe.take() {
+                first
+            } else {
+                let attrs = SecurityAttributes {
+                    length: std::mem::size_of::<SecurityAttributes>() as Dword,
+                    security_descriptor: self.sd.0,
+                    inherit_handle: 0,
+                };
+                let created = unsafe {
+                    CreateNamedPipeW(
+                        self.wide_pipe.as_ptr(),
+                        PIPE_ACCESS_DUPLEX,
+                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                        PIPE_UNLIMITED_INSTANCES,
+                        65_536,
+                        65_536,
+                        0,
+                        &attrs,
+                    )
+                };
+                if created == INVALID_HANDLE_VALUE {
+                    return Err(io::Error::last_os_error());
+                }
+                created
+            };
+
+            let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
+            if connected == 0 && unsafe { GetLastError() } != ERROR_PIPE_CONNECTED {
+                unsafe {
+                    CloseHandle(pipe);
+                }
+                continue;
+            }
+
+            let host_ref = host.clone();
+            let stop_ref = Arc::clone(&stop_flag);
+            let wake_pipe = self.wide_pipe.clone();
+            // 安全移交原始 Handle 至工作執行緒，避免跨執行緒指標 Send 限制
+            let raw_addr = pipe as usize;
+            thread::spawn(move || {
+                let handle = raw_addr as RawHandle;
+                let mut stream = unsafe { File::from_raw_handle(handle) };
+                let mut owned_sessions: Vec<u64> = Vec::new();
+                let mut triggered_shutdown = false;
+
+                loop {
+                    let request: HostRequest = match read_frame(&mut stream) {
+                        Ok(Some(req)) => req,
+                        Ok(None) | Err(_) => break,
+                    };
+                    let is_shutdown = matches!(request, HostRequest::Shutdown);
+                    let response = host_ref.send(request);
+                    if is_shutdown {
+                        stop_ref.store(true, Ordering::Release);
+                        triggered_shutdown = true;
+                    }
+                    if let HostResponse::SessionOpened { session_id, .. } = &response {
+                        owned_sessions.push(*session_id);
+                    }
+                    if write_frame(&mut stream, &response).is_err() {
+                        break;
+                    }
+                    if stop_ref.load(Ordering::Acquire) {
+                        break;
+                    }
+                }
+
+                // 連線中斷時自動清理該連線開啟的所有會話，防止宿主崩潰造成記憶體殘留
+                for session_id in owned_sessions {
+                    let _ = host_ref.send(HostRequest::CloseSession { session_id });
+                }
+                unsafe {
+                    FlushFileBuffers(handle);
+                    DisconnectNamedPipe(handle);
+                }
+                drop(stream);
+
+                // 若收到優雅關閉指令，輕觸管線以立即喚醒主迴圈的 ConnectNamedPipe
+                if triggered_shutdown {
+                    const GENERIC_READ: Dword = 0x8000_0000;
+                    const OPEN_EXISTING: Dword = 3;
+                    unsafe {
+                        let probe = CreateFileW(
+                            wake_pipe.as_ptr(),
+                            GENERIC_READ,
+                            0,
+                            ptr::null(),
+                            OPEN_EXISTING,
+                            0,
+                            ptr::null_mut(),
+                        );
+                        if !probe.is_null() && probe != INVALID_HANDLE_VALUE {
+                            CloseHandle(probe);
+                        }
+                    }
+                }
+            });
+        }
+
+        Ok(())
+    }
+}
+
+/// 啟動 Named Pipe 伺服器主迴圈，直到收到 `Shutdown` 請求。
+pub fn serve(host: HostHandle) -> io::Result<()> {
+    let Some(prebound) = PreboundPipeServer::bind()? else {
+        return Ok(());
+    };
+    prebound.serve(host)
 }
