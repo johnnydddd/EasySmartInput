@@ -318,7 +318,7 @@ int wmain(int argc, wchar_t** argv) try {
             throw std::runtime_error("Same-DocumentMgr focus or push notification killed active composition");
         }
 
-        // 5. 驗證同一個 ITfContext* 切換密碼欄與一般欄可即時恢復組字
+        // 5. 驗證同一個 ITfContext* 切換密碼欄與一般欄可即時恢復組字（即使無組字選取範圍亦能偵測）
         cuasStore->scope = IS_PASSWORD;
         press('S', false);
         cuasStore->scope = IS_DEFAULT;
@@ -334,6 +334,20 @@ int wmain(int argc, wchar_t** argv) try {
         context.Swap(cuasContext);
         if (headless) check(host->sink->OnSetFocus(TRUE), "focus main after cuas");
         check(cuasDocument->Pop(TF_POPF_ALL), "pop cuas");
+
+        // 7. 驗證原生 TSF 同一個 ITfContext*（如 Edge／VS Code）由唯讀／密碼狀態切回一般欄位後可正常組字
+        const auto nativeBefore = store->text;
+        store->dynamicFlags = TS_SD_READONLY;
+        press('S', false);
+        store->dynamicFlags = 0;
+        store->scope = IS_PASSWORD;
+        press('S', false);
+        store->scope = IS_DEFAULT;
+        for (char c : std::string_view("SU3")) press(c);
+        press(VK_ESCAPE);
+        if (store->text != nativeBefore) {
+            throw std::runtime_error("Native same-context field recovery corrupted document text");
+        }
     }
     if (headless) {
         press('G');

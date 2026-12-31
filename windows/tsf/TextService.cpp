@@ -66,6 +66,10 @@ public:
         if (context_->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched) == S_OK &&
             fetched && selection.range) {
             range.Attach(selection.range);
+        } else {
+            // CUAS（如 LINE／Qt）在建立組字前可能回傳 TS_E_NOSELECTION；
+            // 改以文件起始範圍查詢 GUID_PROP_INPUTSCOPE，避免漏判密碼欄位。
+            (void)context_->GetStart(cookie, &range);
         }
         *out_ = inspectField(context_.Get(), range.Get(), cookie);
         return S_OK;
@@ -719,11 +723,11 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 resetComposition();
                 return false;
             }
-            if (composition) {
+            if (composition && output.composing) {
                 // 顯式同步 ITfComposition 兩端錨點以包覆寫入後的範圍，防止 TF_GRAVITY_BACKWARD
                 // 或 CUAS／Qt 暫時性上下文於後續按鍵退化為空範圍而疊字或掉字。
-                (void)composition->ShiftStart(cookie, range.Get());
                 (void)composition->ShiftEnd(cookie, range.Get());
+                (void)composition->ShiftStart(cookie, range.Get());
             }
         }
         if (!edit.current()) return output.handled;
