@@ -3,7 +3,6 @@
 #include "FieldAccess.h"
 #include "HostClient.h"
 #include "KeyEditSession.h"
-#include "Diag.h"
 #include "LangBar.h"
 #include "LocalAI.h"
 #include "../ui/AIHintWindow.h"
@@ -315,18 +314,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     }
 
     void refreshContextField(ITfContext* context, bool isNewContext) {
-        diag::Stopwatch refreshWatch;
         Field detected = Field::Editable;
-        TF_STATUS traced{};
-        const HRESULT statusHr = context->GetStatus(&traced);
-        struct RefreshLog {
-            diag::Stopwatch& watch; Field& field; HRESULT hr; TF_STATUS& status; bool fresh;
-            ~RefreshLog() {
-                diag::log(L"refreshContextField: new=%d field=%d statusHr=0x%08X static=0x%X dynamic=0x%X %.2fms",
-                    fresh ? 1 : 0, static_cast<int>(field), static_cast<unsigned>(hr),
-                    status.dwStaticFlags, status.dwDynamicFlags, watch.ms());
-            }
-        } refreshLog{refreshWatch, detected, statusHr, traced, isNewContext};
         if (secure_) {
             detected = Field::Password;
         } else {
@@ -588,17 +576,9 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         const bool isPrintableSchedule = !fromAi &&
             operation.GetNamedString(L"type") == L"key" &&
             (operation.GetNamedString(L"key") == L"character" || operation.GetNamedString(L"key") == L"space");
-        diag::Stopwatch hostWatch;
         auto output = host_.handleEvent(operation, true);
-        const double hostMs = hostWatch.ms();
-        if (!output) {
-            diag::log(L"applyEvent: host failed after %.2fms", hostMs);
-            return false;
-        }
-        diag::Stopwatch applyWatch;
-        const bool applied = applyOutput(context, cookie, edit, std::move(*output), fromAi, isPrintableSchedule);
-        diag::log(L"applyEvent: host=%.2fms applyOutput=%.2fms result=%d", hostMs, applyWatch.ms(), applied ? 1 : 0);
-        return applied;
+        if (!output) return false;
+        return applyOutput(context, cookie, edit, std::move(*output), fromAi, isPrintableSchedule);
     }
 
     bool applyOutput(ITfContext* context, TfEditCookie cookie, const InputGate::Edit& edit,
@@ -615,10 +595,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 selectionRange.Attach(selection.range);
             }
         }
-        const Field inspected = inspectField(context, selectionRange.Get(), cookie);
-        if (inspected != Field::Editable || !edit.current()) {
-            diag::log(L"applyOutput: rejected field=%d current=%d transitory=%d", static_cast<int>(inspected),
-                edit.current() ? 1 : 0, transitory ? 1 : 0);
+        if (inspectField(context, selectionRange.Get(), cookie) != Field::Editable || !edit.current()) {
             if (edit.current()) finish();
             return false;
         }
@@ -726,13 +703,10 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                         return false;
                     }
                 } else if (output.composing) {
-                    diag::log(L"applyOutput: StartComposition failed hr=0x%08X transitory=%d",
-                        static_cast<unsigned>(startHr), transitory ? 1 : 0);
                     resetComposition();
                     return false;
                 }
             } else if (output.composing) {
-                diag::log(L"applyOutput: QueryInterface(ITfContextComposition) failed");
                 resetComposition();
                 return false;
             }
@@ -752,10 +726,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             }
         }
         if (!directInserted) {
-            const HRESULT setHr = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
-            if (FAILED(setHr)) {
-                diag::log(L"applyOutput: SetText failed hr=0x%08X len=%zu transitory=%d",
-                    static_cast<unsigned>(setHr), text.size(), transitory ? 1 : 0);
+            if (FAILED(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())))) {
                 if (composition) composition->EndComposition(cookie);
                 resetComposition();
                 return false;
@@ -825,15 +796,10 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 const bool composingNow = output.composing;
                 const bool hasCandidates = !output.candidates.empty();
                 panel_.output = std::move(output);
-                diag::Stopwatch panelWatch;
                 try {
                     auto manager = manager_;
                     if (manager) panel_.update(manager.Get(), context, caretRange.Get(), cookie, uiOnly_);
                 } catch (...) { panel_.clear(); }
-                const double panelMs = panelWatch.ms();
-                if (panelMs >= 5.0) {
-                    diag::log(L"applyOutput: panel_.update=%.2fms candidates=%u", panelMs, panel_.count());
-                }
                 if (!uiOnly_ && composingNow && !hasCandidates && !snippetTrigger.empty()) {
                     snippetPanel_.update(context, caretRange.Get(), cookie, snippetTrigger, snippetExpansion);
                 } else {
@@ -867,7 +833,6 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* manager, TfClientId client, DWORD flags) noexcept override {
-        diag::log(L"ActivateEx flags=0x%X", flags);
         if (!manager || manager_) return E_INVALIDARG;
         ComPtr<ITfSource> source;
         ComPtr<ITfKeystrokeMgr> keys;
@@ -937,7 +902,6 @@ public:
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* context, WPARAM vk, LPARAM lParam, BOOL* eaten) noexcept override {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
-        diag::KeyTrace trace{L"TestKeyDown", vk, eaten};
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk)) {
@@ -956,10 +920,6 @@ public:
             lastTestedContext_ = context;
             lastTestedVk_ = vk;
             auto key = keyForContext(context, vk);
-            diag::log(L"TestKeyDown detail: hasKey=%d field=%d composing=%d session=%d english=%d transitory=%d ctxSame=%d",
-                key.has_value() ? 1 : 0, static_cast<int>(currentField_), composition_ ? 1 : 0,
-                host_.hasSession() ? 1 : 0, host_.englishMode() ? 1 : 0,
-                isTransitoryContext(context) ? 1 : 0, context == context_.Get() ? 1 : 0);
             if (!key.has_value() || !gate_.test(key->state)) {
                 return S_OK;
             }
@@ -977,7 +937,6 @@ public:
     HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* context, WPARAM vk, LPARAM, BOOL* eaten) noexcept override {
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
-        diag::KeyTrace trace{L"KeyDown", vk, eaten};
         if (!manager_ || secure_ || !context) return S_OK;
         try {
             if (isShiftKey(vk)) return S_OK;
@@ -1066,7 +1025,6 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* composition) noexcept override {
-        diag::log(L"OnCompositionTerminated: same=%d", composition == composition_.Get() ? 1 : 0);
         if (composition == composition_.Get()) {
             if (host_.hasSession()) {
                 try { (void)host_.handleEvent(makeJsonEvent(L"reset")); } catch (...) {}
@@ -1086,7 +1044,6 @@ public:
         shiftDown_ = false;
         shiftDirty_ = false;
         if (!dimFocus) {
-            diag::log(L"OnSetFocus(dim): null dimFocus composing=%d", composition_ ? 1 : 0);
             finish();
             return S_OK;
         }
@@ -1095,11 +1052,9 @@ public:
         if (context_) {
             ComPtr<ITfDocumentMgr> currentDoc;
             if (SUCCEEDED(context_->GetDocumentMgr(&currentDoc)) && currentDoc.Get() == dimFocus) {
-                diag::log(L"OnSetFocus(dim): same docMgr preserved composing=%d", composition_ ? 1 : 0);
                 return S_OK;
             }
         }
-        diag::log(L"OnSetFocus(dim): switched docMgr composing=%d", composition_ ? 1 : 0);
         finish();
         return S_OK;
     }

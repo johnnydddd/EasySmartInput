@@ -1,5 +1,4 @@
 #include "HostClient.h"
-#include "Diag.h"
 #include <sddl.h>
 #include <algorithm>
 #include <vector>
@@ -56,7 +55,6 @@ void HostClient::disconnect() noexcept {
 }
 
 void HostClient::markUnavailable() noexcept {
-    diag::log(L"HostClient: I/O failed or timed out, backing off");
     disconnect();
     unavailableUntil_ = GetTickCount64() + kUnavailableBackoffMs;
 }
@@ -84,12 +82,10 @@ bool HostClient::connectOnce() {
             pipe_ = handle;
             return true;
         }
-        const DWORD err = GetLastError();
-        if (err == ERROR_PIPE_BUSY) {
+        if (GetLastError() == ERROR_PIPE_BUSY) {
             WaitNamedPipeW(name.c_str(), 150);
             continue;
         }
-        diag::log(L"HostClient::connectOnce failed err=%lu pipe=%s", err, name.c_str());
         return false;
     }
     return false;
@@ -120,8 +116,6 @@ bool HostClient::launchHostIfNeeded() noexcept {
 
 bool HostClient::ensureConnected() {
     if (pipe_ != INVALID_HANDLE_VALUE) return true;
-    diag::log(L"HostClient: connecting (unavailableForMs=%lld)",
-        static_cast<long long>(unavailableUntil_) - static_cast<long long>(GetTickCount64()));
     if (GetTickCount64() < unavailableUntil_) return false;
     if (connectOnce()) return true;
     if (!launchHostIfNeeded()) {
@@ -153,15 +147,10 @@ bool HostClient::transfer(bool write, void* data, DWORD size, ULONGLONG deadline
             ? WriteFile(pipe_, bytes + total, size - total, nullptr, &overlapped)
             : ReadFile(pipe_, bytes + total, size - total, nullptr, &overlapped);
         if (!started) {
-            const DWORD err = GetLastError();
-            if (err != ERROR_IO_PENDING) {
-                diag::log(L"HostClient::transfer %s failed err=%lu", write ? L"write" : L"read", err);
-                return false;
-            }
+            if (GetLastError() != ERROR_IO_PENDING) return false;
             const ULONGLONG now = GetTickCount64();
             const DWORD remaining = now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
             if (WaitForSingleObject(event_, remaining) != WAIT_OBJECT_0) {
-                diag::log(L"HostClient::transfer %s timed out", write ? L"write" : L"read");
                 CancelIoEx(pipe_, &overlapped);
                 DWORD ignored = 0;
                 GetOverlappedResult(pipe_, &overlapped, &ignored, TRUE);
@@ -169,22 +158,14 @@ bool HostClient::transfer(bool write, void* data, DWORD size, ULONGLONG deadline
             }
         }
         DWORD done = 0;
-        if (!GetOverlappedResult(pipe_, &overlapped, &done, TRUE) || done == 0) {
-            diag::log(L"HostClient::transfer %s result failed err=%lu done=%lu",
-                write ? L"write" : L"read", GetLastError(), done);
-            return false;
-        }
+        if (!GetOverlappedResult(pipe_, &overlapped, &done, TRUE) || done == 0) return false;
         total += done;
     }
     return true;
 }
 
 std::optional<json::JsonObject> HostClient::roundTrip(const json::JsonObject& request) {
-    diag::Stopwatch trip;
-    if (!ensureConnected()) {
-        diag::log(L"roundTrip: not connected %.2fms", trip.ms());
-        return std::nullopt;
-    }
+    if (!ensureConnected()) return std::nullopt;
     std::string payload = winrt::to_string(request.Stringify());
     if (payload.empty() || payload.size() > kMaxFrameBytes) return std::nullopt;
     uint32_t length = static_cast<uint32_t>(payload.size());
@@ -206,7 +187,6 @@ std::optional<json::JsonObject> HostClient::roundTrip(const json::JsonObject& re
         markUnavailable();
         return std::nullopt;
     }
-    diag::log(L"roundTrip: ok req=%uB reply=%uB %.2fms", length, replyLength, trip.ms());
     return json::JsonObject::Parse(winrt::to_hstring(replyBytes));
 }
 
