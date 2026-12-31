@@ -85,8 +85,8 @@ class SettingsApp {
     ComPtr<ICoreWebView2Controller> controller_;
     ComPtr<ICoreWebView2> webview_;
     bool micaEnabled_ = false;
-    std::wstring version_ = L"0.5.34";
-    int build_ = 94;
+    std::wstring version_ = L"0.5.35";
+    int build_ = 95;
 
     void loadCatalogAndVersion() {
         std::ifstream file(resources_ / L"dictionaries" / L"domains.json", std::ios::binary);

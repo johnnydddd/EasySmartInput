@@ -66,6 +66,7 @@ class HostClient {
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
     uint64_t sessionId_ = 0;
     ULONGLONG lastLaunchAttempt_ = 0;
+    ULONGLONG lastLaunchSuccess_ = 0;
     ULONGLONG unavailableUntil_ = 0;
     HANDLE event_ = nullptr;
     bool englishMode_ = false;
@@ -89,6 +90,7 @@ public:
     }
 
     bool openSession(const std::wstring& appId);
+    void prewarmHost() noexcept;
     void focusApp(const std::wstring& appId);
     void close() noexcept;
     bool hasSession() const noexcept { return sessionId_ != 0; }

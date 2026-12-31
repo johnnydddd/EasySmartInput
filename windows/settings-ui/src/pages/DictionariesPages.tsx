@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pencil, Plus, Search, Trash2, Zap } from 'lucide-react';
+import { HelpCircle, Pencil, Plus, Search, Trash2, Zap } from 'lucide-react';
 import {
   PrimaryButton,
   SecondaryButton,
@@ -349,7 +349,26 @@ export function ChineseDictionaryPage({
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title={editing ? `編輯詞彙 · ${editing.text}` : '新增詞彙'}>
+      <SettingsGroup
+        title={editing ? `編輯詞彙 · ${editing.text}` : '新增詞彙'}
+        titleExtra={
+          <span className="group relative inline-flex items-center">
+            <button
+              type="button"
+              aria-label="注音輸入格式說明：每個字的注音之間需以空白隔開，第一聲省略調號，例如 ㄌㄩˋ ㄐㄧㄝˋ"
+              className="inline-flex h-4.5 w-4.5 cursor-help items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus:text-[var(--text-primary)] focus:outline-none"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+            <span
+              role="tooltip"
+              className="pointer-events-none invisible absolute top-1/2 left-full z-20 ml-2 w-max max-w-[360px] -translate-y-1/2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12px] font-normal leading-relaxed text-[var(--text-primary)] opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+            >
+              每個字的注音之間需以空白隔開（第一聲省略調號），例如：ㄌㄩˋ ㄐㄧㄝˋ
+            </span>
+          </span>
+        }
+      >
         <div className="flex flex-col gap-2.5 rounded-[7px] border border-[var(--border-card)] bg-[var(--bg-card)] p-4">
           <div className="grid grid-cols-2 gap-2.5">
             <input

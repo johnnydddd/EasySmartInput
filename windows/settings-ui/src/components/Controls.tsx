@@ -18,15 +18,20 @@ export function SectionHeader({
 
 export function SettingsGroup({
   title,
+  titleExtra,
   children,
 }: {
   title?: string;
+  titleExtra?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="mb-5">
       {title && (
-        <h2 className="mb-2 px-0.5 text-[13px] font-semibold text-[var(--text-secondary)]">{title}</h2>
+        <div className="mb-2 flex items-center gap-1.5 px-0.5">
+          <h2 className="text-[13px] font-semibold text-[var(--text-secondary)]">{title}</h2>
+          {titleExtra}
+        </div>
       )}
       <div className="flex flex-col gap-[3px]">{children}</div>
     </section>

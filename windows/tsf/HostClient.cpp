@@ -108,17 +108,34 @@ bool HostClient::launchHostIfNeeded() noexcept {
                            hostExe.parent_path().c_str(), &startup, &child)) {
             CloseHandle(child.hThread);
             CloseHandle(child.hProcess);
+            lastLaunchSuccess_ = GetTickCount64();
             return true;
         }
     } catch (...) {}
     return false;
 }
 
+// 於輸入法啟用（ActivateEx）時非阻塞預熱常駐宿主：
+// 若管線尚未建立則在背景拉起 EasySmartInputHost.exe 預先載入詞庫，不等待亦不阻塞 UI 執行緒。
+void HostClient::prewarmHost() noexcept {
+    if (pipe_ != INVALID_HANDLE_VALUE) return;
+    try {
+        const auto name = currentUserPipeName();
+        if (name.empty()) return;
+        if (WaitNamedPipeW(name.c_str(), NMPWAIT_NOWAIT) || GetLastError() != ERROR_FILE_NOT_FOUND) {
+            return;
+        }
+        (void)launchHostIfNeeded();
+    } catch (...) {}
+}
+
 bool HostClient::ensureConnected() {
     if (pipe_ != INVALID_HANDLE_VALUE) return true;
     if (GetTickCount64() < unavailableUntil_) return false;
     if (connectOnce()) return true;
-    if (!launchHostIfNeeded()) {
+    const ULONGLONG now = GetTickCount64();
+    const bool recentlyLaunched = lastLaunchSuccess_ && (now - lastLaunchSuccess_ < kLaunchCooldownMs);
+    if (!recentlyLaunched && !launchHostIfNeeded()) {
         unavailableUntil_ = GetTickCount64() + kUnavailableBackoffMs;
         return false;
     }

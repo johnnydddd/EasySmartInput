@@ -868,6 +868,10 @@ public:
             }
         }
         syncSystemModeIndicators();
+        // 切換或啟用輸入法時在背景非阻塞預熱常駐宿主，減少重裝後或冷啟動首次按鍵等待
+        if (!secure_) {
+            host_.prewarmHost();
+        }
         return S_OK;
     }
 
