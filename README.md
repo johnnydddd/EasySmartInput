@@ -2,12 +2,13 @@
 
 # EasySmartInput
 
-**為 macOS 開發者與日常中英混打使用者設計的繁體中文注音輸入法。**
+**為 macOS 與 Windows 開發者及日常中英混打使用者設計的繁體中文注音輸入法。**
 
-原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
+原生 macOS／Windows 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字與標點
 
 [![原始碼版本 v0.5.29](https://img.shields.io/badge/source-v0.5.29-2563eb)](version.json)
-[![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
+[![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **[下載 v0.5.22 安裝檔（12.1 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.22/EasySmartInput-0.5.22-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.22)
@@ -20,8 +21,8 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 系統需求
 
-- Apple Silicon Mac（arm64），macOS 13 以上。選用的 Core ML 智慧選字需 macOS 14 以上。
-- 目前提供 ad hoc 簽署的開發版，尚未經 Apple 公證。實測環境為 Apple M4、macOS 26.2。
+- **macOS**：Apple Silicon Mac（arm64），macOS 13 以上；選用的 Core ML 智慧選字需 macOS 14 以上。目前提供 ad hoc 簽署的開發版，尚未經 Apple 公證（實測環境為 Apple M4、macOS 26.2）。
+- **Windows**：Windows 11 x64（MSI 同時安裝 64 位元與 32 位元 TSF 服務，支援 x64／x86 與 AppContainer 沙盒 App）；選用的 ONNX 智慧選字支援 DirectML GPU 自動加速與 CPU 回退。
 
 | 平台 | 取得方式 |
 |---|---|
@@ -55,9 +56,10 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 | ↑／↓ | 直接按 ↑ 或 ↓，或先用 ← 標示字詞，都從第一頁開啟候選窗。開窗後按 ↑ 或 ↓ 逐項瀏覽 |
 | ←／→ | 第一次按 ← 標示最後一個字，再按方向鍵移動。可在標示字詞後插入；水平候選開啟時可導覽候選 |
 | 直式候選框 → | 有更多候選時向右展開為四欄，←／→ 換欄，首欄按 ← 收合。Page Up／Page Down 每次翻四欄 |
-| 1–9／滑鼠點擊 | 數字選擇目前欄的字詞，滑鼠可直接選擇任一欄，支援數字鍵盤；空號會保留目前組字 |
+| 1–9／滑鼠點擊 | 數字選擇目前欄的字詞，滑鼠可直接選擇任一欄，支援數字鍵盤選字；空號會保留目前組字 |
+| 數字鍵盤（無候選窗時） | 直接輸出半形數字 `0–9` 與運算符號，不進入注音鍵位映射 |
 | Enter | 選取中文候選後可繼續編輯，再按一次送出整句。選取 Emoji 或原文候選會直接送出 |
-| Space | 完成第一聲注音、確認中文候選，或在已完成的組字中加入半形空格 |
+| Space | 完成第一聲注音、確認中文候選，或在已完成的組字及英文詞後方加入半形空格（無法構成合法第一聲的英文短詞如 `ci` 會自動保留原文與空格） |
 | Home／End | 在已完成的中文或混合組字中移到句首／句尾 |
 | Fn＋Delete（向前刪除） | 刪除組字游標右側的一個字，句尾保留原文 |
 | Delete（⌫） | 句中刪除標示範圍左側的一個字，句尾刪除最後一個字，未完成注音時刪除一個注音鍵 |
@@ -235,7 +237,7 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 把已更新 README 與版本的提交推送到 `master`，再推送對應的 `vX.Y.Z` 標籤，即可執行雙平台發布流程。標籤須與 `version.json` 一致，且提交須已在 `master` 的歷史中。macOS 和 Windows 測試通過後，GitHub Actions 會驗證 DMG、預覽版 MSI 及各自的 SHA-256，再公開 Release。Windows MSI 目前未簽章。
 
-`feat/support-windows` 修改發布工作流程時會試跑建置，供合併前驗證。可在 CI 的 Artifacts 下載試裝檔。
+平時推送至分支時，GitHub Actions 也會自動編譯與封裝 Windows 預覽版 MSI，可從 CI 的 Artifacts 下載測試。
 
 [version.json](version.json) 是 App 及組建號的建置來源。建置流程自動同步至 App、安裝器和 DMG 檔名，輸入法會讀取 GitHub 上的版本檔及實際已發布的 Release 以判斷是否有更新。
 

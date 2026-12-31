@@ -11,7 +11,7 @@ EasySmartInput Windows 版本採 **Thin TSF Client（x64 + x86）＋ Per-User �
 
 ## 安裝與使用
 
-1. 從 GitHub Releases 或成功的 CI 工作下載 `EasySmartInput-*-windows-x64-preview.msi` 並核對 SHA-256，以系統管理員身分安裝。MSI 同時安裝 64 位元與 32 位元輸入法服務並自動設定 AppContainer 讀取權限。
+1. 從 GitHub Releases 或成功的 CI 工作下載 `EasySmartInput-*-windows-x64-preview.msi` 並核對 SHA-256，以系統管理員身分安裝。MSI 同時安裝 64 位元與 32 位元輸入法服務並自動設定 AppContainer 讀取權限，升級與解除安裝採用 Restart Manager `DisableShutdown` 模式，不會強制關閉使用中的應用程式。
 2. 到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」，加入 **EasySmartInput**，再按 `Win + 空格鍵` 切換。
 3. 常用操作：
    - **單按 `Shift`**：快速切換「中英混打」與「全英文」模式（不影響 `Shift + 字母／標點`；可在設定中改為 `Caps Lock` 或停用）。
@@ -24,7 +24,7 @@ EasySmartInput Windows 版本採 **Thin TSF Client（x64 + x86）＋ Per-User �
 
 開啟開始選單的 **EasySmartInput 設定 → 智慧選字**：
 
-- 可於 **標準版 102M（CKIP BERT ONNX INT8）** 與 **進階版 325M（MacBERT Large 雙任務 ONNX INT8）** 之間選擇，並可設定 **自動（優先 DirectML GPU，失敗自動回退 CPU）**、**DirectML GPU** 或 **僅 CPU**。
+- 可於 **標準版 102M（台灣繁中自訓 MacBERT-Base-TW 雙任務 ONNX INT8，約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）** 與 **進階版 325M（MacBERT Large 雙任務 ONNX INT8）** 之間選擇，並可設定 **自動（優先 DirectML GPU，失敗自動回退 CPU）**、**DirectML GPU** 或 **僅 CPU**。
 - 直接點擊「**下載模型**」即可於背景串流下載、自動核對 SHA-256 並安裝，也支援透過「**從本機 ZIP 匯入…**」離線安裝。
 - CI 或自動化環境仍保留 `resources\ai\install-ai-model.ps1` 腳本供命令列批次部署。
 
