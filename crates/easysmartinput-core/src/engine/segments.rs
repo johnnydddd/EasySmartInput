@@ -49,13 +49,17 @@ impl Engine {
     }
 
     pub(super) fn append_literal_space(&mut self) {
-        let mut text = self
+        let text = self
             .editor
             .insertion
             .as_ref()
             .and_then(|insertion| self.buffer.state.preedit.strip_suffix(&insertion.suffix))
             .unwrap_or(&self.buffer.state.preedit)
             .to_owned();
+        self.append_literal_space_with_prefix(text);
+    }
+
+    pub(super) fn append_literal_space_with_prefix(&mut self, mut text: String) {
         text.push(' ');
         self.insert_composition_key(KeyStroke {
             key: Key::Literal,
@@ -69,6 +73,71 @@ impl Engine {
         self.editor.highlight_at_end = false;
         self.token.snippet_dismissed = false;
         self.refresh();
+    }
+
+    /// 當未完成注音音節全部由英文字母組成，且補上空白鍵（第一聲）無法解出任何合法漢字時
+    /// （例如 `ci`→`ㄏㄛ`、`di`→`ㄎㄛ`、`to`→`ㄔㄟ`），改將該段視為字面英文並以空白分隔，
+    /// 避免 Chewing 靜默丟棄無效音節而吃掉使用者輸入的英文詞彙。
+    pub(super) fn pending_english_literal_prefix_before_space(&mut self) -> Option<String> {
+        if self.input_mode != InputMode::Mixed || !self.buffer.pending_syllable {
+            return None;
+        }
+        let raw = self.raw_text();
+        let active_end = self.active_raw_end();
+        let active_raw = &raw[..active_end];
+        let segment_start = self.literal_segment_start();
+        if active_end <= segment_start {
+            return None;
+        }
+        let last_tone = self.buffer.raw[segment_start..active_end]
+            .iter()
+            .rposition(|k| {
+                k.key == Key::Space
+                    || (k.key == Key::Character
+                        && k.text.len() == 1
+                        && b"3467".contains(&k.text.as_bytes()[0]))
+            })
+            .map_or(segment_start, |idx| segment_start + idx + 1);
+        let last_completed = self
+            .segments
+            .completed_prefixes
+            .iter()
+            .rev()
+            .find(|(len, _)| *len >= segment_start && *len < active_end)
+            .map_or(segment_start, |(len, _)| *len);
+        let last_boundary = self
+            .segments
+            .phonetic_boundaries
+            .iter()
+            .rev()
+            .find(|&&b| b >= segment_start && b < active_end)
+            .copied()
+            .unwrap_or(segment_start);
+        let pending_start = last_tone.max(last_completed).max(last_boundary);
+        let pending_raw = &active_raw[pending_start..active_end];
+        if pending_raw.is_empty() || !pending_raw.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        let mut trial = self.buffer.raw[pending_start..active_end].to_vec();
+        trial.push(KeyStroke::space());
+        let valid_first_tone = self.backend.decode(&trial).is_ok_and(|decoded| {
+            !decoded.syllable_pending
+                && !decoded.preedit.is_empty()
+                && decoded.preedit.chars().all(is_han)
+        });
+        if valid_first_tone {
+            return None;
+        }
+        let active_preedit = self
+            .editor
+            .insertion
+            .as_ref()
+            .and_then(|insertion| self.buffer.state.preedit.strip_suffix(&insertion.suffix))
+            .unwrap_or(&self.buffer.state.preedit);
+        let completed_head = active_preedit.trim_end_matches(|ch: char| {
+            ('\u{3105}'..='\u{3129}').contains(&ch) || matches!(ch, 'ˊ' | 'ˇ' | 'ˋ' | '˙')
+        });
+        Some(format!("{completed_head}{pending_raw}"))
     }
 
     // A previously completed Chinese segment may itself contain earlier

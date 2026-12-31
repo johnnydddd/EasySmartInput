@@ -31,6 +31,12 @@ public enum InputEventMapper {
         if flags.contains(.capsLock), flags.intersection([.command, .control, .option]).isEmpty {
             text = event.charactersIgnoringModifiers ?? text
         }
+        // 數字鍵盤（Numpad）直接輸出字面數字與運算符號，不進入注音鍵位映射（如 1→ㄅ）。
+        if key == .character, !flags.contains(.command), !flags.contains(.control),
+           let padText = keypad[event.keyCode] {
+            key = .literal
+            text = padText
+        }
         // Shift follows the upper QWERTY keycap. Option forces a literal lower
         // keycap (upper with Shift), bypassing both Zhuyin and macOS dead keys.
         // Only the 21 digit/symbol keys qualify; native shortcuts take priority.
@@ -62,6 +68,11 @@ public enum InputEventMapper {
     }
 
     public static func keyLabel(for keyCode: UInt16) -> String? { qwerty[keyCode]?.0.uppercased() }
+    private static let keypad: [UInt16: String] = [
+        82: "0", 83: "1", 84: "2", 85: "3", 86: "4",
+        87: "5", 88: "6", 89: "7", 91: "8", 92: "9",
+        65: ".", 67: "*", 69: "+", 75: "/", 78: "-", 81: "="
+    ]
     private static let qwerty: [UInt16: (String, String)] = [
         0: ("a","A"), 1: ("s","S"), 2: ("d","D"), 3: ("f","F"), 4: ("h","H"), 5: ("g","G"),
         6: ("z","Z"), 7: ("x","X"), 8: ("c","C"), 9: ("v","V"), 11: ("b","B"),

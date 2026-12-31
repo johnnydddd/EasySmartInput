@@ -197,7 +197,12 @@ impl Engine {
                     return self.commit(true, true);
                 }
                 self.begin_inline_insertion();
-                if self.buffer.pending_syllable || self.complete_english_first_tone_boundary() {
+                if let Some(literal_prefix) = self.pending_english_literal_prefix_before_space() {
+                    self.append_literal_space_with_prefix(literal_prefix);
+                    self.response(true, None)
+                } else if self.buffer.pending_syllable
+                    || self.complete_english_first_tone_boundary()
+                {
                     self.insert_composition_key(KeyStroke::space());
                     self.refresh();
                     self.response(true, None)

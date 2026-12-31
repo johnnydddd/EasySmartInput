@@ -444,6 +444,60 @@ fn each_domain_supplies_candidates_and_respects_sentence_boundaries() {
 }
 
 #[test]
+fn invalid_first_tone_english_followed_by_space_and_chinese_is_not_dropped() {
+    let (mut e, _temp) = engine();
+    // "ci 是否可以移除"：ci（ㄏㄛ）與 di（ㄎㄛ）、to（ㄔㄟ）都不是合法第一聲注音，
+    // 按下空白鍵後必須保留原始英文字與空格，不可被 Chewing 吃掉。
+    for (prefix, chinese_keys, chinese_expected) in [
+        ("ci", "g4z.3dk3u3u6tj6", "是否可以移除"),
+        ("di", "g4z.3", "是否"),
+        ("to", "g4z.3", "是否"),
+    ] {
+        let spaced = type_text(&mut e, &format!("{prefix} "));
+        assert!(spaced.commit_text.is_none(), "{prefix}: {spaced:?}");
+        assert_eq!(spaced.preedit, format!("{prefix} "), "{prefix}: {spaced:?}");
+        let mut r = spaced;
+        for c in chinese_keys.chars() {
+            r = e.handle(InputEvent::Key(if c == ' ' {
+                KeyStroke::space()
+            } else {
+                KeyStroke::character(c)
+            }));
+        }
+        assert_eq!(
+            r.preedit,
+            format!("{prefix} {chinese_expected}"),
+            "{prefix}: {r:?}"
+        );
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(format!("{prefix} {chinese_expected}").as_str()),
+            "{prefix}"
+        );
+    }
+
+    // 句中中文後接未登錄短英文再按空白鍵與中文，同樣不可吃掉短英文或破壞前文。
+    let mut r = type_text(&mut e, "5k4ek4di ");
+    assert_eq!(r.preedit, "這個di ", "{r:?}");
+    for c in "g4z.3".chars() {
+        r = e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(r.preedit, "這個di 是否", "{r:?}");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("這個di 是否")
+    );
+
+    // 常見開發縮寫 ci 不加空白直打中文也能正常辨識（如同 ui / api）。
+    let r = type_text(&mut e, "cig4z.3");
+    assert_eq!(r.preedit, "ci是否", "{r:?}");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("ci是否")
+    );
+}
+
+#[test]
 fn professional_terms_accept_curated_alternate_readings() {
     let (mut e, _temp) = engine();
     let preferences = InputPreferences {

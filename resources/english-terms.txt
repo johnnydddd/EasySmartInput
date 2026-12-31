@@ -98,6 +98,8 @@ CDN
 CentOS
 ChatGPT
 checkout
+CI
+CD
 Claude
 CLI
 ClickHouse

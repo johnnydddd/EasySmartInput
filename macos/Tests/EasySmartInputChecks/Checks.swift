@@ -356,6 +356,36 @@ struct EasySmartInputChecks {
             try expect(coordinator.handle(keypad) && client.marked == target && client.inserted.isEmpty,
                 "Numeric keypad did not choose the second candidate")
         }
+        try run("testNumericKeypadOutputsLiteralDigitsAndOperators") {
+            let e = try engine()
+            // 數字鍵盤 0-9 與運算符號在一般輸入時必須直接送出字面數字／符號，不可映射為注音（例如 1 不可變成 ㄅ）
+            let cases: [(UInt16, String)] = [
+                (83, "1"), (84, "2"), (85, "3"), (86, "4"), (87, "5"),
+                (88, "6"), (89, "7"), (91, "8"), (92, "9"), (82, "0"),
+                (65, "."), (67, "*"), (69, "+"), (75, "/"), (78, "-"), (81, "=")
+            ]
+            for (code, expected) in cases {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad],
+                    timestamp: 0, windowNumber: 0, context: nil, characters: expected,
+                    charactersIgnoringModifiers: expected, isARepeat: false, keyCode: code)!
+                guard let mapped = InputEventMapper.convert(event) else {
+                    throw EasySmartInputError.engine("Numeric keypad keyCode \(code) was not mapped")
+                }
+                let r = try e.handle(mapped)
+                try expect(r.handled && r.commitText == expected && r.preedit.isEmpty,
+                    "Numeric keypad keyCode \(code) produced commit=\(String(describing: r.commitText)) preedit=\(r.preedit) instead of \(expected)")
+            }
+            // 即使在全形標點模式下，數字鍵盤的 1 與小數點／運算符也必須輸出正確數字（1 絕不變 ㄅ）
+            let fullPrefs = InputPreferences(punctuationWidth: .full)
+            _ = try e.handle(.updatePreferences(fullPrefs))
+            let num1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "1",
+                charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 83)!
+            let r1 = try e.handle(InputEventMapper.convert(num1)!)
+            try expect(r1.handled && r1.commitText == "1" && r1.preedit.isEmpty,
+                "Numeric keypad 1 under full-width mode produced \(String(describing: r1.commitText)) / \(r1.preedit)")
+            _ = try e.handle(.updatePreferences(.init()))
+        }
         try run("testNumberKeySelectsLocallyThenEnterCommits") {
             let client = RecordingClient()
             let coordinator = SessionCoordinator(engine: try engine(), client: client)
