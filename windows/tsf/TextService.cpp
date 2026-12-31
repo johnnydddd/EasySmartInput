@@ -197,7 +197,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     ULONGLONG shiftDownTick_ = 0;
     bool lastEnglishMode_ = false;
     bool modeTracked_ = false;
-    ULONGLONG fieldCheckedAt_ = 0;
+    ITfContext* lastTestedContext_ = nullptr;
+    WPARAM lastTestedVk_ = 0;
 
     void launchSettingsApp() noexcept {
         try {
@@ -356,16 +357,15 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         }
     }
 
-    void bindContext(ITfContext* context) {
+    void bindContext(ITfContext* context, bool skipIfSameTestedKey = false, WPARAM vk = 0) {
         if (context == context_.Get()) {
             // Chromium（Edge／VS Code）與 Qt（LINE）整個視窗共用同一個 ITfContext*；
             // 未組字時須即時重驗欄位狀態，避免曾停留在唯讀區或密碼欄就永久鎖死成全英文。
-            // OnTestKeyDown 與 OnKeyDown 會連續呼叫；欄位已確認可編輯時 250 毫秒內不重複建立同步讀取工作階段，
-            // 否則 Chromium／Qt 每個按鍵都要多付出兩次跨行程往返。
-            const ULONGLONG now = GetTickCount64();
-            if (context && !composition_ &&
-                (currentField_ != Field::Editable || now - fieldCheckedAt_ >= 250)) {
-                fieldCheckedAt_ = now;
+            // 同一按鍵由 OnTestKeyDown 剛檢驗過同一 context 時，OnKeyDown 不必重複做一次同步讀取鎖。
+            if (context && !composition_) {
+                if (skipIfSameTestedKey && context == lastTestedContext_ && vk == lastTestedVk_) {
+                    return;
+                }
                 refreshContextField(context, false);
             }
             return;
@@ -535,6 +535,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         rendered_.clear();
         shiftDown_ = false;
         shiftDirty_ = false;
+        lastTestedContext_ = nullptr;
+        lastTestedVk_ = 0;
     }
 
     void finish() noexcept {
@@ -724,10 +726,13 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                         return false;
                     }
                 } else if (output.composing) {
+                    diag::log(L"applyOutput: StartComposition failed hr=0x%08X transitory=%d",
+                        static_cast<unsigned>(startHr), transitory ? 1 : 0);
                     resetComposition();
                     return false;
                 }
             } else if (output.composing) {
+                diag::log(L"applyOutput: QueryInterface(ITfContextComposition) failed");
                 resetComposition();
                 return false;
             }
@@ -747,7 +752,10 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
             }
         }
         if (!directInserted) {
-            if (FAILED(range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size())))) {
+            const HRESULT setHr = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+            if (FAILED(setHr)) {
+                diag::log(L"applyOutput: SetText failed hr=0x%08X len=%zu transitory=%d",
+                    static_cast<unsigned>(setHr), text.size(), transitory ? 1 : 0);
                 if (composition) composition->EndComposition(cookie);
                 resetComposition();
                 return false;
@@ -817,10 +825,15 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
                 const bool composingNow = output.composing;
                 const bool hasCandidates = !output.candidates.empty();
                 panel_.output = std::move(output);
+                diag::Stopwatch panelWatch;
                 try {
                     auto manager = manager_;
                     if (manager) panel_.update(manager.Get(), context, caretRange.Get(), cookie, uiOnly_);
                 } catch (...) { panel_.clear(); }
+                const double panelMs = panelWatch.ms();
+                if (panelMs >= 5.0) {
+                    diag::log(L"applyOutput: panel_.update=%.2fms candidates=%u", panelMs, panel_.count());
+                }
                 if (!uiOnly_ && composingNow && !hasCandidates && !snippetTrigger.empty()) {
                     snippetPanel_.update(context, caretRange.Get(), cookie, snippetTrigger, snippetExpansion);
                 } else {
@@ -940,6 +953,8 @@ public:
             }
             if (shiftDown_) shiftDirty_ = true;
             bindContext(context);
+            lastTestedContext_ = context;
+            lastTestedVk_ = vk;
             auto key = keyForContext(context, vk);
             diag::log(L"TestKeyDown detail: hasKey=%d field=%d composing=%d session=%d english=%d transitory=%d ctxSame=%d",
                 key.has_value() ? 1 : 0, static_cast<int>(currentField_), composition_ ? 1 : 0,
@@ -978,7 +993,9 @@ public:
                 return S_OK;
             }
 
-            bindContext(context);
+            bindContext(context, true, vk);
+            lastTestedContext_ = nullptr;
+            lastTestedVk_ = 0;
             auto key = keyForContext(context, vk);
             if (!key) return S_OK;
             ComPtr<TextService> self(this);
@@ -1049,6 +1066,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* composition) noexcept override {
+        diag::log(L"OnCompositionTerminated: same=%d", composition == composition_.Get() ? 1 : 0);
         if (composition == composition_.Get()) {
             if (host_.hasSession()) {
                 try { (void)host_.handleEvent(makeJsonEvent(L"reset")); } catch (...) {}
@@ -1068,6 +1086,7 @@ public:
         shiftDown_ = false;
         shiftDirty_ = false;
         if (!dimFocus) {
+            diag::log(L"OnSetFocus(dim): null dimFocus composing=%d", composition_ ? 1 : 0);
             finish();
             return S_OK;
         }
@@ -1076,9 +1095,11 @@ public:
         if (context_) {
             ComPtr<ITfDocumentMgr> currentDoc;
             if (SUCCEEDED(context_->GetDocumentMgr(&currentDoc)) && currentDoc.Get() == dimFocus) {
+                diag::log(L"OnSetFocus(dim): same docMgr preserved composing=%d", composition_ ? 1 : 0);
                 return S_OK;
             }
         }
+        diag::log(L"OnSetFocus(dim): switched docMgr composing=%d", composition_ ? 1 : 0);
         finish();
         return S_OK;
     }

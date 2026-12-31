@@ -8,19 +8,8 @@
 namespace esi::diag {
 
 // 診斷記錄檔：%LOCALAPPDATA%\EasySmartInput\debug.log（UTF-8，每行一筆，超過 4 MB 即停止寫入）。
-// 僅供排查「Edge／檔案總管／LINE 輸入卡頓」問題使用，每筆皆含時間、程序、執行緒。
-inline const std::wstring& logPath() {
-    static const std::wstring path = [] {
-        wchar_t base[MAX_PATH]{};
-        const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", base, ARRAYSIZE(base));
-        if (!len || len >= ARRAYSIZE(base)) return std::wstring{};
-        std::wstring dir = std::wstring(base) + L"\\EasySmartInput";
-        CreateDirectoryW(dir.c_str(), nullptr);
-        return dir + L"\\debug.log";
-    }();
-    return path;
-}
-
+// 僅供排查「Edge／檔案總管／LINE 輸入卡頓與無法輸入」問題使用。
+// 每個程序保留單一 FILE_APPEND_DATA 檔案控制柄，避免每鍵反覆 CreateFileW／CloseHandle 觸發防毒掃描。
 inline const wchar_t* processName() {
     static const std::wstring name = [] {
         wchar_t path[MAX_PATH]{};
@@ -32,10 +21,72 @@ inline const wchar_t* processName() {
     return name.c_str();
 }
 
+inline bool isLoggingDisabledForProcess() noexcept {
+    static const bool disabled = (_wcsicmp(processName(), L"ServiceSmoke.exe") == 0);
+    return disabled;
+}
+
+class LogSink {
+    SRWLOCK lock_ = SRWLOCK_INIT;
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+    bool initialized_ = false;
+    bool capped_ = false;
+    unsigned writeCount_ = 0;
+
+    void ensureOpen() noexcept {
+        if (initialized_) return;
+        initialized_ = true;
+        wchar_t base[MAX_PATH]{};
+        const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", base, ARRAYSIZE(base));
+        if (!len || len >= ARRAYSIZE(base)) return;
+        std::wstring dir = std::wstring(base) + L"\\EasySmartInput";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        std::wstring path = dir + L"\\debug.log";
+        file_ = CreateFileW(
+            path.c_str(),
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+    }
+
+public:
+    ~LogSink() {
+        if (file_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(file_);
+            file_ = INVALID_HANDLE_VALUE;
+        }
+    }
+
+    void write(const char* utf8, DWORD bytes) noexcept {
+        AcquireSRWLockExclusive(&lock_);
+        ensureOpen();
+        if (file_ != INVALID_HANDLE_VALUE && !capped_) {
+            if ((writeCount_++ & 0xFFu) == 0) {
+                LARGE_INTEGER size{};
+                if (GetFileSizeEx(file_, &size) && size.QuadPart >= 4 * 1024 * 1024) {
+                    capped_ = true;
+                }
+            }
+            if (!capped_) {
+                DWORD written = 0;
+                WriteFile(file_, utf8, bytes, &written, nullptr);
+            }
+        }
+        ReleaseSRWLockExclusive(&lock_);
+    }
+};
+
+inline LogSink& sink() noexcept {
+    static LogSink instance;
+    return instance;
+}
+
 inline void log(const wchar_t* format, ...) noexcept {
+    if (isLoggingDisabledForProcess()) return;
     try {
-        const auto& path = logPath();
-        if (path.empty()) return;
         wchar_t body[768];
         va_list args;
         va_start(args, format);
@@ -52,15 +103,7 @@ inline void log(const wchar_t* format, ...) noexcept {
         char utf8[3072];
         const int bytes = WideCharToMultiByte(CP_UTF8, 0, line, n, utf8, sizeof(utf8), nullptr, nullptr);
         if (bytes <= 0) return;
-        HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return;
-        LARGE_INTEGER size{};
-        if (GetFileSizeEx(file, &size) && size.QuadPart < 4 * 1024 * 1024) {
-            DWORD written = 0;
-            WriteFile(file, utf8, static_cast<DWORD>(bytes), &written, nullptr);
-        }
-        CloseHandle(file);
+        sink().write(utf8, static_cast<DWORD>(bytes));
     } catch (...) {}
 }
 

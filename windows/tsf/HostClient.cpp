@@ -9,13 +9,13 @@ namespace {
 constexpr DWORD kMaxFrameBytes = 1024 * 1024;
 constexpr ULONGLONG kLaunchCooldownMs = 3000;
 // 單次管線 I/O 的等待上限。宿主停滯時絕不凍結應用程式 UI 執行緒（Edge、LINE 等）。
-constexpr DWORD kIoTimeoutMs = 400;
-// 開啟會話時宿主可能正在載入詞庫，給予較長但仍有限的上限。
-constexpr DWORD kOpenSessionTimeoutMs = 1500;
+constexpr DWORD kIoTimeoutMs = 600;
+// 開啟會話時宿主可能正在冷啟動載入 37 MB 詞庫，給予充裕上限（涵蓋首次防毒掃描）。
+constexpr DWORD kOpenSessionTimeoutMs = 5000;
 // 宿主無回應或連線失敗後，在此期間內直接放行按鍵，不再重試阻塞。
 constexpr ULONGLONG kUnavailableBackoffMs = 2000;
-// 啟動宿主後等待管線出現的上限（宿主會先綁定管線再載入詞庫）。
-constexpr int kLaunchWaitSteps = 16;
+// 啟動宿主後等待管線出現的上限（60 * 25ms = 1500ms，涵蓋防毒首次掃描）。
+constexpr int kLaunchWaitSteps = 60;
 } // namespace
 
 std::wstring currentProcessFileName() {
@@ -84,10 +84,12 @@ bool HostClient::connectOnce() {
             pipe_ = handle;
             return true;
         }
-        if (GetLastError() == ERROR_PIPE_BUSY) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_PIPE_BUSY) {
             WaitNamedPipeW(name.c_str(), 150);
             continue;
         }
+        diag::log(L"HostClient::connectOnce failed err=%lu pipe=%s", err, name.c_str());
         return false;
     }
     return false;
@@ -151,10 +153,15 @@ bool HostClient::transfer(bool write, void* data, DWORD size, ULONGLONG deadline
             ? WriteFile(pipe_, bytes + total, size - total, nullptr, &overlapped)
             : ReadFile(pipe_, bytes + total, size - total, nullptr, &overlapped);
         if (!started) {
-            if (GetLastError() != ERROR_IO_PENDING) return false;
+            const DWORD err = GetLastError();
+            if (err != ERROR_IO_PENDING) {
+                diag::log(L"HostClient::transfer %s failed err=%lu", write ? L"write" : L"read", err);
+                return false;
+            }
             const ULONGLONG now = GetTickCount64();
             const DWORD remaining = now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
             if (WaitForSingleObject(event_, remaining) != WAIT_OBJECT_0) {
+                diag::log(L"HostClient::transfer %s timed out", write ? L"write" : L"read");
                 CancelIoEx(pipe_, &overlapped);
                 DWORD ignored = 0;
                 GetOverlappedResult(pipe_, &overlapped, &ignored, TRUE);
@@ -162,7 +169,11 @@ bool HostClient::transfer(bool write, void* data, DWORD size, ULONGLONG deadline
             }
         }
         DWORD done = 0;
-        if (!GetOverlappedResult(pipe_, &overlapped, &done, FALSE) || done == 0) return false;
+        if (!GetOverlappedResult(pipe_, &overlapped, &done, TRUE) || done == 0) {
+            diag::log(L"HostClient::transfer %s result failed err=%lu done=%lu",
+                write ? L"write" : L"read", GetLastError(), done);
+            return false;
+        }
         total += done;
     }
     return true;
