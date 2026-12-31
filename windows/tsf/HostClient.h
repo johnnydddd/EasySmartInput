@@ -66,22 +66,27 @@ class HostClient {
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
     uint64_t sessionId_ = 0;
     ULONGLONG lastLaunchAttempt_ = 0;
+    ULONGLONG unavailableUntil_ = 0;
+    HANDLE event_ = nullptr;
     bool englishMode_ = false;
     HostPreferences preferences_{};
 
     bool ensureConnected();
     bool connectOnce();
     void disconnect() noexcept;
+    void markUnavailable() noexcept;
+    bool transfer(bool write, void* data, DWORD size, ULONGLONG deadline) noexcept;
     bool launchHostIfNeeded() noexcept;
     std::optional<json::JsonObject> roundTrip(const json::JsonObject& request);
     static std::wstring currentUserPipeName();
-    static bool writeAll(HANDLE handle, const void* data, DWORD size) noexcept;
-    static bool readAll(HANDLE handle, void* data, DWORD size) noexcept;
     Output parseState(const json::JsonObject& reply);
     void parsePreferences(const json::JsonObject& prefs);
 
 public:
-    ~HostClient() { close(); }
+    ~HostClient() {
+        close();
+        if (event_) CloseHandle(event_);
+    }
 
     bool openSession(const std::wstring& appId);
     void focusApp(const std::wstring& appId);

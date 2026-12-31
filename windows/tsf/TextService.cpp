@@ -196,6 +196,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
     ULONGLONG shiftDownTick_ = 0;
     bool lastEnglishMode_ = false;
     bool modeTracked_ = false;
+    ITfContext* lastTestedContext_ = nullptr;
+    WPARAM lastTestedVk_ = 0;
 
     void launchSettingsApp() noexcept {
         try {
@@ -343,11 +345,15 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         }
     }
 
-    void bindContext(ITfContext* context) {
+    void bindContext(ITfContext* context, bool skipIfSameTestedKey = false, WPARAM vk = 0) {
         if (context == context_.Get()) {
             // Chromium（Edge／VS Code）與 Qt（LINE）整個視窗共用同一個 ITfContext*；
             // 未組字時須即時重驗欄位狀態，避免曾停留在唯讀區或密碼欄就永久鎖死成全英文。
+            // 同一按鍵由 OnTestKeyDown 剛檢驗過同一 context 時，OnKeyDown 不必重複做一次同步讀取鎖。
             if (context && !composition_) {
+                if (skipIfSameTestedKey && context == lastTestedContext_ && vk == lastTestedVk_) {
+                    return;
+                }
                 refreshContextField(context, false);
             }
             return;
@@ -517,6 +523,8 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         rendered_.clear();
         shiftDown_ = false;
         shiftDirty_ = false;
+        lastTestedContext_ = nullptr;
+        lastTestedVk_ = 0;
     }
 
     void finish() noexcept {
@@ -909,6 +917,8 @@ public:
             }
             if (shiftDown_) shiftDirty_ = true;
             bindContext(context);
+            lastTestedContext_ = context;
+            lastTestedVk_ = vk;
             auto key = keyForContext(context, vk);
             if (!key.has_value() || !gate_.test(key->state)) {
                 return S_OK;
@@ -942,7 +952,9 @@ public:
                 return S_OK;
             }
 
-            bindContext(context);
+            bindContext(context, true, vk);
+            lastTestedContext_ = nullptr;
+            lastTestedVk_ = 0;
             auto key = keyForContext(context, vk);
             if (!key) return S_OK;
             ComPtr<TextService> self(this);

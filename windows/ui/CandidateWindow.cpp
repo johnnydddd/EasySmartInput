@@ -362,9 +362,15 @@ void CandidateWindow::update(ITfThreadMgr* manager, ITfContext* context, ITfRang
     hoverCandidate_ = -1;
     hoverStar_ = false;
     hoverButton_ = -1;
-    SetWindowPos(window_, HWND_TOPMOST, pos.left, pos.top,
-                 pos.right - pos.left, pos.bottom - pos.top,
-                 SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    // 位置與大小未變且已顯示時略過 SetWindowPos，避免每個按鍵都觸發視窗重新合成
+    RECT current{};
+    const bool unchanged = IsWindowVisible(window_) && GetWindowRect(window_, &current) &&
+        EqualRect(&current, &pos);
+    if (!unchanged) {
+        SetWindowPos(window_, HWND_TOPMOST, pos.left, pos.top,
+                     pos.right - pos.left, pos.bottom - pos.top,
+                     SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    }
     InvalidateRect(window_, nullptr, FALSE);
 }
 

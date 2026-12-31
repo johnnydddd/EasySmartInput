@@ -4,14 +4,14 @@ EasySmartInput Windows 版本採 **Thin TSF Client（x64 + x86）＋ Per-User �
 
 ## 核心架構
 
-- **Per-User 常駐宿主（`EasySmartInputHost.exe`）**：所有 64 位元、32 位元與 AppContainer（Win11 新版記事本、UWP、Edge 沙盒）應用程式共用同一份詞庫快照、SQLite 個人詞庫與每 App 中英模式記憶，透過受使用者 SID 與 AppContainer SDDL 保護的本機 Named Pipe 通訊。
+- **Per-User 常駐宿主（`EasySmartInputHost.exe`）**：所有 64 位元、32 位元與 AppContainer（Win11 新版記事本、UWP、Edge 沙盒）應用程式共用同一份詞庫快照、SQLite 個人詞庫與每 App 中英模式記憶，透過受使用者 SID 與 AppContainer SDDL 保護的本機 Named Pipe 搭配重疊 I/O 逾時與退避機制通訊，避免阻塞應用程式 UI 執行緒。
 - **Thin TSF Client（x64 & x86）**：體積輕巧、不於各宿主進程重複載入引擎；支援組字底線與句中改字粗底線（`ITfDisplayAttributeProvider`）、工作列中／英語言列按鈕（`ITfLangBarItemButton`），並內嵌多解析度品牌 Logo（於 `Win + 空格鍵` 鍵盤配置清單直接顯示 EasySmartInput Logo）。
 - **Direct2D + DirectWrite + DWM 四大浮動面板**：圓角 Acrylic 壓克力候選窗（支援垂直單欄、四欄展開、水平排列、彩色 Emoji、自動深淺色與系統強調色、滑鼠懸停與滾輪翻頁）、快捷片語提示窗、AI 選字膠囊與中英模式切換浮動提示。
 - **Windows 11 現代化 10 分頁設定 App**：採用 Mica 雲母材質與 WebView2，完整覆蓋一般與快捷鍵、候選字與即時外觀預覽、智慧選字一鍵模型下載管理、標點符號、21 套專業詞庫搜尋、快捷片語、中文詞庫即時驗證、英文詞庫、備份與還原摘要預覽及關於與版本更新檢查，所有調整即時生效。
 
 ## 安裝與使用
 
-1. 從 GitHub Releases 或成功的 CI 工作下載 `EasySmartInput-*-windows-x64-preview.msi` 並核對 SHA-256，以系統管理員身分安裝。MSI 同時安裝 64 位元與 32 位元輸入法服務並自動設定 AppContainer 讀取權限，升級與解除安裝採用 Restart Manager `DisableShutdown` 模式，不會強制關閉使用中的應用程式。
+1. 從 GitHub Releases 或成功的 CI 工作下載 `EasySmartInput-*-windows-x64-preview.msi` 並核對 SHA-256，以系統管理員身分安裝。MSI 同時安裝 64 位元與 32 位元輸入法服務並自動設定 AppContainer 讀取權限，升級與解除安裝採用 Restart Manager `DisableShutdown` 模式，不會強制關閉使用中的應用程式（升級後已開啟中的程式重開或重新登入 Windows 即會換載新版輸入法 DLL）。
 2. 到「設定 → 時間與語言 → 語言與地區 → 中文（繁體，台灣）→ 語言選項 → 新增鍵盤」，加入 **EasySmartInput**，再按 `Win + 空格鍵` 切換。
 3. 常用操作：
    - **單按 `Shift`**：快速切換「中英混打」與「全英文」模式（不影響 `Shift + 字母／標點`；可在設定中改為 `Caps Lock` 或停用）。

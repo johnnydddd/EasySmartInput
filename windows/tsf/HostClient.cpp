@@ -7,6 +7,14 @@ namespace esi {
 namespace {
 constexpr DWORD kMaxFrameBytes = 1024 * 1024;
 constexpr ULONGLONG kLaunchCooldownMs = 3000;
+// 單次管線 I/O 的等待上限。宿主停滯時絕不凍結應用程式 UI 執行緒（Edge、LINE 等）。
+constexpr DWORD kIoTimeoutMs = 600;
+// 開啟會話時宿主可能正在冷啟動載入 37 MB 詞庫，給予充裕上限（涵蓋首次防毒掃描）。
+constexpr DWORD kOpenSessionTimeoutMs = 5000;
+// 宿主無回應或連線失敗後，在此期間內直接放行按鍵，不再重試阻塞。
+constexpr ULONGLONG kUnavailableBackoffMs = 2000;
+// 啟動宿主後等待管線出現的上限（60 * 25ms = 1500ms，涵蓋防毒首次掃描）。
+constexpr int kLaunchWaitSteps = 60;
 } // namespace
 
 std::wstring currentProcessFileName() {
@@ -46,6 +54,11 @@ void HostClient::disconnect() noexcept {
     sessionId_ = 0;
 }
 
+void HostClient::markUnavailable() noexcept {
+    disconnect();
+    unavailableUntil_ = GetTickCount64() + kUnavailableBackoffMs;
+}
+
 void HostClient::close() noexcept {
     if (pipe_ != INVALID_HANDLE_VALUE && sessionId_ != 0) {
         try {
@@ -63,7 +76,8 @@ bool HostClient::connectOnce() {
     if (name.empty()) return false;
     for (int attempt = 0; attempt < 2; ++attempt) {
         HANDLE handle = CreateFileW(
-            name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED, nullptr);
         if (handle != INVALID_HANDLE_VALUE) {
             pipe_ = handle;
             return true;
@@ -102,59 +116,75 @@ bool HostClient::launchHostIfNeeded() noexcept {
 
 bool HostClient::ensureConnected() {
     if (pipe_ != INVALID_HANDLE_VALUE) return true;
+    if (GetTickCount64() < unavailableUntil_) return false;
     if (connectOnce()) return true;
-    if (!launchHostIfNeeded()) return false;
-    // 常駐宿主啟動後會立即預先綁定管線；給予充裕上限涵蓋首次防毒掃描，一旦連上即刻返回
-    for (int wait = 0; wait < 60; ++wait) {
+    if (!launchHostIfNeeded()) {
+        unavailableUntil_ = GetTickCount64() + kUnavailableBackoffMs;
+        return false;
+    }
+    // 常駐宿主啟動後會立即預先綁定管線，一旦連上即刻返回；逾時則退避，避免每個按鍵都阻塞
+    for (int wait = 0; wait < kLaunchWaitSteps; ++wait) {
         Sleep(25);
         if (connectOnce()) return true;
     }
+    unavailableUntil_ = GetTickCount64() + kUnavailableBackoffMs;
     return false;
 }
 
-bool HostClient::writeAll(HANDLE handle, const void* data, DWORD size) noexcept {
-    const auto* bytes = static_cast<const unsigned char*>(data);
-    DWORD writtenTotal = 0;
-    while (writtenTotal < size) {
-        DWORD written = 0;
-        if (!WriteFile(handle, bytes + writtenTotal, size - writtenTotal, &written, nullptr) || written == 0)
-            return false;
-        writtenTotal += written;
+// 以重疊 I/O 讀寫整個緩衝區，總時間受 deadline 限制；逾時即取消 I/O 並回報失敗。
+bool HostClient::transfer(bool write, void* data, DWORD size, ULONGLONG deadline) noexcept {
+    if (!event_) {
+        event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!event_) return false;
     }
-    return true;
-}
-
-bool HostClient::readAll(HANDLE handle, void* data, DWORD size) noexcept {
     auto* bytes = static_cast<unsigned char*>(data);
-    DWORD readTotal = 0;
-    while (readTotal < size) {
-        DWORD read = 0;
-        if (!ReadFile(handle, bytes + readTotal, size - readTotal, &read, nullptr) || read == 0)
-            return false;
-        readTotal += read;
+    DWORD total = 0;
+    while (total < size) {
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = event_;
+        ResetEvent(event_);
+        const BOOL started = write
+            ? WriteFile(pipe_, bytes + total, size - total, nullptr, &overlapped)
+            : ReadFile(pipe_, bytes + total, size - total, nullptr, &overlapped);
+        if (!started) {
+            if (GetLastError() != ERROR_IO_PENDING) return false;
+            const ULONGLONG now = GetTickCount64();
+            const DWORD remaining = now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
+            if (WaitForSingleObject(event_, remaining) != WAIT_OBJECT_0) {
+                CancelIoEx(pipe_, &overlapped);
+                DWORD ignored = 0;
+                GetOverlappedResult(pipe_, &overlapped, &ignored, TRUE);
+                return false;
+            }
+        }
+        DWORD done = 0;
+        if (!GetOverlappedResult(pipe_, &overlapped, &done, TRUE) || done == 0) return false;
+        total += done;
     }
     return true;
 }
 
 std::optional<json::JsonObject> HostClient::roundTrip(const json::JsonObject& request) {
     if (!ensureConnected()) return std::nullopt;
-    const std::string payload = winrt::to_string(request.Stringify());
+    std::string payload = winrt::to_string(request.Stringify());
     if (payload.empty() || payload.size() > kMaxFrameBytes) return std::nullopt;
-    const uint32_t length = static_cast<uint32_t>(payload.size());
-    if (!writeAll(pipe_, &length, sizeof(length)) ||
-        !writeAll(pipe_, payload.data(), static_cast<DWORD>(payload.size()))) {
-        disconnect();
+    uint32_t length = static_cast<uint32_t>(payload.size());
+    const bool opening = request.HasKey(L"op") && request.GetNamedString(L"op") == L"open_session";
+    const ULONGLONG deadline = GetTickCount64() + (opening ? kOpenSessionTimeoutMs : kIoTimeoutMs);
+    if (!transfer(true, &length, sizeof(length), deadline) ||
+        !transfer(true, payload.data(), static_cast<DWORD>(payload.size()), deadline)) {
+        markUnavailable();
         return std::nullopt;
     }
     uint32_t replyLength = 0;
-    if (!readAll(pipe_, &replyLength, sizeof(replyLength)) ||
+    if (!transfer(false, &replyLength, sizeof(replyLength), deadline) ||
         replyLength == 0 || replyLength > kMaxFrameBytes) {
-        disconnect();
+        markUnavailable();
         return std::nullopt;
     }
     std::string replyBytes(replyLength, '\0');
-    if (!readAll(pipe_, replyBytes.data(), replyLength)) {
-        disconnect();
+    if (!transfer(false, replyBytes.data(), replyLength, deadline)) {
+        markUnavailable();
         return std::nullopt;
     }
     return json::JsonObject::Parse(winrt::to_hstring(replyBytes));
