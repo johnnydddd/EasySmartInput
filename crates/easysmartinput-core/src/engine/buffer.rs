@@ -138,7 +138,9 @@ impl Engine {
                         .chain(preferred.iter())
                         .cloned()
                         .chain(self.buffer.state.candidates.drain(..))
-                        .filter(|candidate| seen.insert(candidate.text.clone()))
+                        .filter(|candidate| {
+                            seen.insert((candidate.text.clone(), candidate.display_text.clone()))
+                        })
                         .collect();
                 }
                 if !self.token.pins.is_empty() {

@@ -329,6 +329,7 @@ impl Engine {
                     self.middle_candidates();
                 }
                 if !self.buffer.state.candidates_visible {
+                    self.add_bopomofo_candidates();
                     self.add_emoji_candidates();
                 }
                 self.token.snippet_dismissed = true;

@@ -258,7 +258,8 @@ impl ZhuyinBackend for ChewingBackend {
         if !base.is_empty() && !pending {
             candidates.push(base.clone());
             // Default to the final character if the engine has no candidates.
-            candidate_labels.push(base.chars().last().unwrap().to_string());
+            let last_char = base.chars().last().unwrap().to_string();
+            candidate_labels.push(last_char.clone());
             let cursor = self.editor.cursor();
             if self.start_selecting() {
                 let words = self.editor.all_candidates().unwrap_or_default();
@@ -277,6 +278,7 @@ impl ZhuyinBackend for ChewingBackend {
                 {
                     groups.push(self.editor.all_candidates().unwrap_or_default());
                 }
+                let mut single_char_insert_pos: Option<usize> = None;
                 for group in groups {
                     for choice in group.into_iter().take(32) {
                         let length = choice.chars().count();
@@ -285,11 +287,31 @@ impl ZhuyinBackend for ChewingBackend {
                         }
                         let head: String = base_chars[..base_chars.len() - length].iter().collect();
                         let text = format!("{head}{choice}");
-                        if !candidates.contains(&text) {
+                        // 以 (完整句, 顯示詞／字) 去重，避免多字詞（如「內容」）把同句尾端單字（如「容」）吞掉
+                        if !candidates.iter().zip(&candidate_labels).any(
+                            |(existing_text, existing_label)| {
+                                existing_text == &text && existing_label == &choice
+                            },
+                        ) {
+                            if length == 1 && single_char_insert_pos.is_none() {
+                                single_char_insert_pos = Some(candidates.len());
+                            }
                             candidates.push(text);
                             candidate_labels.push(choice);
                         }
                     }
+                }
+                // 若首選為多字詞，確保尾端單字即使未落在前 32 筆單字內，仍可於單字候選區單獨選取
+                if candidate_labels[0].chars().count() > 1
+                    && !candidates.iter().zip(&candidate_labels).any(
+                        |(existing_text, existing_label)| {
+                            existing_text == &base && existing_label == &last_char
+                        },
+                    )
+                {
+                    let pos = single_char_insert_pos.unwrap_or(candidates.len());
+                    candidates.insert(pos, base.clone());
+                    candidate_labels.insert(pos, last_char);
                 }
                 // Candidate inspection is read-only. Restore the editor's
                 // original cursor and entering state instead of replaying the

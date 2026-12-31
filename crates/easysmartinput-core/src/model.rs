@@ -197,6 +197,7 @@ pub enum InputMode {
 pub enum CandidateKind {
     Chinese,
     Emoji,
+    Symbol,
     Raw,
 }
 

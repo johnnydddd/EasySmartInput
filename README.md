@@ -6,7 +6,7 @@
 
 原生 macOS／Windows 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字與標點
 
-[![原始碼版本 v0.5.32](https://img.shields.io/badge/source-v0.5.32-2563eb)](version.json)
+[![原始碼版本 v0.5.34](https://img.shields.io/badge/source-v0.5.34-2563eb)](version.json)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -53,7 +53,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 | 按鍵 | 行為 |
 |---|---|
 | 中／英（Caps Lock） | 切換中英混打／全英文 |
-| ↑／↓ | 直接按 ↑ 或 ↓，或先用 ← 標示字詞，都從第一頁開啟候選窗。開窗後按 ↑ 或 ↓ 逐項瀏覽 |
+| ↑／↓ | 直接按 ↑ 或 ↓，或先用 ← 標示字詞，都從第一頁開啟候選窗（詞彙排在上方，同時保留單字可單獨選取）；未加聲調的注音（如 `ㄅ`、`ㄨ`）或單獨聲調鍵（`6`→`ˊ`、`3`→`ˇ`、`4`→`ˋ`、`7`→`˙`）按 ↓ 可直接選出純注音／聲調符號。開窗後按 ↑ 或 ↓ 逐項瀏覽 |
 | ←／→ | 第一次按 ← 標示最後一個字，再按方向鍵移動。可在標示字詞後插入；水平候選開啟時可導覽候選 |
 | 直式候選框 → | 有更多候選時向右展開為四欄，←／→ 換欄，首欄按 ← 收合。Page Up／Page Down 每次翻四欄 |
 | 1–9／滑鼠點擊 | 數字選擇目前欄的字詞，滑鼠可直接選擇任一欄，支援數字鍵盤選字；空號會保留目前組字 |
@@ -243,8 +243,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.32",
-  "build": 92
+  "version": "0.5.34",
+  "build": 94
 }
 ```
 

@@ -720,3 +720,180 @@ fn both_arrows_open_first_page_for_the_last_character_or_a_middle_character() {
         press(&mut engine, Key::Escape);
     }
 }
+
+#[test]
+fn down_arrow_offers_pure_bopomofo_symbols_and_tone_marks() {
+    let (mut e, _temp) = engine();
+
+    // 驗證全部 37 個大千式注音符號皆可於未輸入聲調時按 ↓ 選出純注音符號
+    let keys = "1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-";
+    let symbols = [
+        'ㄅ', 'ㄆ', 'ㄇ', 'ㄈ', 'ㄉ', 'ㄊ', 'ㄋ', 'ㄌ', 'ㄍ', 'ㄎ', 'ㄏ', 'ㄐ', 'ㄑ', 'ㄒ', 'ㄓ',
+        'ㄔ', 'ㄕ', 'ㄖ', 'ㄗ', 'ㄘ', 'ㄙ', 'ㄧ', 'ㄨ', 'ㄩ', 'ㄚ', 'ㄛ', 'ㄜ', 'ㄝ', 'ㄞ', 'ㄟ',
+        'ㄠ', 'ㄡ', 'ㄢ', 'ㄣ', 'ㄤ', 'ㄥ', 'ㄦ',
+    ];
+    for (k, expected) in keys.chars().zip(symbols) {
+        let key_str = k.to_string();
+        assert_eq!(type_text(&mut e, &key_str).preedit, expected.to_string());
+        let menu = press(&mut e, Key::Down);
+        assert!(menu.candidates_visible, "key {k} should open candidates");
+        assert_eq!(menu.selected_index, Some(0));
+        assert_eq!(menu.candidates[0].kind, CandidateKind::Symbol);
+        assert_eq!(menu.candidates[0].text, expected.to_string());
+        assert_eq!(
+            menu.candidates[0].display_text.as_deref(),
+            Some(expected.to_string().as_str())
+        );
+        assert_eq!(menu.candidates[1].kind, CandidateKind::Raw);
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(expected.to_string().as_str())
+        );
+    }
+
+    // 驗證未完成多注音組合（如 ㄎㄨ）、按空白鍵確認與 Esc 取消行為
+    assert_eq!(type_text(&mut e, "dj").preedit, "ㄎㄨ");
+    let menu = press(&mut e, Key::Down);
+    assert_eq!(menu.candidates[0].text, "ㄎㄨ");
+    assert_eq!(menu.candidates[0].kind, CandidateKind::Symbol);
+    let escaped = press(&mut e, Key::Escape);
+    assert!(!escaped.candidates_visible);
+    assert_eq!(escaped.preedit, "ㄎㄨ");
+    press(&mut e, Key::Down);
+    assert_eq!(
+        press(&mut e, Key::Space).commit_text.as_deref(),
+        Some("ㄎㄨ")
+    );
+
+    // 驗證 4 個獨立聲調鍵（6→ˊ、3→ˇ、4→ˋ、7→˙）按 ↓ 可選純聲調，直接 Enter 仍維持數字
+    for (key, tone) in [('6', "ˊ"), ('3', "ˇ"), ('4', "ˋ"), ('7', "˙")] {
+        let key_str = key.to_string();
+        type_text(&mut e, &key_str);
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(key_str.as_str())
+        );
+
+        type_text(&mut e, &key_str);
+        let menu = press(&mut e, Key::Down);
+        assert!(menu.candidates_visible);
+        assert_eq!(menu.candidates[0].kind, CandidateKind::Symbol);
+        assert_eq!(menu.candidates[0].text, tone);
+        assert_eq!(menu.candidates[0].display_text.as_deref(), Some(tone));
+        assert_eq!(menu.candidates[1].kind, CandidateKind::Raw);
+        assert_eq!(press(&mut e, Key::Enter).commit_text.as_deref(), Some(tone));
+    }
+
+    // 多位數字或英數結尾（如 23、mp4）按 ↓ 不應誤出聲調符號
+    for literal in ["23", "mp4"] {
+        type_text(&mut e, literal);
+        let menu = press(&mut e, Key::Down);
+        assert!(
+            menu.candidates
+                .iter()
+                .all(|c| c.kind != CandidateKind::Symbol),
+            "literal {literal} should not offer tone symbol"
+        );
+        press(&mut e, Key::Escape);
+        press(&mut e, Key::Escape);
+    }
+
+    // 句尾接未完成注音（我ㄅ）按 ↓ 應保留前文並可送出「我ㄅ」或選第二項原文「我1」
+    assert_eq!(type_text(&mut e, "ji31").preedit, "我ㄅ");
+    let menu = press(&mut e, Key::Down);
+    assert_eq!(menu.candidates[0].text, "我ㄅ");
+    assert_eq!(menu.candidates[0].display_text.as_deref(), Some("ㄅ"));
+    assert_eq!(menu.candidates[1].text, "我1");
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("我ㄅ")
+    );
+
+    // 模擬以本輸入法直接拼出中文詞庫讀音「ㄎㄨˋ ㄧㄣ」並通過詞庫驗證
+    let mut reading = String::new();
+    for (seq, expect_tone) in [("dj", false), ("4", true)] {
+        type_text(&mut e, seq);
+        let menu = press(&mut e, Key::Down);
+        assert_eq!(menu.candidates[0].kind, CandidateKind::Symbol);
+        if expect_tone {
+            assert_eq!(menu.candidates[0].text, "ˋ");
+        }
+        reading.push_str(&press(&mut e, Key::Enter).commit_text.unwrap());
+    }
+    reading.push(' ');
+    type_text(&mut e, "up");
+    press(&mut e, Key::Down);
+    reading.push_str(&press(&mut e, Key::Enter).commit_text.unwrap());
+    assert_eq!(reading, "ㄎㄨˋ ㄧㄣ");
+    assert!(e
+        .handle(InputEvent::ValidateUserPhrase {
+            reading,
+            text: "酷音".into(),
+        })
+        .error
+        .is_none());
+}
+
+#[test]
+fn phrase_candidates_stay_on_top_while_keeping_single_character_selectable() {
+    let (mut e, _temp) = engine();
+    assert_eq!(
+        type_text(&mut e, "ul4q042j042k7so4bj/6").preedit,
+        "要判斷的內容"
+    );
+
+    // 1. 句尾直接按 ↓：詞「內容」在上方，同時保留單字「容」可供選取
+    let tail_menu = press(&mut e, Key::Down);
+    let phrase_pos = tail_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("內容"))
+        .expect("should contain phrase 內容");
+    let char_pos = tail_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("容") && c.text == "要判斷的內容")
+        .expect("should also contain single char 容");
+    assert_eq!(phrase_pos, 0);
+    assert!(phrase_pos < char_pos);
+    press(&mut e, Key::Escape);
+
+    // 2. 按 ← 標示「容」再按 ↓（句中選字路徑）：詞「內容」仍在上方，單字「容」亦可選取
+    press(&mut e, Key::Left);
+    let end_char_menu = press(&mut e, Key::Down);
+    let mid_phrase_pos = end_char_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("內容"))
+        .expect("middle menu should contain phrase 內容");
+    let mid_char_pos = end_char_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("容") && c.text == "要判斷的內容")
+        .expect("middle menu should also contain single char 容");
+    assert_eq!(mid_phrase_pos, 0);
+    assert!(mid_phrase_pos < mid_char_pos);
+    let picked = e.handle(InputEvent::SelectCandidate {
+        index: mid_char_pos,
+    });
+    assert_eq!(picked.preedit, "要判斷的內容");
+    assert!(!picked.candidates_visible);
+
+    // 3. 游標移到句中「斷」再按 ↓：詞「判斷」在上方，單字「斷」亦可選取
+    for _ in 0..3 {
+        press(&mut e, Key::Left);
+    }
+    let middle_menu = press(&mut e, Key::Down);
+    let duan_phrase = middle_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("判斷"))
+        .expect("middle menu should contain phrase 判斷");
+    let duan_char = middle_menu
+        .candidates
+        .iter()
+        .position(|c| c.display_text.as_deref() == Some("斷") && c.text == "要判斷的內容")
+        .expect("middle menu should also contain single char 斷");
+    assert_eq!(duan_phrase, 0);
+    assert!(duan_phrase < duan_char);
+}

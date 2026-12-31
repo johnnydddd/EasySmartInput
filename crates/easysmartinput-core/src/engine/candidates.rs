@@ -1,5 +1,19 @@
 use super::*;
 
+fn is_bopomofo(character: char) -> bool {
+    ('\u{3105}'..='\u{3129}').contains(&character)
+}
+
+fn tone_mark_for_key(key: char) -> Option<char> {
+    match key {
+        '6' => Some('ˊ'),
+        '3' => Some('ˇ'),
+        '4' => Some('ˋ'),
+        '7' => Some('˙'),
+        _ => None,
+    }
+}
+
 impl Engine {
     pub(super) fn is_pinned(&self, reading: &str, text: &str) -> bool {
         !self.token.pins.is_empty()
@@ -83,13 +97,10 @@ impl Engine {
             }
             let left: String = text[..target + 1 - length].iter().collect();
             let choice = format!("{left}{label}{right}");
-            if self
-                .buffer
-                .state
-                .candidates
-                .iter()
-                .any(|candidate| candidate.text == choice)
-            {
+            if self.buffer.state.candidates.iter().any(|candidate| {
+                candidate.text == choice
+                    && candidate.display_text.as_deref() == Some(label.as_str())
+            }) {
                 continue;
             }
             self.buffer.state.candidates.push(Candidate {
@@ -102,6 +113,7 @@ impl Engine {
                 kind: CandidateKind::Chinese,
             });
         }
+        let target_char = text[target].to_string();
         if !self
             .buffer
             .state
@@ -113,13 +125,47 @@ impl Engine {
                 0,
                 Candidate {
                     text: self.buffer.state.preedit.clone(),
-                    display_text: Some(text[target].to_string()),
+                    display_text: Some(target_char.clone()),
+                    kind: CandidateKind::Chinese,
+                    is_pinned: self.is_pinned(&raw, &self.buffer.state.preedit),
+                },
+            );
+        }
+        // 即使已有包含游標字的多字詞候選（如「內容」），仍確保單獨的字（如「容」）出現在單字區可供選取
+        if !self.buffer.state.candidates.iter().any(|candidate| {
+            candidate.text == self.buffer.state.preedit
+                && candidate.display_text.as_deref() == Some(target_char.as_str())
+        }) {
+            let insert_pos = self
+                .buffer
+                .state
+                .candidates
+                .iter()
+                .position(|candidate| {
+                    candidate
+                        .display_text
+                        .as_deref()
+                        .is_some_and(|label| label.chars().count() == 1)
+                })
+                .unwrap_or(self.buffer.state.candidates.len());
+            self.buffer.state.candidates.insert(
+                insert_pos,
+                Candidate {
+                    text: self.buffer.state.preedit.clone(),
+                    display_text: Some(target_char),
                     kind: CandidateKind::Chinese,
                     is_pinned: self.is_pinned(&raw, &self.buffer.state.preedit),
                 },
             );
         }
         self.mark_word_pins(&raw, &spans, target + 1);
+        let primary_label = self
+            .buffer
+            .state
+            .candidates
+            .iter()
+            .find(|candidate| candidate.text == self.buffer.state.preedit)
+            .and_then(|candidate| candidate.display_text.clone());
         self.buffer
             .state
             .candidates
@@ -141,9 +187,15 @@ impl Engine {
                 } else {
                     0
                 };
+                let is_primary = candidate.text == self.buffer.state.preedit
+                    && candidate.display_text == primary_label;
                 (
                     !candidate.is_pinned,
-                    !personal.iter().any(|term| term.text == candidate.text),
+                    !personal.iter().any(|term| {
+                        term.text == candidate.text && term.display_text == candidate.display_text
+                    }),
+                    !is_primary,
+                    length <= 1,
                     candidate.text != self.buffer.state.preedit,
                     std::cmp::Reverse(count),
                 )
@@ -240,6 +292,70 @@ impl Engine {
         }
     }
 
+    /// 於按 ↓／↑ 開啟候選窗時，針對尚未完成聲調的注音（如 `ㄅ`、`ㄨ`、`ㄎㄨ`）
+    /// 或獨立聲調鍵（`6`→`ˊ`、`3`→`ˇ`、`4`→`ˋ`、`7`→`˙`）提供純注音／聲調符號候選。
+    pub(super) fn add_bopomofo_candidates(&mut self) {
+        if self.input_mode != InputMode::Mixed || self.editor.cursor.is_some() {
+            return;
+        }
+        if self.buffer.pending_syllable {
+            let trimmed = self.buffer.state.preedit.trim_end_matches(is_bopomofo);
+            let symbols = &self.buffer.state.preedit[trimmed.len()..];
+            if !symbols.is_empty()
+                && !self
+                    .buffer
+                    .state
+                    .candidates
+                    .iter()
+                    .any(|c| c.kind == CandidateKind::Symbol && c.text == self.buffer.state.preedit)
+            {
+                self.buffer.state.candidates.insert(
+                    0,
+                    Candidate {
+                        text: self.buffer.state.preedit.clone(),
+                        display_text: Some(symbols.to_owned()),
+                        kind: CandidateKind::Symbol,
+                        is_pinned: false,
+                    },
+                );
+            }
+            return;
+        }
+        let mut chars = self.buffer.state.preedit.chars();
+        let Some(last) = chars.next_back() else {
+            return;
+        };
+        let Some(tone) = tone_mark_for_key(last) else {
+            return;
+        };
+        if chars
+            .next_back()
+            .is_some_and(|prev| prev.is_ascii_alphanumeric())
+        {
+            return;
+        }
+        let prefix =
+            &self.buffer.state.preedit[..self.buffer.state.preedit.len() - last.len_utf8()];
+        let text = format!("{prefix}{tone}");
+        if !self
+            .buffer
+            .state
+            .candidates
+            .iter()
+            .any(|c| c.kind == CandidateKind::Symbol && c.text == text)
+        {
+            self.buffer.state.candidates.insert(
+                0,
+                Candidate {
+                    text,
+                    display_text: Some(tone.to_string()),
+                    kind: CandidateKind::Symbol,
+                    is_pinned: false,
+                },
+            );
+        }
+    }
+
     pub(super) fn add_emoji_candidates(&mut self) {
         if !self.token.settings.preferences.emoji_enabled
             || self.buffer.pending_syllable
@@ -265,7 +381,10 @@ impl Engine {
 
     pub(super) fn choose_candidate(&mut self, index: usize) -> EngineResponse {
         let candidate = self.buffer.state.candidates[index].clone();
-        if matches!(candidate.kind, CandidateKind::Raw | CandidateKind::Emoji) {
+        if matches!(
+            candidate.kind,
+            CandidateKind::Raw | CandidateKind::Emoji | CandidateKind::Symbol
+        ) {
             self.buffer.state.selected_index = Some(index);
             return self.commit(false, true);
         }
@@ -326,12 +445,10 @@ impl Engine {
         let is_current = !self.buffer.raw.is_empty() && self.raw_text() == reading;
         if pinned
             && is_current
-            && self
-                .buffer
-                .state
-                .candidates
-                .iter()
-                .any(|candidate| candidate.text == text && candidate.kind == CandidateKind::Raw)
+            && self.buffer.state.candidates.iter().any(|candidate| {
+                candidate.text == text
+                    && matches!(candidate.kind, CandidateKind::Raw | CandidateKind::Symbol)
+            })
         {
             return self.settings_response(Some(EngineError("原文候選不提供置頂".into())));
         }
