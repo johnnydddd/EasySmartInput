@@ -6,7 +6,7 @@
 
 原生 macOS 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字
 
-[![原始碼版本 v0.5.27](https://img.shields.io/badge/source-v0.5.27-2563eb)](version.json)
+[![原始碼版本 v0.5.28](https://img.shields.io/badge/source-v0.5.28-2563eb)](version.json)
 [![Platform](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -148,7 +148,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 智慧選字
 
-在「設定 → 智慧選字」開啟 **啟用 AI 智慧選字與標點輔助**，並可選擇 **標準版 102M**（約 189 MB，CKIP BERT FP16）或 **進階版 325M**（約 292 MB，MacBERT Large INT8 雙任務模型）。此功能預設關閉。點選「下載模型」後，App 會從 GitHub Release 下載對應模型壓縮檔，驗證 SHA-256 後安裝，看到「已就緒」即可離線使用。
+在「設定 → 智慧選字」開啟 **啟用 AI 智慧選字與標點輔助**，並可選擇 **標準版 102M**（台灣繁中自訓 MacBERT-Base-TW INT8 雙任務模型：macOS Core ML 約 87 MB、Windows ONNX 約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）或 **進階版 325M**（約 292 MB，MacBERT Large INT8 雙任務模型）。此功能預設關閉。點選「下載模型」後，App 會自動下載對應模型壓縮檔並驗證 SHA-256，看到「已就緒」即可離線使用。
 
 - **模型分級**　標準版 102M 與進階版 325M 的模型檔案獨立保存，切換等級時不需移除已安裝的另一組模型。
 - **下載中**　可查看進度或取消。若下載失敗，按「重新下載」即可重試。
@@ -189,7 +189,7 @@ flowchart LR
     B --> C[Rust 輸入引擎]
     C --> D[酷音詞庫與 SQLite]
     C --> E[候選與短上下文]
-    E --> F[Core ML / CKIP BERT MLM]
+    E --> F[Core ML / MacBERT-Base-TW]
     F --> C
     C --> G[AppKit 候選與 AI 提示]
     B --> H[SwiftUI 設定]
@@ -200,7 +200,7 @@ flowchart LR
 | Rust / libchewing | 注音解析、中英混合辨識、候選排序 |
 | Swift / InputMethodKit | 原生 macOS 輸入法整合 |
 | SwiftUI / AppKit | 設定與候選、AI 提示視窗 |
-| Core ML / CKIP BERT | 本機 FP16 語境推論，允許 CPU 與 Neural Engine |
+| Core ML / MacBERT-Base-TW | 本機 INT8 雙任務語境選字與標點推論，允許 CPU 與 Neural Engine |
 | SQLite | 個人詞庫及設定 |
 
 ### 從原始碼建置
@@ -241,8 +241,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.27",
-  "build": 87
+  "version": "0.5.28",
+  "build": 88
 }
 ```
 
@@ -271,4 +271,4 @@ cargo test -p easysmartinput-core --release --locked --test latency -- --ignored
 
 EasySmartInput 自行開發的程式碼採用 [MIT License](LICENSE)。
 
-第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，OpenCC 與 MacBERT Large 模型為 Apache-2.0，CKIP BERT 模型為 GPL-3.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，OpenCC、MacBERT-Base-TW（[easysmartinput-macbert-base-zh-tw](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw)）與 MacBERT Large 模型為 Apache-2.0，CKIP BERT 模型為 GPL-3.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

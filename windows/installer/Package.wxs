@@ -6,7 +6,10 @@
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="EasySmartInput.ico" SourceFile="windows\resources\EasySmartInput.ico" />
     <Property Id="ARPPRODUCTICON" Value="EasySmartInput.ico" />
-    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- 啟用 Restart Manager 但停用自動關閉第三方程式，避免退回舊版 InstallValidate 長時間掃描與強制關閉視窗 -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[VersionFolder]" After="CostFinalize" Sequence="execute" />
 
     <Property Id="LOOSE_TIP">

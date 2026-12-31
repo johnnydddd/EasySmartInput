@@ -113,8 +113,9 @@ def convert_and_package(
     steps: int,
     license_file: Path | None,
     unfreeze_all: bool = False,
+    use_checkpoint_punct: bool = False,
 ) -> None:
-    """執行雙任務微調、TorchScript 追蹤、Core ML 轉換、INT8 權重量化、編譯與 SHA-256 清單封裝。"""
+    """執行雙任務微調（或直接沿用已訓練之標點頭）、TorchScript 追蹤、Core ML 轉換、INT8 權重量化、編譯與 SHA-256 清單封裝。"""
     torch.set_num_threads(2)
     tokenizer = BertTokenizer(vocab_file=str(checkpoint / "vocab.txt"), do_lower_case=True)
     base_model = BertForMaskedLM.from_pretrained(
@@ -125,14 +126,20 @@ def convert_and_package(
 
     module = DualHeadBert(base_model, include_punctuation_head=dual_head).eval()
     if dual_head:
-        module.init_punctuation_from_mlm(tokenizer)
-        train_punctuation_head(
-            module,
-            tokenizer,
-            extra_corpus=corpus,
-            steps=steps,
-            unfreeze_all=unfreeze_all,
-        )
+        punct_ckpt = checkpoint / "punctuation_head.pt"
+        if use_checkpoint_punct and punct_ckpt.is_file():
+            assert module.punctuation_head is not None
+            module.punctuation_head.load_state_dict(torch.load(punct_ckpt, map_location="cpu"))
+            print(f"已直接載入聯合訓練標點頭權重：{punct_ckpt}", flush=True)
+        else:
+            module.init_punctuation_from_mlm(tokenizer)
+            train_punctuation_head(
+                module,
+                tokenizer,
+                extra_corpus=corpus,
+                steps=steps,
+                unfreeze_all=unfreeze_all,
+            )
     if quantize_int8:
         sanitize_zero_channels_for_int8(module)
 
@@ -247,6 +254,10 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=120, help="標點分類頭校準微調步數")
     parser.add_argument("--no-dual-head", action="store_true", help="停用 6 類標點分類頭（僅輸出 MLM logits）")
     parser.add_argument("--no-int8", action="store_true", help="停用 INT8 權重量化（維持 FP16）")
+    parser.add_argument("--quantize-int8", action="store_true", help="強制啟用 INT8 權重量化（標準版亦可啟用）")
+    parser.add_argument("--model-id", default=None, help="覆寫 manifest 內的模型識別名稱（例如 easysmartinput/macbert-base-zh-tw）")
+    parser.add_argument("--compiled-name", default=None, help="覆寫 .mlmodelc 名稱")
+    parser.add_argument("--use-checkpoint-punct", action="store_true", help="直接沿用 checkpoint 內的 punctuation_head.pt 而不重訓")
     parser.add_argument("--license-file", type=Path, default=None, help="隨附於模型包內的授權條款檔案")
     parser.add_argument("--synthetic-smoke", action="store_true", help="使用極輕量合成權重進行端到端雙任務驗證")
     args = parser.parse_args()
@@ -284,30 +295,32 @@ def main() -> None:
             archive_path=args.archive,
             helper_binary=args.helper,
             tier="advanced",
-            model_id=ADVANCED_REPO,
-            compiled_name="MacBERTLarge.mlmodelc",
+            model_id=args.model_id or ADVANCED_REPO,
+            compiled_name=args.compiled_name or "MacBERTLarge.mlmodelc",
             dual_head=not args.no_dual_head,
             quantize_int8=not args.no_int8,
             corpus=args.corpus,
             steps=args.steps,
             license_file=args.license_file,
+            use_checkpoint_punct=args.use_checkpoint_punct,
         )
     else:
         if args.checkpoint is None:
-            raise ValueError("標準版請透過 --checkpoint 指定已驗證的 CKIP 權重目錄")
+            raise ValueError("標準版請透過 --checkpoint 指定已驗證的權重目錄")
         convert_and_package(
             checkpoint=args.checkpoint,
             output_dir=args.output_dir,
             archive_path=args.archive,
             helper_binary=args.helper,
             tier="standard",
-            model_id="ckiplab/bert-base-chinese",
-            compiled_name="CKIP.mlmodelc",
+            model_id=args.model_id or "ckiplab/bert-base-chinese",
+            compiled_name=args.compiled_name or "CKIP.mlmodelc",
             dual_head=not args.no_dual_head,
-            quantize_int8=False if args.no_int8 else (args.tier == "advanced"),
+            quantize_int8=False if args.no_int8 else (args.quantize_int8 or args.tier == "advanced"),
             corpus=args.corpus,
             steps=args.steps,
             license_file=args.license_file,
+            use_checkpoint_punct=args.use_checkpoint_punct,
         )
 
 

@@ -76,7 +76,10 @@ struct Ranker {
         let loaded = try MLModel(contentsOf: compiled, configuration: configuration)
         model = loaded
         hasPunctuationHead = loaded.modelDescription.outputDescriptionsByName["punctuation_logits"] != nil
-        usesSimplifiedPretraining = loadedManifest.model.lowercased().contains("macbert")
+        // 僅對未繁體化之原始簡體模型（hfl/chinese-macbert-*）啟用簡體對齊；自訓繁體模型走原生繁體打分
+        let lowerModel = loadedManifest.model.lowercased()
+        usesSimplifiedPretraining = lowerModel.contains("hfl/chinese-macbert") ||
+            (lowerModel.contains("macbert") && !lowerModel.contains("zh-tw") && !lowerModel.contains("-tw"))
         periodIDs = ["。", "."].compactMap { loadedTokenizer.id($0).map(Int.init) }
         questionIDs = ["？", "?"].compactMap { loadedTokenizer.id($0).map(Int.init) }
         exclamationIDs = ["！", "!"].compactMap { loadedTokenizer.id($0).map(Int.init) }

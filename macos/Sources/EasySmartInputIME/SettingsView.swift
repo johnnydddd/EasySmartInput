@@ -170,7 +170,7 @@ struct SettingsView: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
-            Text("標準版 102M 輕量低延遲，適合所有機型；進階版 325M 提供更深層的語境選字與雙任務標點頭。各等級模型獨立保存，切換時不需重新下載。")
+            Text("標準版 102M 為台灣繁中自訓雙任務模型，體積小、延遲低；進階版 325M 提供更大參數規模。各等級模型獨立保存，切換時不需重新下載。")
                 .font(.callout).foregroundStyle(.secondary)
         }.padding(24)
             .onAppear {

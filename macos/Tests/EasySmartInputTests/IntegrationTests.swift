@@ -353,6 +353,13 @@ private struct ConfigurationRanker: CandidateRanker {
         #expect(ditto.terminationStatus == 0)
 
         let manager = LocalAIModelManager(modelsRootDirectory: modelsRoot)
+        let stdRelease = try #require(LocalAIModelStorage.remoteRelease(for: .standard))
+        #expect(stdRelease.archive == "EasySmartInput-MacBERT-Base-TW-CoreML-v1.zip")
+        #expect(stdRelease.source.host == "huggingface.co")
+        #expect(stdRelease.downloadBytes == LocalAIModelStorage.downloadBytes)
+        #expect(stdRelease.revision.count == 64)
+        #expect(stdRelease.usesManifestVerification)
+        #expect(LocalAIModelStorage.directory(for: .standard, modelsRoot: modelsRoot).lastPathComponent == "macbert-base-tw-coreml-v1")
         let advRelease = try #require(LocalAIModelStorage.remoteRelease(for: .advanced))
         #expect(advRelease.archive == "MacBERT-Large-CoreML-v1.zip")
         #expect(advRelease.downloadBytes == LocalAIModelStorage.advancedDownloadBytes)

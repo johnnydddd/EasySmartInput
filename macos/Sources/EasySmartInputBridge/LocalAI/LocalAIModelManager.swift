@@ -34,10 +34,10 @@ public enum LocalAIModelStorage {
         }
     }
 
-    public static let revision = "5d6b44df1b2bc36caa6b3009c48c898c7920c8ecadff82e54a2f0e96835e1dd8"
-    public static let source = URL(string: "https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.2/")!
-    public static let archive = "CKIP-CoreML-v1.zip"
-    public static let downloadBytes: Int64 = 188919862
+    public static let revision = "2f804ccdef76d8b35041632bc0796a389938a03072d649deadc56c9545a388e8"
+    public static let source = URL(string: "https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw/resolve/d1a8fefebe7368cec0c1c7ad38c99cf0edd5d59c/exports/")!
+    public static let archive = "EasySmartInput-MacBERT-Base-TW-CoreML-v1.zip"
+    public static let downloadBytes: Int64 = 91259833
 
     public static let advancedRevision = "3890adcb9d4f21b0a62d4f3c5def27f27bddb4aba1e67debbc3598d4fde3c655"
     public static let advancedSource = URL(string: "https://github.com/johnnydddd/EasySmartInput/releases/download/model-macbert-large-coreml-v1/")!
@@ -55,7 +55,7 @@ public enum LocalAIModelStorage {
     public static func directory(for tier: AiModelTier, modelsRoot: URL = defaultModelsRoot) -> URL {
         switch tier {
         case .standard:
-            return modelsRoot.appendingPathComponent("ckip-coreml-v1", isDirectory: true)
+            return modelsRoot.appendingPathComponent("macbert-base-tw-coreml-v1", isDirectory: true)
         case .advanced:
             return modelsRoot.appendingPathComponent("macbert-large-coreml-v1", isDirectory: true)
         }
@@ -77,8 +77,8 @@ public enum LocalAIModelStorage {
                 archive: archive,
                 downloadBytes: downloadBytes,
                 revision: revision,
-                requiredFiles: legacyStandardRequiredFiles,
-                usesManifestVerification: false
+                requiredFiles: [:],
+                usesManifestVerification: true
             )
         case .advanced:
             let overrideURL = (standardSourceOverride != nil && standardSourceOverride != source)
@@ -594,7 +594,7 @@ private final class ModelDownloadTransfer: NSObject, URLSessionDownloadDelegate,
                 throw EasySmartInputError.engine("模型下載伺服器回應異常，請稍後重試。")
             }
             if response.statusCode == 404 {
-                throw EasySmartInputError.engine("找不到此模型的雲端發行檔（HTTP 404），請確認 GitHub Release 資產（\(destination.lastPathComponent)）已發布後重試。")
+                throw EasySmartInputError.engine("找不到此模型的雲端發行檔（HTTP 404），請確認遠端模型資產（\(destination.lastPathComponent)）已發布後重試。")
             }
             guard response.statusCode == 200 else {
                 throw EasySmartInputError.engine("模型下載伺服器回應異常（HTTP \(response.statusCode)），請稍後重試。")

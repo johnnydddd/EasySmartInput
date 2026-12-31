@@ -109,7 +109,9 @@ bool httpDownloadToFile(const std::wstring& fullUrl, const std::filesystem::path
     WinHttpHandle session{WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
     if (!session.h) { outError = L"無法建立網路連線"; return false; }
-    WinHttpSetTimeouts(session.h, 10000, 15000, 15000, 30000);
+    WinHttpSetTimeouts(session.h, 10000, 15000, 15000, 60000);
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    WinHttpSetOption(session.h, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
     WinHttpHandle conn{WinHttpConnect(session.h, hostBuf, parts.nPort, 0)};
     if (!conn.h) { outError = L"無法連線至下載伺服器"; return false; }
     WinHttpHandle req{WinHttpOpenRequest(conn.h, L"GET", pathBuf, nullptr, WINHTTP_NO_REFERER,
@@ -199,7 +201,7 @@ bool extractZipWithPowerShell(const std::filesystem::path& zip, const std::files
                         nullptr, nullptr, &si, &pi)) {
         return false;
     }
-    WaitForSingleObject(pi.hProcess, 120000);
+    WaitForSingleObject(pi.hProcess, 300000);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
@@ -224,7 +226,7 @@ ModelAndUpdateManager::~ModelAndUpdateManager() {
 }
 
 std::filesystem::path ModelAndUpdateManager::modelFolder(const std::filesystem::path& userDir, bool advanced) {
-    return userDir / L"Models" / (advanced ? L"macbert-large-onnx-v1" : L"ckip-onnx-v1");
+    return userDir / L"Models" / (advanced ? L"macbert-large-onnx-v1" : L"macbert-base-tw-onnx-v1");
 }
 
 bool ModelAndUpdateManager::isInstalled(const std::filesystem::path& folder) noexcept {
@@ -362,33 +364,40 @@ void ModelAndUpdateManager::startDownload(bool advanced) {
             notify();
         };
 
-        // 從 GitHub Latest Release 自動定位對應等級的 ONNX 模型資產與 .sha256
-        std::string releaseJson;
-        if (!httpGetString(L"api.github.com", L"/repos/johnnydddd/EasySmartInput/releases/latest", releaseJson)) {
-            setFail(L"無法連線至 GitHub Releases，您也可以改用「從本機 ZIP 匯入」");
-            return;
-        }
         std::wstring archiveUrl;
         std::wstring shaUrl;
-        const std::wstring needle = advanced ? L"MacBERT-Large-ONNX" : L"CKIP-ONNX";
-        try {
-            const auto doc = json::JsonObject::Parse(winrt::to_hstring(releaseJson));
-            for (const auto& item : doc.GetNamedArray(L"assets")) {
-                const auto asset = item.GetObject();
-                const std::wstring name(asset.GetNamedString(L"name"));
-                const std::wstring url(asset.GetNamedString(L"browser_download_url"));
-                if (name.find(needle) != std::wstring::npos) {
-                    if (name.size() > 4 && name.substr(name.size() - 4) == L".zip") archiveUrl = url;
-                    if (name.size() > 7 && name.substr(name.size() - 7) == L".sha256") shaUrl = url;
-                }
+        std::wstring expectedSha;
+        if (!advanced) {
+            // 標準版 102M 直接自 Hugging Face 鎖定 commit 下載自訓台灣繁中雙任務 ONNX 模型並驗證內建 SHA-256
+            archiveUrl = L"https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw/resolve/d1a8fefebe7368cec0c1c7ad38c99cf0edd5d59c/exports/EasySmartInput-MacBERT-Base-TW-ONNX-v1.zip";
+            expectedSha = L"a6cdf9c04a4e909acb8558ba8d366289107def2a8b705a5e06b3f9c2bbe7255d";
+        } else {
+            // 進階版從 GitHub Latest Release 自動定位對應等級的 ONNX 模型資產與 .sha256
+            std::string releaseJson;
+            if (!httpGetString(L"api.github.com", L"/repos/johnnydddd/EasySmartInput/releases/latest", releaseJson)) {
+                setFail(L"無法連線至 GitHub Releases，您也可以改用「從本機 ZIP 匯入」");
+                return;
             }
-        } catch (...) {
-            setFail(L"解析 GitHub Release 資訊失敗");
-            return;
-        }
-        if (archiveUrl.empty()) {
-            setFail(L"最新 Release 尚未附上此等級的 Windows ONNX 模型，請改用本機 ZIP 匯入");
-            return;
+            const std::wstring needle = L"MacBERT-Large-ONNX";
+            try {
+                const auto doc = json::JsonObject::Parse(winrt::to_hstring(releaseJson));
+                for (const auto& item : doc.GetNamedArray(L"assets")) {
+                    const auto asset = item.GetObject();
+                    const std::wstring name(asset.GetNamedString(L"name"));
+                    const std::wstring url(asset.GetNamedString(L"browser_download_url"));
+                    if (name.find(needle) != std::wstring::npos) {
+                        if (name.size() > 4 && name.substr(name.size() - 4) == L".zip") archiveUrl = url;
+                        if (name.size() > 7 && name.substr(name.size() - 7) == L".sha256") shaUrl = url;
+                    }
+                }
+            } catch (...) {
+                setFail(L"解析 GitHub Release 資訊失敗");
+                return;
+            }
+            if (archiveUrl.empty()) {
+                setFail(L"最新 Release 尚未附上此等級的 Windows ONNX 模型，請改用本機 ZIP 匯入");
+                return;
+            }
         }
 
         const auto tempZip = userDir_ / L"Models" / (L".download-" + std::to_wstring(GetTickCount64()) + L".zip");
@@ -418,8 +427,7 @@ void ModelAndUpdateManager::startDownload(bool advanced) {
         }
         notify();
 
-        std::wstring expectedSha;
-        if (!shaUrl.empty()) {
+        if (expectedSha.empty() && !shaUrl.empty()) {
             const auto shaTemp = tempZip.wstring() + L".sha256";
             std::wstring ignored;
             if (httpDownloadToFile(shaUrl, shaTemp, cancelFlag, [](double) {}, ignored)) {

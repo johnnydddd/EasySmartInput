@@ -67,15 +67,27 @@ void grantAppContainerReadExecute(MSIHANDLE install, const std::filesystem::path
     logResult(install, L"Grant AppContainer read/execute ACL", HRESULT_FROM_WIN32(status));
 }
 
-// 升級或移除前結束常駐背景宿主 EasySmartInputHost.exe，避免舊版執行檔鎖定版本目錄。
+// 升級或移除前結束常駐背景宿主與附屬獨立程式，避免舊版執行檔鎖定版本目錄。
 void stopRunningHostProcesses(MSIHANDLE install) noexcept {
+    constexpr const wchar_t* kOwnedProcesses[] = {
+        L"EasySmartInputHost.exe",
+        L"EasySmartInputSettings.exe",
+        L"EasySmartInputAI.exe",
+    };
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W entry{sizeof(entry)};
     int stopped = 0;
     if (Process32FirstW(snapshot, &entry)) {
         do {
-            if (_wcsicmp(entry.szExeFile, L"EasySmartInputHost.exe") == 0) {
+            bool match = false;
+            for (const wchar_t* target : kOwnedProcesses) {
+                if (_wcsicmp(entry.szExeFile, target) == 0) {
+                    match = true;
+                    break;
+                }
+            }
+            if (match) {
                 HANDLE proc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
                 if (proc) {
                     if (TerminateProcess(proc, 0)) {
@@ -88,7 +100,7 @@ void stopRunningHostProcesses(MSIHANDLE install) noexcept {
         } while (Process32NextW(snapshot, &entry));
     }
     CloseHandle(snapshot);
-    logResult(install, stopped ? L"Stopped running EasySmartInputHost" : L"No running EasySmartInputHost", S_OK);
+    logResult(install, stopped ? L"Stopped running EasySmartInput processes" : L"No running EasySmartInput processes", S_OK);
 }
 
 UINT profile(MSIHANDLE install, bool add) noexcept {

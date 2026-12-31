@@ -34,9 +34,9 @@ const TIER_META: Record<
 > = {
   standard: {
     name: '標準版 102M',
-    model: 'CKIP BERT（繁體中文 · 102M）',
-    size: '約 105 MB',
-    framework: 'ONNX Runtime INT8（選字＋智慧標點）',
+    model: 'MacBERT Base TW（台灣繁中雙任務 · 102M）',
+    size: '約 196 MB',
+    framework: 'ONNX Runtime INT8 雙任務（選字＋智慧標點）',
   },
   advanced: {
     name: '進階版 325M',

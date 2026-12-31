@@ -40,7 +40,9 @@ public:
     Ranker(const std::filesystem::path& folder, bool tryGpu) {
         auto folderLower = folder.filename().wstring();
         for (auto& ch : folderLower) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
-        usesSimplifiedPretraining_ = folderLower.find(L"macbert") != std::wstring::npos;
+        // 僅對未繁體化之簡體 MacBERT 啟用簡體對齊；自訓繁體版（含 tw / zh-tw）走原生繁體打分
+        usesSimplifiedPretraining_ = folderLower.find(L"macbert") != std::wstring::npos &&
+            folderLower.find(L"tw") == std::wstring::npos;
         std::ifstream file(folder / L"vocab.txt", std::ios::binary);
         std::string line;
         int64_t index = 0;

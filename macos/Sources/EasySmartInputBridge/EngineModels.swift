@@ -29,21 +29,21 @@ public enum AiModelTier: String, Codable, CaseIterable, Sendable {
 
     public var modelSummary: String {
         switch self {
-        case .standard: return "CKIP BERT（繁體中文 · 102M）"
+        case .standard: return "MacBERT Base TW（台灣繁中雙任務 · 102M）"
         case .advanced: return "MacBERT Large（繁中適應＋雙任務標點 · 325M）"
         }
     }
 
     public var frameworkSummary: String {
         switch self {
-        case .standard: return "Core ML · FP16（選字＋智慧標點）"
+        case .standard: return "Core ML · INT8 雙任務（選字＋智慧標點）"
         case .advanced: return "Core ML · INT8 雙任務（選字＋智慧標點）"
         }
     }
 
     public var downloadSizeSummary: String {
         switch self {
-        case .standard: return "約 189 MB"
+        case .standard: return "約 87 MB"
         case .advanced: return "約 292 MB"
         }
     }
