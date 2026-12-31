@@ -233,7 +233,7 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ### 版本管理
 
-把已更新 README 與版本的提交推送到 `master`，再推送對應的 `vX.Y.Z` 標籤，即可執行雙平台發布流程。標籤須與 `version.json` 一致，且提交須已在 `master` 的歷史中。macOS 和 Windows 測試通過後，GitHub Actions 會驗證 DMG、預覽版 MSI、選用的 ONNX 模型及各自的 SHA-256，再公開 Release。Windows MSI 目前未簽章。
+把已更新 README 與版本的提交推送到 `master`，再推送對應的 `vX.Y.Z` 標籤，即可執行雙平台發布流程。標籤須與 `version.json` 一致，且提交須已在 `master` 的歷史中。macOS 和 Windows 測試通過後，GitHub Actions 會驗證 DMG、預覽版 MSI 及各自的 SHA-256，再公開 Release。Windows MSI 目前未簽章。
 
 `feat/support-windows` 修改發布工作流程時會試跑建置，供合併前驗證。可在 CI 的 Artifacts 下載試裝檔。
 
