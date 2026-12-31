@@ -6,7 +6,7 @@
 
 原生 macOS／Windows 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字與標點
 
-[![原始碼版本 v0.5.35](https://img.shields.io/badge/source-v0.5.35-2563eb)](version.json)
+[![原始碼版本 v0.5.36](https://img.shields.io/badge/source-v0.5.36-2563eb)](version.json)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -243,8 +243,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.35",
-  "build": 95
+  "version": "0.5.36",
+  "build": 96
 }
 ```
 

@@ -77,8 +77,8 @@ export function subscribePushEvents(handler: (ev: PushEvent) => void): () => voi
 
 // 開發預覽用模擬狀態
 let mockState: SettingsState = {
-  version: '0.5.35',
-  build: 95,
+  version: '0.5.36',
+  build: 96,
   preferences: {
     punctuation_width: 'smart',
     emoji_enabled: true,

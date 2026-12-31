@@ -897,3 +897,16 @@ fn phrase_candidates_stay_on_top_while_keeping_single_character_selectable() {
     assert_eq!(duan_phrase, 0);
     assert!(duan_phrase < duan_char);
 }
+
+#[test]
+fn common_colloquial_phrase_prevents_buxiao_xinjiu_mis_segmentation() {
+    let (mut e, _temp) = engine();
+    assert_eq!(
+        type_text(&mut e, "1j4vul3vup ru.4nj/4tj xk7").preedit,
+        "不小心就送出了"
+    );
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("不小心就送出了")
+    );
+}

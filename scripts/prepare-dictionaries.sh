@@ -5,7 +5,8 @@ CACHE="$ROOT/.cache/chewing"
 OUT="$ROOT/resources/dictionaries/generated"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 EXTRA="$ROOT/resources/dictionaries/developer.csv"
-EXTRA_HASH="$(shasum -a 256 "$EXTRA" | cut -d ' ' -f 1)"
+COMMON="$ROOT/resources/dictionaries/common-phrases.csv"
+EXTRA_HASH="$(cat "$EXTRA" "$COMMON" | shasum -a 256 | cut -d ' ' -f 1)"
 mkdir -p "$CACHE" "$OUT"
 if [[ -s "$OUT/ai-phrase-characters.txt" && -f "$OUT/checksums.sha256" && -f "$OUT/developer.sha256" && "$(<"$OUT/developer.sha256")" == "$EXTRA_HASH" ]] && (cd "$OUT" && shasum -a 256 -c checksums.sha256 >/dev/null 2>&1); then
     printf 'Verified bundled dictionaries.\n'
@@ -26,7 +27,7 @@ CLI="$CACHE/libchewing/target/release/chewing-cli"
 BASE="$CACHE/libchewing-data/dict/chewing"
 "$CLI" init-database --csv -t trie "$BASE/word.csv" "$OUT/word.dat"
 # Keep the pinned upstream data intact, including its license header.
-awk '1' "$BASE/tsi.csv" "$EXTRA" > "$CACHE/combined-tsi.csv"
+awk '1' "$BASE/tsi.csv" "$EXTRA" "$COMMON" > "$CACHE/combined-tsi.csv"
 "$CLI" init-database --csv -t trie "$CACHE/combined-tsi.csv" "$OUT/tsi.dat"
 cp "$CACHE/libchewing-data/misc/swkb.dat" "$CACHE/libchewing-data/misc/symbols.dat" "$OUT/"
 cp "$CACHE/libchewing/COPYING" "$OUT/COPYING.LGPL-2.1"
