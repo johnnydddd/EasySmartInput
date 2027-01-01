@@ -6,7 +6,7 @@
 
 原生 macOS／Windows 介面 · Rust 輸入引擎 · 可選的本機 AI 智慧選字與標點
 
-[![原始碼版本 v0.5.36](https://img.shields.io/badge/source-v0.5.36-2563eb)](version.json)
+[![原始碼版本 v0.5.38](https://img.shields.io/badge/source-v0.5.38-2563eb)](version.json)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-555)](#系統需求)
 [![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -31,6 +31,8 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 安裝
 
+### macOS
+
 1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、21 套專業詞庫和 Emoji 快選都包含在內。
 2. 開啟 DMG，雙擊「安裝 EasySmartInput」，再按「安裝」。使用 v0.5.11 或更早的安裝包時，請先切換至 ABC。
 3. 首次安裝時，前往「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」，在「繁體中文」下加入 EasySmartInput。
@@ -43,6 +45,10 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 自 v0.5.12 起，安裝器會協助重新載入 EasySmartInput。若安裝器提示重新載入失敗且「關於」仍顯示舊版，請儲存工作後登出再登入。
 
 **移除**　切換至 ABC，在鍵盤設定移除 EasySmartInput 輸入來源，再移除 `~/Library/Input Methods/EasySmartInput.app`。若也想釋放模型空間，請先在「智慧選字」按「移除模型」。
+
+### Windows 11 x64
+
+從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 `windows-x64-preview.msi` 結尾的預覽版安裝檔。完成安裝後，在 Windows 的「時間與語言」中開啟繁體中文的語言選項，加入 EasySmartInput 鍵盤，按 **Win + 空白鍵** 切換輸入法。詳見 [Windows 安裝與驗收說明](windows/README.md)。
 
 ## 使用方式
 
@@ -95,7 +101,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 | 標點符號 | 半形、全形或智慧補標點 |
 | 專業詞庫 | 搜尋領域與範例詞，分別啟用各套詞庫 |
 | 快捷片語 | 新增、編輯與移除代號 |
-| 中文詞庫 | 新增、搜尋與編輯帶有注音的個人中文詞彙 |
+| 中文詞庫 | 新增或編輯詞彙時自動帶入注音，可手動修正破音字 |
 | 英文詞庫 | 新增與管理個人英文識別詞 |
 | 備份與還原 | 匯出及匯入 JSON 個人資料 |
 | 關於 | 版本及組建資訊 |
@@ -150,8 +156,9 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ## 智慧選字
 
-在「設定 → 智慧選字」開啟 **啟用 AI 智慧選字與標點輔助**，並可選擇 **標準版 102M**（台灣繁中自訓 MacBERT-Base-TW INT8 雙任務模型：macOS Core ML 約 87 MB、Windows ONNX 約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）或 **進階版 325M**（約 292 MB，MacBERT Large INT8 雙任務模型）。此功能預設關閉。點選「下載模型」後，App 會自動下載對應模型壓縮檔並驗證 SHA-256，看到「已就緒」即可離線使用。
+在「設定 → 智慧選字」開啟 **啟用 AI 智慧選字與標點輔助**，並可選擇 **標準版 102M**（台灣繁中自訓 MacBERT-Base-TW INT8 雙任務模型：macOS Core ML 約 87 MB、Windows ONNX 約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）或 **進階版 325M**（[MacBERT Large TW](https://huggingface.co/sk20220/easysmartinput-macbert-large-zh-tw) 台灣繁中雙任務模型，macOS Core ML 約 279 MiB、Windows ONNX 約 429 MiB）。此功能預設關閉。點選「下載模型」後，App 會自動下載對應模型壓縮檔並驗證 SHA-256，看到「已就緒」即可離線使用。
 
+- **升級進階版**　v0.5.38 起使用台灣繁中微調的 MacBERT Large TW。曾下載舊版的使用者，請在「智慧選字」選擇進階版並下載新模型。
 - **模型分級**　標準版 102M 與進階版 325M 的模型檔案獨立保存，切換等級時不需移除已安裝的另一組模型。
 - **下載中**　可查看進度或取消。若下載失敗，按「重新下載」即可重試。
 - **已安裝**　閒置兩分鐘或系統發出記憶體壓力通知時，會卸載推論程序。再次輸入時會在背景載入。停用 AI 會保留模型。再次啟用或更新 App 時，會重用相同版本的模型。
@@ -243,8 +250,8 @@ App Sandbox 的相容性與移轉方案已記錄於架構決策文件。 [App Sa
 
 ```json
 {
-  "version": "0.5.36",
-  "build": 96
+  "version": "0.5.38",
+  "build": 98
 }
 ```
 
@@ -273,4 +280,4 @@ cargo test -p easysmartinput-core --release --locked --test latency -- --ignored
 
 EasySmartInput 自行開發的程式碼採用 [MIT License](LICENSE)。
 
-第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，OpenCC、MacBERT-Base-TW（[easysmartinput-macbert-base-zh-tw](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw)）與 MacBERT Large 模型為 Apache-2.0，CKIP BERT 模型為 GPL-3.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+第三方元件保留各自授權。libchewing 與 libchewing-data 為 LGPL-2.1-or-later，OpenCC、MacBERT-Base-TW（[easysmartinput-macbert-base-zh-tw](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw)）與 MacBERT Large TW 模型為 Apache-2.0，CKIP BERT 模型為 GPL-3.0。詳見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -30,7 +30,7 @@ public enum AiModelTier: String, Codable, CaseIterable, Sendable {
     public var modelSummary: String {
         switch self {
         case .standard: return "MacBERT Base TW（台灣繁中雙任務 · 102M）"
-        case .advanced: return "MacBERT Large（繁中適應＋雙任務標點 · 325M）"
+        case .advanced: return "MacBERT Large TW（台灣繁中雙任務 · 325M）"
         }
     }
 
@@ -44,7 +44,7 @@ public enum AiModelTier: String, Codable, CaseIterable, Sendable {
     public var downloadSizeSummary: String {
         switch self {
         case .standard: return "約 87 MB"
-        case .advanced: return "約 292 MB"
+        case .advanced: return "約 279 MiB"
         }
     }
 }
@@ -236,7 +236,7 @@ public struct InputEvent: Encodable, Sendable {
     }
     var readOnly: InputEvent? {
         switch type {
-        case "get_preferences", "get_settings", "get_backup", "list_english_terms", "validate_user_phrase": return self
+        case "get_preferences", "get_settings", "get_backup", "list_english_terms", "validate_user_phrase", "suggest_user_phrase_reading": return self
         default: return nil
         }
     }
@@ -264,6 +264,11 @@ public struct InputEvent: Encodable, Sendable {
         var event = Self(type: "validate_user_phrase")
         event.reading = phrase.reading
         event.text = phrase.text
+        return event
+    }
+    static func suggestUserPhraseReading(_ text: String) -> Self {
+        var event = Self(type: "suggest_user_phrase_reading")
+        event.text = text
         return event
     }
     public static func upsertUserPhrase(_ phrase: UserPhrase, replacing previous: UserPhrase? = nil) -> Self {
@@ -363,6 +368,7 @@ public struct EngineResponse: Codable {
     public var candidateReading: String?
     public var pinnedCandidates: [PinnedCandidate]?
     public var userPhrases: [UserPhrase]?
+    public var suggestedReading: String?
     public var backup: BackupDocument?
     public var error: String?
     public var aiRankingRequest: AiRankingRequest?

@@ -173,6 +173,36 @@ private struct ConfigurationRanker: CandidateRanker {
         #expect(document.preferences.rememberModePerApp)
     }
 
+    @Test func customChinesePhraseAutoFillsReadingWithoutOverridingManualEdits() throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let engine = try EngineSession(resourceDirectory: resources, userDataDirectory: profile)
+        let model = SettingsModel(engine: engine)
+
+        // 輸入左側詞彙會自動帶入右側注音
+        model.userPhraseText = "酷音"
+        #expect(model.userPhraseReading == "ㄎㄨˋ ㄧㄣ")
+        #expect(model.userPhraseValidation == nil)
+
+        // 尚未手動修改右側前，改左側會同步更新右側注音
+        model.userPhraseText = "銀行"
+        #expect(model.userPhraseReading == "ㄧㄣˊ ㄏㄤˊ")
+
+        // 手動修改右側讀音後，改左側不應覆蓋自訂讀音
+        model.userPhraseReading = "ㄧㄣˊ ㄒㄧㄥˊ"
+        model.userPhraseText = "銀行家"
+        #expect(model.userPhraseReading == "ㄧㄣˊ ㄒㄧㄥˊ")
+
+        // 清空右側後，再次修改左側會恢復自動帶入
+        model.userPhraseReading = ""
+        model.userPhraseText = "王銀行"
+        #expect(model.userPhraseReading == "ㄨㄤˊ ㄧㄣˊ ㄏㄤˊ")
+
+        // 清空左側時，連帶清除自動帶入的右側注音
+        model.userPhraseText = ""
+        #expect(model.userPhraseReading.isEmpty)
+    }
+
     @Test func perAppModeIsRestoredOnlyWhenEnabled() throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -251,14 +281,14 @@ private struct ConfigurationRanker: CandidateRanker {
         // 讀取 325M 進階版雙任務 manifest
         let manifestJSON = """
         {"format":"EasySmartInputCoreMLModel","version":1,"tier":"advanced",
-         "model":"hfl/chinese-macbert-large","compiled_model":"MacBERTLarge.mlmodelc",
+         "model":"sk20220/easysmartinput-macbert-large-zh-tw","compiled_model":"MacBERTLarge.mlmodelc",
          "has_punctuation_head":true}
         """
         try manifestJSON.write(to: dir.appendingPathComponent("model-manifest.json"),
                                atomically: true, encoding: .utf8)
         let advanced = try CoreMLModelManifest.load(from: dir)
         #expect(advanced.tier == "advanced")
-        #expect(advanced.model == "hfl/chinese-macbert-large")
+        #expect(advanced.model == "sk20220/easysmartinput-macbert-large-zh-tw")
         #expect(advanced.compiledModel == "MacBERTLarge.mlmodelc")
         #expect(advanced.hasPunctuationHead)
 
@@ -337,14 +367,14 @@ private struct ConfigurationRanker: CandidateRanker {
         let manifest = try LocalAIModelStorage.buildManifestData(
             in: stagingPkg,
             tier: .advanced,
-            model: "hfl/chinese-macbert-large",
+            model: "sk20220/easysmartinput-macbert-large-zh-tw",
             compiledModel: "MacBERTLarge.mlmodelc",
             hasPunctuationHead: true,
             relativeFiles: ["vocab.txt", "MacBERTLarge.mlmodelc/model.mil"]
         )
         try manifest.write(to: stagingPkg.appendingPathComponent("model-manifest.json"))
 
-        let zipURL = root.appendingPathComponent("MacBERT-Large-CoreML-v1.zip")
+        let zipURL = root.appendingPathComponent("EasySmartInput-MacBERT-Large-TW-CoreML-v1.zip")
         let ditto = Process()
         ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         ditto.arguments = ["-c", "-k", stagingPkg.path, zipURL.path]
@@ -361,8 +391,11 @@ private struct ConfigurationRanker: CandidateRanker {
         #expect(stdRelease.usesManifestVerification)
         #expect(LocalAIModelStorage.directory(for: .standard, modelsRoot: modelsRoot).lastPathComponent == "macbert-base-tw-coreml-v1")
         let advRelease = try #require(LocalAIModelStorage.remoteRelease(for: .advanced))
-        #expect(advRelease.archive == "MacBERT-Large-CoreML-v1.zip")
+        #expect(advRelease.archive == "EasySmartInput-MacBERT-Large-TW-CoreML-v1.zip")
         #expect(advRelease.downloadBytes == LocalAIModelStorage.advancedDownloadBytes)
+        #expect(advRelease.source.host == "huggingface.co")
+        #expect(advRelease.source.path.contains("/easysmartinput-macbert-large-zh-tw/resolve/"))
+        #expect(LocalAIModelStorage.directory(for: .advanced, modelsRoot: modelsRoot).lastPathComponent == "macbert-large-tw-coreml-v1")
         #expect(advRelease.revision.count == 64)
         #expect(advRelease.usesManifestVerification)
         #expect(manager.canDownloadRemotely(.advanced))

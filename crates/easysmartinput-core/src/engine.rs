@@ -25,6 +25,7 @@ use segments::system_english_words;
 struct SharedResources {
     root: PathBuf,
     domains: OnceLock<Option<suggestions::Domains>>,
+    reading_index: OnceLock<Option<ReadingIndex>>,
     base_terms: HashSet<String>,
     ai_phrase_characters: HashSet<char>,
     technical_words: HashSet<String>,
@@ -66,6 +67,7 @@ impl SharedResources {
         let resources = Arc::new(Self {
             root,
             domains: OnceLock::new(),
+            reading_index: OnceLock::new(),
             base_terms: terms,
             ai_phrase_characters,
             technical_words,
@@ -77,6 +79,13 @@ impl SharedResources {
     fn domains(&self) -> Option<&suggestions::Domains> {
         self.domains
             .get_or_init(|| suggestions::Domains::open(&self.root))
+            .as_ref()
+    }
+
+    /// 懶載入漢字轉標準注音的反向查詢索引，僅在個人中文詞庫查詢讀音時初始化。
+    fn reading_index(&self) -> Option<&ReadingIndex> {
+        self.reading_index
+            .get_or_init(|| ReadingIndex::open(&self.root).ok())
             .as_ref()
     }
 }
@@ -138,6 +147,7 @@ impl Engine {
                 | InputEvent::GetBackup
                 | InputEvent::ListEnglishTerms
                 | InputEvent::ValidateUserPhrase { .. }
+                | InputEvent::SuggestUserPhraseReading { .. }
                 | InputEvent::GetAiRequest
                 | InputEvent::GetAiTailRequest
                 | InputEvent::GetAiBackwardRequest { .. }
@@ -288,6 +298,14 @@ impl Engine {
                 result.error = UserPhrase::new(&reading, text)
                     .err()
                     .map(|error| error.to_string());
+                result
+            }
+            InputEvent::SuggestUserPhraseReading { text } => {
+                let mut result = self.response(true, None);
+                result.suggested_reading = self
+                    .resources
+                    .reading_index()
+                    .and_then(|index| index.suggest_reading(&text));
                 result
             }
             InputEvent::UpsertUserPhrase { reading, text } => {

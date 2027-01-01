@@ -77,7 +77,7 @@ void LocalAI::stop() noexcept {
 
 bool LocalAI::launch() {
     const auto worker = installRootDirectory() / L"resources" / L"ai" / L"EasySmartInputAI.exe";
-    const auto folderName = (tier_ == L"advanced") ? L"macbert-large-onnx-v1" : L"macbert-base-tw-onnx-v1";
+    const auto folderName = (tier_ == L"advanced") ? L"macbert-large-tw-onnx-v1" : L"macbert-base-tw-onnx-v1";
     const auto model = userDirectory() / L"Models" / folderName;
     if (!installedFile(model / L"model.onnx") || !installedFile(model / L"vocab.txt") || !installedFile(worker))
         return false;

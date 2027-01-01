@@ -1,4 +1,7 @@
-use crate::{EngineError, Key, KeyStroke};
+use crate::{
+    engine::is_han, phonetics, user_phrases::MAX_PHRASE_LENGTH, EngineError, Key, KeyStroke,
+    UserPhrase,
+};
 use chewing::{
     conversion::{ChewingEngine, Composition, ConversionEngine, Outcome},
     dictionary::{
@@ -341,6 +344,161 @@ impl ZhuyinBackend for ChewingBackend {
         self.recent.truncate(16);
         Ok(result)
     }
+}
+
+/// 由內建字典反向建立的漢字詞彙 → 標準注音查詢索引。
+/// 優先匹配多字詞以正確處理常見破音字，再以單字常用讀音補齊未收錄的專有名詞。
+pub(crate) struct ReadingIndex {
+    words: HashMap<char, (String, u32)>,
+    phrases: HashMap<String, (String, u32)>,
+}
+
+impl ReadingIndex {
+    pub fn open(resource_dir: &Path) -> Result<Self, EngineError> {
+        let dir = resource_dir.join("dictionaries/generated");
+        let word_dict = built_in_dictionary(&dir.join("word.dat"))?;
+        let phrase_dict = built_in_dictionary(&dir.join("tsi.dat"))?;
+
+        let mut words: HashMap<char, (String, u32)> = HashMap::new();
+        for (syllables, phrase) in word_dict.entries() {
+            if syllables.len() != 1 {
+                continue;
+            }
+            let text = phrase.as_str();
+            let mut chars = text.chars();
+            let (Some(ch), None) = (chars.next(), chars.next()) else {
+                continue;
+            };
+            if !is_han(ch) {
+                continue;
+            }
+            let Some(reading) = format_syllables(&syllables) else {
+                continue;
+            };
+            let freq = phrase.freq();
+            match words.get_mut(&ch) {
+                Some((best_reading, best_freq)) if freq > *best_freq => {
+                    *best_reading = reading;
+                    *best_freq = freq;
+                }
+                None => {
+                    words.insert(ch, (reading, freq));
+                }
+                _ => {}
+            }
+        }
+
+        let mut phrases: HashMap<String, (String, u32)> = HashMap::new();
+        for (syllables, phrase) in phrase_dict.entries() {
+            let text = phrase.as_str();
+            let char_count = text.chars().count();
+            if !(2..=MAX_PHRASE_LENGTH).contains(&char_count)
+                || syllables.len() != char_count
+                || !text.chars().all(is_han)
+            {
+                continue;
+            }
+            let Some(reading) = format_syllables(&syllables) else {
+                continue;
+            };
+            let freq = phrase.freq();
+            match phrases.get_mut(text) {
+                Some((best_reading, best_freq)) if freq > *best_freq => {
+                    *best_reading = reading;
+                    *best_freq = freq;
+                }
+                None => {
+                    phrases.insert(text.to_owned(), (reading, freq));
+                }
+                _ => {}
+            }
+        }
+
+        Ok(Self { words, phrases })
+    }
+
+    /// 根據漢字詞彙推斷最常用的標準注音讀音。
+    /// 若輸入非 1–10 個純漢字或包含查無讀音的字元，回傳 None。
+    pub fn suggest_reading(&self, text: &str) -> Option<String> {
+        let chars: Vec<char> = text.chars().collect();
+        let len = chars.len();
+        if !(1..=MAX_PHRASE_LENGTH).contains(&len) || !chars.iter().copied().all(is_han) {
+            return None;
+        }
+        if len == 1 {
+            let (reading, _) = self.words.get(&chars[0])?;
+            return UserPhrase::new(reading, text.to_owned())
+                .ok()
+                .map(|phrase| phrase.reading);
+        }
+        if let Some((reading, _)) = self.phrases.get(text) {
+            if let Ok(phrase) = UserPhrase::new(reading, text.to_owned()) {
+                return Some(phrase.reading);
+            }
+        }
+
+        // 動態規劃切分：優先選擇切分段數最少（盡量保留多字詞讀音），同段數時取總詞頻最高。
+        let boundaries: Vec<usize> = text
+            .char_indices()
+            .map(|(idx, _)| idx)
+            .chain(std::iter::once(text.len()))
+            .collect();
+        let mut dp: Vec<Option<(usize, u64, String)>> = vec![None; len + 1];
+        dp[0] = Some((0, 0, String::new()));
+
+        for end in 1..=len {
+            let mut best: Option<(usize, u64, String)> = None;
+            for start in 0..end {
+                let Some((prev_segs, prev_freq, ref prev_reading)) = dp[start] else {
+                    continue;
+                };
+                let piece: Option<(&str, u32)> = if end - start == 1 {
+                    self.words.get(&chars[start]).map(|(r, f)| (r.as_str(), *f))
+                } else {
+                    self.phrases
+                        .get(&text[boundaries[start]..boundaries[end]])
+                        .map(|(r, f)| (r.as_str(), *f))
+                };
+                let Some((piece_reading, piece_freq)) = piece else {
+                    continue;
+                };
+                let candidate_segs = prev_segs + 1;
+                let candidate_freq = prev_freq.saturating_add(u64::from(piece_freq));
+                let is_better = match &best {
+                    None => true,
+                    Some((best_segs, best_freq, _)) => {
+                        candidate_segs < *best_segs
+                            || (candidate_segs == *best_segs && candidate_freq > *best_freq)
+                    }
+                };
+                if is_better {
+                    let combined = if prev_reading.is_empty() {
+                        piece_reading.to_owned()
+                    } else {
+                        format!("{prev_reading} {piece_reading}")
+                    };
+                    best = Some((candidate_segs, candidate_freq, combined));
+                }
+            }
+            dp[end] = best;
+        }
+
+        let (_, _, reading) = dp[len].take()?;
+        UserPhrase::new(&reading, text.to_owned())
+            .ok()
+            .map(|phrase| phrase.reading)
+    }
+}
+
+fn format_syllables(syllables: &[Syllable]) -> Option<String> {
+    let mut raw = String::new();
+    for (index, syllable) in syllables.iter().enumerate() {
+        if index > 0 {
+            raw.push(' ');
+        }
+        raw.push_str(&syllable.to_string());
+    }
+    phonetics::normalize_zhuyin(&raw)
 }
 
 #[cfg(test)]

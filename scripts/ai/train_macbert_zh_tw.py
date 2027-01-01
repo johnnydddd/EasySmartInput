@@ -2,7 +2,7 @@
 
 核心訓練策略：
 1. 可選嚴格一對一繁簡向量暖啟動（Warm-Start，預設關閉 alpha=0.0）。
-2. 標準 1～3 字詞組連續 `[MASK]` MLM ＋ Chewing 注音同音字 Hard-Negative 對比損失：
+2. 預設 1～3 字、可選 1～4 字連續 `[MASK]` MLM ＋ Chewing 注音同音字 Hard-Negative 對比損失：
    直接將訓練目標與輸入法線上同音候選子集 Softmax 評分完全對齊。
 3. 雙任務 6 類智慧標點聯合訓練（無 / ， / 。 / ？ / ！ / 、），搭配無標點短語負樣本防過度補點。
 4. 支援中途定期評測存檔（`--eval-every`）、`--resume` 斷點無縫續訓與 Ctrl-C 安全存檔，
@@ -259,6 +259,7 @@ def make_collate_fn(
     mask_prob: float = 0.18,
     max_negatives: int = 12,
     phrase_neg_prob: float = 0.10,
+    max_mask_span: int = 3,
 ):
     pad_id = tokenizer.pad_token_id
     mask_id = tokenizer.mask_token_id
@@ -296,7 +297,7 @@ def make_collate_fn(
                 punct_ids[row, :seq_len] = torch.tensor(seq, dtype=torch.long)
                 punct_labels[row, :seq_len] = torch.tensor(lbl, dtype=torch.long)
 
-            # 1～3 字詞組連續遮罩：強化多字詞（如「詳細資訊」、「登入系統」、「帳號密碼」）整體建模能力
+            # 連續遮罩依同音字表取樣，不依詞界切分。
             m_seq = list(seq)
             masked_positions: set[int] = set()
             pos = 1
@@ -307,12 +308,15 @@ def make_collate_fn(
                     continue
                 prob = mask_prob * (1.20 if tid in homophones else 0.70)
                 if random.random() < prob:
-                    # 計算從 pos 起連續具同音字的漢字長度（最多 3 字）
+                    # 計算從 pos 起連續具同音字的漢字長度
                     avail = 0
-                    while avail < 3 and (pos + avail) < seq_len - 1 and seq[pos + avail] in homophones:
+                    while avail < max_mask_span and (pos + avail) < seq_len - 1 and seq[pos + avail] in homophones:
                         avail += 1
                     span_roll = random.random()
-                    if avail >= 3 and span_roll < 0.22:
+                    # 四字模式將原三字的 22% 拆成三字 12%、四字 10%。
+                    if avail >= 4 and span_roll < 0.10:
+                        span = 4
+                    elif avail >= 3 and span_roll < 0.22:
                         span = 3
                     elif avail >= 2 and span_roll < 0.58:
                         span = 2
@@ -514,6 +518,7 @@ def main() -> None:
         default=Path("resources/dictionaries/generated/ai-phrase-characters.txt"),
         help="台灣多字詞漢字白名單",
     )
+    parser.add_argument("--max-mask-span", type=int, choices=(3, 4), default=3, help="單次連續遮罩的最大字數")
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--grad-accum", type=int, default=2)
@@ -523,6 +528,7 @@ def main() -> None:
     parser.add_argument("--homo-weight", type=float, default=0.5)
     parser.add_argument("--punct-weight", type=float, default=0.35)
     parser.add_argument("--max-samples", type=int, default=0, help="限制訓練樣本數（0=全部）")
+    parser.add_argument("--keep-checkpoints", action="store_true", help="每次評測另存模型權重")
     parser.add_argument("--eval-every", type=int, default=2000, help="每幾個 optimizer step 進行中途評測與存檔（0=僅每 epoch 結束）")
     parser.add_argument("--resume", action="store_true", help="從 output-dir/latest 無縫續訓")
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "mps", "cuda"))
@@ -543,7 +549,7 @@ def main() -> None:
     load_source = str(latest_dir) if resuming else args.base_model
     print(
         f"[設定] source={load_source} resume={resuming} device={device} bf16={amp_device_type is not None} "
-        f"epochs={args.epochs} bs={args.batch_size}x{args.grad_accum} lr={args.lr} eval_every={args.eval_every}",
+        f"max_mask_span={args.max_mask_span} epochs={args.epochs} bs={args.batch_size}x{args.grad_accum} lr={args.lr} eval_every={args.eval_every}",
         flush=True,
     )
 
@@ -617,7 +623,7 @@ def main() -> None:
         print(format_eval_summary("Step 0 起始基準", step0_eval), flush=True)
         history.append({"epoch": 0, "global_opt_step": 0, "eval": step0_eval})
 
-    collate = make_collate_fn(tokenizer, homophones)
+    collate = make_collate_fn(tokenizer, homophones, max_mask_span=args.max_mask_span)
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     def run_eval_and_checkpoint(tag: str, epoch: int, next_epoch: int, next_offset: int, extra: str = "") -> None:
@@ -631,6 +637,7 @@ def main() -> None:
 
         meta = {
             "base_model": args.base_model,
+            "max_mask_span": args.max_mask_span,
             "epoch": epoch,
             "next_epoch": next_epoch,
             "next_sample_offset": next_offset,
@@ -640,6 +647,12 @@ def main() -> None:
             "best_score": max(best_score, composite),
             "eval": ev,
         }
+        if args.keep_checkpoints:
+            seen = (epoch - 1) * len(dataset) + current_offset
+            meta["samples_seen"] = seen
+            dest = args.output_dir / f"samples-{seen}"
+            save_model_artifacts(base_model, dual_model, tokenizer, dest, meta)
+            print(f"[保留權重] {dest}（綜合分 {composite*100:.2f}%）", flush=True)
         if composite > best_score:
             best_score = composite
             meta["best_score"] = best_score

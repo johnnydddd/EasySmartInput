@@ -40,8 +40,8 @@ const TIER_META: Record<
   },
   advanced: {
     name: '進階版 325M',
-    model: 'MacBERT Large（繁中雙任務 · 325M）',
-    size: '約 295 MB',
+    model: 'MacBERT Large TW（台灣繁中雙任務 · 325M）',
+    size: '約 429 MiB',
     framework: 'ONNX Runtime INT8 雙任務（選字＋智慧標點）',
   },
 };

@@ -39,10 +39,10 @@ public enum LocalAIModelStorage {
     public static let archive = "EasySmartInput-MacBERT-Base-TW-CoreML-v1.zip"
     public static let downloadBytes: Int64 = 91259833
 
-    public static let advancedRevision = "3890adcb9d4f21b0a62d4f3c5def27f27bddb4aba1e67debbc3598d4fde3c655"
-    public static let advancedSource = URL(string: "https://github.com/johnnydddd/EasySmartInput/releases/download/model-macbert-large-coreml-v1/")!
-    public static let advancedArchive = "MacBERT-Large-CoreML-v1.zip"
-    public static let advancedDownloadBytes: Int64 = 292266330
+    public static let advancedRevision = "cb06d716af5ebbbaf09c51d46e3667c316c716e6bb0771ce8827d314688a1c4a"
+    public static let advancedSource = URL(string: "https://huggingface.co/sk20220/easysmartinput-macbert-large-zh-tw/resolve/8053a8a89e793caf3128253fa4171f25306d1ed9/exports/")!
+    public static let advancedArchive = "EasySmartInput-MacBERT-Large-TW-CoreML-v1.zip"
+    public static let advancedDownloadBytes: Int64 = 292447401
 
     public static var defaultModelsRoot: URL {
         EasySmartInputDataLocation.profileDirectory.appendingPathComponent("Models", isDirectory: true)
@@ -57,7 +57,7 @@ public enum LocalAIModelStorage {
         case .standard:
             return modelsRoot.appendingPathComponent("macbert-base-tw-coreml-v1", isDirectory: true)
         case .advanced:
-            return modelsRoot.appendingPathComponent("macbert-large-coreml-v1", isDirectory: true)
+            return modelsRoot.appendingPathComponent("macbert-large-tw-coreml-v1", isDirectory: true)
         }
     }
 

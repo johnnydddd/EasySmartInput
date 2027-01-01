@@ -226,7 +226,7 @@ ModelAndUpdateManager::~ModelAndUpdateManager() {
 }
 
 std::filesystem::path ModelAndUpdateManager::modelFolder(const std::filesystem::path& userDir, bool advanced) {
-    return userDir / L"Models" / (advanced ? L"macbert-large-onnx-v1" : L"macbert-base-tw-onnx-v1");
+    return userDir / L"Models" / (advanced ? L"macbert-large-tw-onnx-v1" : L"macbert-base-tw-onnx-v1");
 }
 
 bool ModelAndUpdateManager::isInstalled(const std::filesystem::path& folder) noexcept {
@@ -364,39 +364,14 @@ void ModelAndUpdateManager::startDownload(bool advanced) {
         };
 
         std::wstring archiveUrl;
-        std::wstring shaUrl;
         std::wstring expectedSha;
         if (!advanced) {
             // 標準版 102M 直接自 Hugging Face 鎖定 commit 下載自訓台灣繁中雙任務 ONNX 模型並驗證內建 SHA-256
             archiveUrl = L"https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw/resolve/d1a8fefebe7368cec0c1c7ad38c99cf0edd5d59c/exports/EasySmartInput-MacBERT-Base-TW-ONNX-v1.zip";
             expectedSha = L"a6cdf9c04a4e909acb8558ba8d366289107def2a8b705a5e06b3f9c2bbe7255d";
         } else {
-            // 進階版從 GitHub Latest Release 自動定位對應等級的 ONNX 模型資產與 .sha256
-            std::string releaseJson;
-            if (!httpGetString(L"api.github.com", L"/repos/johnnydddd/EasySmartInput/releases/latest", releaseJson)) {
-                setFail(L"無法連線至 GitHub Releases，您也可以改用「從本機 ZIP 匯入」");
-                return;
-            }
-            const std::wstring needle = L"MacBERT-Large-ONNX";
-            try {
-                const auto doc = json::JsonObject::Parse(winrt::to_hstring(releaseJson));
-                for (const auto& item : doc.GetNamedArray(L"assets")) {
-                    const auto asset = item.GetObject();
-                    const std::wstring name(asset.GetNamedString(L"name"));
-                    const std::wstring url(asset.GetNamedString(L"browser_download_url"));
-                    if (name.find(needle) != std::wstring::npos) {
-                        if (name.size() > 4 && name.substr(name.size() - 4) == L".zip") archiveUrl = url;
-                        if (name.size() > 7 && name.substr(name.size() - 7) == L".sha256") shaUrl = url;
-                    }
-                }
-            } catch (...) {
-                setFail(L"解析 GitHub Release 資訊失敗");
-                return;
-            }
-            if (archiveUrl.empty()) {
-                setFail(L"最新 Release 尚未附上此等級的 Windows ONNX 模型，請改用本機 ZIP 匯入");
-                return;
-            }
+            archiveUrl = L"https://huggingface.co/sk20220/easysmartinput-macbert-large-zh-tw/resolve/8053a8a89e793caf3128253fa4171f25306d1ed9/exports/EasySmartInput-MacBERT-Large-TW-ONNX-v1.zip";
+            expectedSha = L"a5d0a588e95a4266fa7926081b6fd495e442cfe71a5bfec44a71ab36ae903db4";
         }
 
         const auto tempZip = userDir_ / L"Models" / (L".download-" + std::to_wstring(GetTickCount64()) + L".zip");
@@ -425,19 +400,6 @@ void ModelAndUpdateManager::startDownload(bool advanced) {
             tp.progress = 1.0;
         }
         notify();
-
-        if (expectedSha.empty() && !shaUrl.empty()) {
-            const auto shaTemp = tempZip.wstring() + L".sha256";
-            std::wstring ignored;
-            if (httpDownloadToFile(shaUrl, shaTemp, cancelFlag, [](double) {}, ignored)) {
-                std::ifstream sf(shaTemp);
-                std::string token;
-                if (sf >> token && token.size() == 64) {
-                    expectedSha = std::wstring(winrt::to_hstring(token));
-                }
-            }
-            std::filesystem::remove(shaTemp, ec);
-        }
 
         if (!installZipArchive(tempZip, advanced, expectedSha, err)) {
             setFail(err);

@@ -135,6 +135,14 @@ function handleMock(method: string, params?: Record<string, unknown>): unknown {
     }
     case 'validate_user_phrase':
       return { error: null };
+    case 'suggest_user_phrase_reading': {
+      const text = String(params?.text ?? '');
+      const mockReadings: Record<string, string> = {
+        酷音: 'ㄎㄨˋ ㄧㄣ',
+        銀行: 'ㄧㄣˊ ㄏㄤˊ',
+      };
+      return { suggested_reading: mockReadings[text] ?? null };
+    }
     case 'upsert_snippet': {
       const trigger = String(params?.trigger ?? '');
       const expansion = String(params?.expansion ?? '');
@@ -219,6 +227,8 @@ export const api = {
   removeSnippet: (trigger: string) => invoke<SettingsState>('remove_snippet', { trigger }),
   validateUserPhrase: (reading: string, text: string) =>
     invoke<{ error: string | null }>('validate_user_phrase', { reading, text }),
+  suggestUserPhraseReading: (text: string) =>
+    invoke<{ suggested_reading: string | null }>('suggest_user_phrase_reading', { text }),
   upsertUserPhrase: (reading: string, text: string, previous?: UserPhrase | null) =>
     invoke<SettingsState>(previous ? 'replace_user_phrase' : 'upsert_user_phrase', {
       reading,

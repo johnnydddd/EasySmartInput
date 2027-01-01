@@ -166,6 +166,9 @@ pub enum InputEvent {
         reading: String,
         text: String,
     },
+    SuggestUserPhraseReading {
+        text: String,
+    },
     UpsertUserPhrase {
         reading: String,
         text: String,
@@ -267,6 +270,8 @@ pub struct EngineResponse {
     pub pinned_candidates: Option<Vec<PinnedCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_phrases: Option<Vec<UserPhrase>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_reading: Option<String>,
     pub backup: Option<BackupDocument>,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +302,7 @@ impl Default for EngineResponse {
             candidate_reading: None,
             pinned_candidates: None,
             user_phrases: None,
+            suggested_reading: None,
             backup: None,
             error: None,
             ai_ranking_request: None,

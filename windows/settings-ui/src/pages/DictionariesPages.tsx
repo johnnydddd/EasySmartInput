@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { HelpCircle, Pencil, Plus, Search, Trash2, Zap } from 'lucide-react';
 import {
   PrimaryButton,
@@ -258,11 +258,13 @@ export function SnippetsPage({
 
 export function ChineseDictionaryPage({
   phrases,
+  onSuggestReading,
   onValidate,
   onSave,
   onRemove,
 }: {
   phrases: UserPhrase[];
+  onSuggestReading: (text: string) => Promise<string | null>;
   onValidate: (reading: string, text: string) => Promise<string | null>;
   onSave: (reading: string, text: string, previous?: UserPhrase | null) => Promise<boolean>;
   onRemove: (phrase: UserPhrase) => void;
@@ -272,6 +274,9 @@ export function ChineseDictionaryPage({
   const [reading, setReading] = useState('');
   const [validation, setValidation] = useState<string | null>(null);
   const [editing, setEditing] = useState<UserPhrase | null>(null);
+  // 追蹤最近一次自動帶入的注音與請求序號，避免覆蓋手動修改或過期回應
+  const autoFilledReadingRef = useRef<string | null>(null);
+  const suggestSeqRef = useRef(0);
 
   const q = query.trim();
   const visible = phrases.filter((p) => !q || p.text.includes(q) || p.reading.includes(q));
@@ -285,9 +290,34 @@ export function ChineseDictionaryPage({
     setValidation(err);
   };
 
+  const handleTextChange = async (nextText: string) => {
+    setText(nextText);
+    const seq = ++suggestSeqRef.current;
+    const canAutoFill = reading === '' || reading === autoFilledReadingRef.current;
+    if (canAutoFill) {
+      if (nextText === '') {
+        autoFilledReadingRef.current = null;
+        setReading('');
+        setValidation(null);
+        return;
+      }
+      const suggested = await onSuggestReading(nextText);
+      if (seq !== suggestSeqRef.current) return;
+      if (suggested) {
+        autoFilledReadingRef.current = suggested;
+        setReading(suggested);
+        await runValidation(suggested, nextText);
+        return;
+      }
+    }
+    await runValidation(reading, nextText);
+  };
+
   const submit = async () => {
     const ok = await onSave(reading, text, editing);
     if (ok) {
+      suggestSeqRef.current += 1;
+      autoFilledReadingRef.current = null;
       setEditing(null);
       setText('');
       setReading('');
@@ -331,6 +361,8 @@ export function ChineseDictionaryPage({
                 <div className="flex items-center gap-1.5">
                   <SecondaryButton
                     onClick={() => {
+                      suggestSeqRef.current += 1;
+                      autoFilledReadingRef.current = null;
                       setEditing(phrase);
                       setText(phrase.text);
                       setReading(phrase.reading);
@@ -375,9 +407,7 @@ export function ChineseDictionaryPage({
               type="text"
               value={text}
               onChange={(e) => {
-                const next = e.target.value;
-                setText(next);
-                void runValidation(reading, next);
+                void handleTextChange(e.target.value);
               }}
               placeholder="詞彙，例如 酷音"
               className="h-8.5 rounded-[5px] border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
@@ -387,6 +417,9 @@ export function ChineseDictionaryPage({
               value={reading}
               onChange={(e) => {
                 const next = e.target.value;
+                if (next !== autoFilledReadingRef.current) {
+                  autoFilledReadingRef.current = null;
+                }
                 setReading(next);
                 void runValidation(next, text);
               }}
@@ -403,6 +436,8 @@ export function ChineseDictionaryPage({
             {editing && (
               <SecondaryButton
                 onClick={() => {
+                  suggestSeqRef.current += 1;
+                  autoFilledReadingRef.current = null;
                   setEditing(null);
                   setText('');
                   setReading('');

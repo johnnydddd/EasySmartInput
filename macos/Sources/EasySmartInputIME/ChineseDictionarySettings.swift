@@ -11,10 +11,14 @@ struct ChineseDictionarySettings: View {
         }
     }
 
+    private var canSave: Bool {
+        !model.userPhraseText.isEmpty && !model.userPhraseReading.isEmpty && model.userPhraseValidation == nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("個人中文詞庫").font(.title2.weight(.semibold))
-            Text("新增人名或專有詞彙。各音節以空白或連字號分隔，第一聲省略調號。")
+            Text("輸入左側詞彙會自動帶入右側注音，可依需要手動微調破音字。")
                 .foregroundStyle(.secondary)
 
             TextField("搜尋詞彙或讀音", text: $query).textFieldStyle(.roundedBorder)
@@ -39,17 +43,21 @@ struct ChineseDictionarySettings: View {
             }
             .frame(height: 185)
 
-            TextField("詞彙，例如酷音", text: $model.userPhraseText)
-                .textFieldStyle(.roundedBorder)
-            TextField("注音讀音，例如 ㄎㄨˋ ㄧㄣ", text: $model.userPhraseReading)
-                .textFieldStyle(.roundedBorder)
+            HStack(spacing: 10) {
+                TextField("詞彙，例如酷音", text: $model.userPhraseText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { if canSave { model.saveUserPhrase() } }
+                TextField("注音讀音，例如 ㄎㄨˋ ㄧㄣ", text: $model.userPhraseReading)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { if canSave { model.saveUserPhrase() } }
+            }
             if let validationMessage = model.userPhraseValidation {
                 Text(validationMessage).font(.caption).foregroundStyle(.red)
             }
             HStack {
                 Button(model.editingUserPhrase == nil ? "新增詞彙" : "儲存變更") { model.saveUserPhrase() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.userPhraseText.isEmpty || model.userPhraseReading.isEmpty || model.userPhraseValidation != nil)
+                    .disabled(!canSave)
                 if model.editingUserPhrase != nil {
                     Button("取消編輯") { model.clearUserPhraseEditor() }
                 }

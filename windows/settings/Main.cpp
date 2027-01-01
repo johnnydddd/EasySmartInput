@@ -212,6 +212,15 @@ class SettingsApp {
                 ? reply.GetNamedValue(L"error") : json::JsonValue::CreateNullValue());
             return out;
         }
+        if (method == L"suggest_user_phrase_reading") {
+            auto op = event(L"suggest_user_phrase_reading");
+            op.SetNamedValue(L"text", params.GetNamedValue(L"text"));
+            const auto reply = engine_.send(op);
+            json::JsonObject out;
+            out.SetNamedValue(L"suggested_reading", isValue(reply, L"suggested_reading", json::JsonValueType::String)
+                ? reply.GetNamedValue(L"suggested_reading") : json::JsonValue::CreateNullValue());
+            return out;
+        }
         if (method == L"upsert_user_phrase" || method == L"replace_user_phrase") {
             auto op = event(method.c_str());
             op.SetNamedValue(L"reading", params.GetNamedValue(L"reading"));

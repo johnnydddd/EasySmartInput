@@ -44,6 +44,8 @@ The Windows MSI includes ONNX Runtime DirectML 1.24.4 (MIT) and the
 Microsoft DirectML 1.15.4 redistributable. The license and third-party notices
 from the pinned Microsoft NuGet packages are included under `resources/ai`.
 
+MacBERT Large TW (sk20220/easysmartinput-macbert-large-zh-tw, revision 8053a8a89e793caf3128253fa4171f25306d1ed9), Apache-2.0: https://huggingface.co/sk20220/easysmartinput-macbert-large-zh-tw
+
 MacBERT Large (hfl/chinese-macbert-large, revision 1cf2677c782975600ce58e2961656b1b29eddbae), Apache-2.0: https://huggingface.co/hfl/chinese-macbert-large
 
 The optional advanced 325M model attaches a 6-class punctuation classification head

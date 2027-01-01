@@ -11,10 +11,13 @@ public final class SettingsModel: ObservableObject {
     @Published public var pinnedCandidates: [PinnedCandidate] = []
     @Published public var notice: String?
     @Published public private(set) var userPhrases: [UserPhrase] = []
-    @Published public var userPhraseText = "" { didSet { validateUserPhrase() } }
-    @Published public var userPhraseReading = "" { didSet { validateUserPhrase() } }
+    @Published public var userPhraseText = "" { didSet { handleUserPhraseTextChange() } }
+    @Published public var userPhraseReading = "" { didSet { handleUserPhraseReadingChange() } }
     @Published public private(set) var userPhraseValidation: String?
     @Published public private(set) var editingUserPhrase: UserPhrase?
+    // 追蹤最近一次由系統自動帶入的注音，避免覆蓋使用者手動修改的破音字讀音
+    private var autoFilledUserPhraseReading: String?
+    private var suppressUserPhraseSync = false
     @Published public var snippetTrigger = ""
     @Published public var snippetExpansion = ""
     @Published public private(set) var editingTrigger: String?
@@ -116,6 +119,36 @@ public final class SettingsModel: ObservableObject {
             }
         } catch { self.error = error.localizedDescription }
     }
+    private func handleUserPhraseTextChange() {
+        guard !suppressUserPhraseSync else { return }
+        let canAutoFill = userPhraseReading.isEmpty || userPhraseReading == autoFilledUserPhraseReading
+        if canAutoFill {
+            if userPhraseText.isEmpty {
+                setAutoFilledUserPhraseReading("")
+                autoFilledUserPhraseReading = nil
+            } else if let suggested = try? engine.handle(.suggestUserPhraseReading(userPhraseText)).suggestedReading {
+                autoFilledUserPhraseReading = suggested
+                setAutoFilledUserPhraseReading(suggested)
+            }
+        }
+        validateUserPhrase()
+    }
+
+    private func handleUserPhraseReadingChange() {
+        guard !suppressUserPhraseSync else { return }
+        if userPhraseReading != autoFilledUserPhraseReading {
+            autoFilledUserPhraseReading = nil
+        }
+        validateUserPhrase()
+    }
+
+    private func setAutoFilledUserPhraseReading(_ value: String) {
+        guard userPhraseReading != value else { return }
+        suppressUserPhraseSync = true
+        userPhraseReading = value
+        suppressUserPhraseSync = false
+    }
+
     private func validateUserPhrase() {
         guard !userPhraseText.isEmpty, !userPhraseReading.isEmpty else {
             userPhraseValidation = nil
@@ -130,16 +163,24 @@ public final class SettingsModel: ObservableObject {
     }
 
     public func editUserPhrase(_ phrase: UserPhrase) {
+        suppressUserPhraseSync = true
         editingUserPhrase = phrase
+        autoFilledUserPhraseReading = nil
         userPhraseText = phrase.text
         userPhraseReading = phrase.reading
+        suppressUserPhraseSync = false
+        validateUserPhrase()
         error = nil
     }
 
     public func clearUserPhraseEditor() {
+        suppressUserPhraseSync = true
         editingUserPhrase = nil
+        autoFilledUserPhraseReading = nil
         userPhraseText = ""
         userPhraseReading = ""
+        suppressUserPhraseSync = false
+        userPhraseValidation = nil
     }
 
     public func saveUserPhrase() {

@@ -288,6 +288,14 @@ export default function App() {
                 {section === 'chinese' && (
                   <ChineseDictionaryPage
                     phrases={state.user_phrases}
+                    onSuggestReading={async (text) => {
+                      try {
+                        const res = await api.suggestUserPhraseReading(text);
+                        return res.suggested_reading;
+                      } catch {
+                        return null;
+                      }
+                    }}
                     onValidate={async (reading, text) => {
                       try {
                         const res = await api.validateUserPhrase(reading, text);

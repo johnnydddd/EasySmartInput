@@ -147,3 +147,48 @@ fn setting_the_current_mode_keeps_preedit_and_changing_mode_commits() {
     assert_eq!(changed.input_mode, InputMode::English);
     assert_eq!(changed.commit_text.as_deref(), Some("你好"));
 }
+
+#[test]
+fn suggest_user_phrase_reading_resolves_words_phrases_and_compounds() {
+    let (mut e, _temp) = engine();
+    let suggest = |engine: &mut Engine, text: &str| {
+        engine
+            .handle(InputEvent::SuggestUserPhraseReading { text: text.into() })
+            .suggested_reading
+    };
+
+    // 常見詞與破音字詞組
+    assert_eq!(suggest(&mut e, "酷音").as_deref(), Some("ㄎㄨˋ ㄧㄣ"));
+    assert_eq!(suggest(&mut e, "銀行").as_deref(), Some("ㄧㄣˊ ㄏㄤˊ"));
+    // 複合新詞（單字 + 詞組，保留「銀行」的破音字讀音）
+    assert_eq!(
+        suggest(&mut e, "王銀行").as_deref(),
+        Some("ㄨㄤˊ ㄧㄣˊ ㄏㄤˊ")
+    );
+    // 單字
+    assert_eq!(suggest(&mut e, "酷").as_deref(), Some("ㄎㄨˋ"));
+    // 建議出的讀音必須能直接通過詞庫驗證
+    let reading = suggest(&mut e, "台灣輸入法").expect("應能推斷複合詞讀音");
+    assert!(e
+        .handle(InputEvent::ValidateUserPhrase {
+            reading,
+            text: "台灣輸入法".into(),
+        })
+        .error
+        .is_none());
+
+    // 非法輸入應回傳 None（不亂填讀音）
+    for invalid in [
+        "",
+        "ABC",
+        "酷音A",
+        "酷 音",
+        "ㄎㄨˋ",
+        "一二三四五六七八九十一",
+    ] {
+        assert!(
+            suggest(&mut e, invalid).is_none(),
+            "expected None for {invalid}"
+        );
+    }
+}
