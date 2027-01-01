@@ -24,7 +24,7 @@ EasySmartInput Windows 版本採 **Thin TSF Client（x64 + x86）＋ Per-User �
 
 開啟開始選單的 **EasySmartInput 設定 → 智慧選字**：
 
-- 可於 **標準版 102M（台灣繁中自訓 MacBERT-Base-TW 雙任務 ONNX INT8，約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）** 與 **進階版 325M（MacBERT Large 雙任務 ONNX INT8）** 之間選擇；「自動」模式預設採用最佳化低優先權 **CPU INT8** 推論（避免動態量化模型於 DirectML 產生跨裝置記憶體拷貝拖慢桌面），亦可依需求手動指定 **DirectML GPU** 或 **僅 CPU**。
+- 可於 **標準版 102M（台灣繁中自訓 MacBERT-Base-TW 雙任務 ONNX INT8，約 196 MB，由 [Hugging Face](https://huggingface.co/sk20220/easysmartinput-macbert-base-zh-tw) 鎖定版本下載）** 與 **進階版 325M（[MacBERT Large TW](https://huggingface.co/sk20220/easysmartinput-macbert-large-zh-tw) 台灣繁中雙任務 ONNX INT8，約 429 MiB）** 之間選擇；「自動」模式預設採用最佳化低優先權 **CPU INT8** 推論（避免動態量化模型於 DirectML 產生跨裝置記憶體拷貝拖慢桌面），亦可依需求手動指定 **DirectML GPU** 或 **僅 CPU**。
 - 直接點擊「**下載模型**」即可於背景串流下載、自動核對 SHA-256 並安裝，也支援透過「**從本機 ZIP 匯入…**」離線安裝。
 - CI 或自動化環境仍保留 `resources\ai\install-ai-model.ps1` 腳本供命令列批次部署。
 

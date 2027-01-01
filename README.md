@@ -11,7 +11,7 @@
 [![Windows](https://img.shields.io/badge/Windows-11%20x64%20%2B%20x86-0078d4)](windows/README.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**[下載 v0.5.22 安裝檔（12.1 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.22/EasySmartInput-0.5.22-arm64-dev.dmg)** · [版本說明與校驗檔](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.22)
+**[macOS DMG（12.3 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.38/EasySmartInput-0.5.38-arm64-dev.dmg)** · **[Windows 預覽版 MSI（27.3 MiB）](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.38/EasySmartInput-0.5.38-windows-x64-preview.msi)** · [v0.5.38 版本說明與 SHA-256](https://github.com/johnnydddd/EasySmartInput/releases/tag/v0.5.38)
 
 [安裝](#安裝) · [使用方式](#使用方式) · [專業詞庫](#專業詞庫) · [智慧選字](#智慧選字) · [資料與隱私](#資料與隱私) · [開發與建置](#開發與建置)
 
@@ -24,16 +24,11 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 - **macOS**：Apple Silicon Mac（arm64），macOS 13 以上；選用的 Core ML 智慧選字需 macOS 14 以上。目前提供 ad hoc 簽署的開發版，尚未經 Apple 公證（實測環境為 Apple M4、macOS 26.2）。
 - **Windows**：Windows 11 x64（MSI 同時安裝 64 位元與 32 位元 TSF 服務，支援 x64／x86 與 AppContainer 沙盒 App）；選用的 ONNX 智慧選字預設採用低優先權 CPU INT8 高速推論（亦支援手動切換 DirectML GPU）。
 
-| 平台 | 取得方式 |
-|---|---|
-| macOS Apple Silicon | GitHub Release 上的 DMG |
-| Windows 11 x64（含 x86 32 位元宿主支援） | Windows MSI（Thin TSF＋常駐宿主＋Direct2D 壓克力面板＋Win11 現代化 10 頁設定 App＋一鍵 ONNX AI 模型管理）。[安裝與驗收說明](windows/README.md) |
-
 ## 安裝
 
 ### macOS
 
-1. 從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 **`arm64-dev.dmg`** 結尾的安裝檔。一般輸入、21 套專業詞庫和 Emoji 快選都包含在內。
+1. 下載 [macOS Apple Silicon 安裝檔](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.38/EasySmartInput-0.5.38-arm64-dev.dmg)。一般輸入、21 套專業詞庫和 Emoji 快選都包含在內。
 2. 開啟 DMG，雙擊「安裝 EasySmartInput」，再按「安裝」。使用 v0.5.11 或更早的安裝包時，請先切換至 ABC。
 3. 首次安裝時，前往「系統設定 → 鍵盤 → 文字輸入 → 編輯 → ＋」，在「繁體中文」下加入 EasySmartInput。
 4. 從選單列切換至 EasySmartInput。開啟「文字編輯」，依序按 `su3cl3` 和 Enter，試打「你好」。
@@ -48,7 +43,7 @@ EasySmartInput 使用大千式注音鍵盤。你可以在同一段組字裡輸�
 
 ### Windows 11 x64
 
-從 [GitHub Releases](https://github.com/johnnydddd/EasySmartInput/releases/latest) 下載檔名以 `windows-x64-preview.msi` 結尾的預覽版安裝檔。完成安裝後，在 Windows 的「時間與語言」中開啟繁體中文的語言選項，加入 EasySmartInput 鍵盤，按 **Win + 空白鍵** 切換輸入法。詳見 [Windows 安裝與驗收說明](windows/README.md)。
+下載 [Windows 預覽版 MSI](https://github.com/johnnydddd/EasySmartInput/releases/download/v0.5.38/EasySmartInput-0.5.38-windows-x64-preview.msi)，以系統管理員身分安裝。完成安裝後，在 Windows 的「時間與語言」中開啟繁體中文的語言選項，加入 EasySmartInput 鍵盤，按 **Win + 空白鍵** 切換輸入法。詳見 [Windows 安裝與驗收說明](windows/README.md)。
 
 ## 使用方式
 
