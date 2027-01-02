@@ -49,6 +49,8 @@ impl Engine {
                     + &key.text),
             )
         {
+            // Snippet keys are part of the trigger, not literal segment boundaries.
+            key.key = Key::Character;
             self.buffer.raw.push(key);
             self.token.snippet_dismissed = false;
             self.refresh();
@@ -139,6 +141,7 @@ impl Engine {
                 self.insert_composition_key(key);
                 self.token.snippet_dismissed = false;
                 self.refresh();
+                self.prefer_number();
                 self.response(true, None)
             }
             Key::Backspace if !self.buffer.raw.is_empty() => {
@@ -184,7 +187,11 @@ impl Engine {
             Key::Space if !self.buffer.raw.is_empty() => {
                 if self.buffer.state.candidates_visible {
                     if let Some(index) = self.buffer.state.selected_index {
-                        if self.buffer.state.candidates[index].kind != CandidateKind::Raw {
+                        let candidate = &self.buffer.state.candidates[index];
+                        if candidate.kind != CandidateKind::Raw
+                            || (candidate.is_raw_number()
+                                && candidate.text != self.buffer.state.preedit)
+                        {
                             return self.choose_candidate(index);
                         }
                         // Selecting the raw candidate with Enter remains an
@@ -230,6 +237,7 @@ impl Engine {
                     .clone();
                 self.confirm_snippet(&trigger)
             }
+            Key::Tab if !key.modifiers.shift && self.toggle_number() => self.response(true, None),
             Key::PageUp | Key::PageDown if self.buffer.state.candidates_visible => {
                 let index = self.buffer.state.selected_index.unwrap_or(0);
                 let count = self.buffer.state.candidates.len();
@@ -269,14 +277,16 @@ impl Engine {
                 let Some(spans) = self.character_spans() else {
                     return self.response(true, None);
                 };
+                let boundary = self.edit_boundary().unwrap_or(spans.len());
                 self.finish_inline_insertion();
                 match key.key {
                     Key::Home => self.set_edit_cursor(0, false),
                     Key::End => self.set_edit_cursor(spans.len(), false),
                     Key::ForwardDelete => {
-                        let cursor = self.editor.cursor.unwrap_or(spans.len());
-                        if cursor < spans.len() {
-                            self.delete_character(&spans, cursor, cursor);
+                        if boundary < spans.len() {
+                            let next = (boundary + 1).min(spans.len() - 1);
+                            self.editor.highlight_at_end = boundary + 2 == spans.len();
+                            self.delete_character(&spans, boundary, next);
                         }
                     }
                     _ => unreachable!(),
@@ -297,7 +307,6 @@ impl Engine {
                         || contains_han(&self.buffer.state.preedit))
                     && self.character_spans().is_some() =>
             {
-                self.finish_inline_insertion();
                 self.move_edit_cursor(key.key == Key::Left);
                 self.response(true, None)
             }
@@ -331,6 +340,7 @@ impl Engine {
                 if !self.buffer.state.candidates_visible {
                     self.add_bopomofo_candidates();
                     self.add_emoji_candidates();
+                    self.prioritize_numeric_candidate();
                 }
                 self.token.snippet_dismissed = true;
                 self.buffer.state.snippet_suggestion = None;

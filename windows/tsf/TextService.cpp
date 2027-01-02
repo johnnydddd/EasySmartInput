@@ -770,7 +770,7 @@ class TextService final : public Microsoft::WRL::RuntimeClass<
         }
 
         TF_SELECTION caretSel{caretRange.Get(),
-            {output.composing && output.selectionStart != output.caret ? TF_AE_END : TF_AE_NONE, FALSE}};
+            {output.composing && output.selectionStart != output.caret ? TF_AE_START : TF_AE_NONE, FALSE}};
         if (edit.current()) context->SetSelection(cookie, 1, &caretSel);
 
         if (edit.current()) {

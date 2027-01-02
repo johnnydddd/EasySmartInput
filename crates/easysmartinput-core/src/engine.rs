@@ -16,6 +16,7 @@ mod buffer;
 mod candidates;
 mod editor;
 mod keys;
+mod numbers;
 pub(crate) mod punctuation;
 mod segments;
 mod token;

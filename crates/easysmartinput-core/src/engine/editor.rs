@@ -92,20 +92,23 @@ impl Engine {
         Some(end.saturating_sub(length)..end)
     }
 
+    pub(super) fn edit_boundary(&self) -> Option<usize> {
+        self.highlighted_characters()
+            .map(|range| range.start)
+            .or(self.editor.cursor)
+    }
+
     pub(super) fn move_edit_cursor(&mut self, left: bool) {
         let count = self.buffer.state.preedit.chars().count();
-        let cursor = self.editor.cursor.unwrap_or(count);
-        let (next, highlight_at_end) = if left {
-            if cursor == count && !self.editor.highlight_at_end {
-                (count, true)
-            } else {
-                (cursor.saturating_sub(1), false)
-            }
+        let current = self.edit_boundary().unwrap_or(count);
+        self.finish_inline_insertion();
+        let next = if left {
+            current.saturating_sub(1)
         } else {
-            let next = (cursor + 1).min(count);
-            (next, cursor < count && next == count)
+            (current + 1).min(count)
         };
-        self.set_edit_cursor(next, highlight_at_end);
+        // Internally the cursor stores the end of the highlighted character.
+        self.set_edit_cursor((next + 1).min(count), next + 1 == count);
     }
 
     pub(super) fn set_edit_cursor(&mut self, cursor: usize, highlight_at_end: bool) {
@@ -125,9 +128,7 @@ impl Engine {
         let Some(cursor) = self.editor.cursor else {
             return;
         };
-        let boundary = self
-            .highlighted_characters()
-            .map_or(cursor, |range| range.start);
+        let boundary = self.edit_boundary().unwrap_or(cursor);
         let Some(index) = boundary.checked_sub(1) else {
             return;
         };
@@ -211,9 +212,7 @@ impl Engine {
             .zip(self.buffer.state.preedit.chars())
         {
             prefix.push(character);
-            if is_han(character)
-                || (character == ' ' && self.buffer.raw[span.start].key == Key::Literal)
-            {
+            if is_han(character) || self.buffer.raw[span.start].key == Key::Literal {
                 self.segments
                     .completed_prefixes
                     .push((span.end, prefix.clone()));
@@ -225,9 +224,14 @@ impl Engine {
         if self.editor.insertion.is_some() {
             return;
         }
-        let Some(cursor) = self.editor.cursor.take() else {
+        let Some(cursor) = self.edit_boundary() else {
             return;
         };
+        self.begin_inline_insertion_at(cursor);
+    }
+
+    pub(super) fn begin_inline_insertion_at(&mut self, cursor: usize) {
+        self.editor.cursor = None;
         self.editor.highlight_at_end = false;
         self.buffer.state.candidates_visible = false;
         self.buffer.state.selected_index = None;
@@ -285,7 +289,9 @@ impl Engine {
             .segments
             .phonetic_boundaries
             .iter()
-            .map(|&index| index + usize::from(index >= offset))
+            // A boundary just established at the end of the inserted text stays
+            // before its next key. Only shift boundaries in the original suffix.
+            .map(|&index| index + usize::from(index > offset))
             .collect();
     }
 
@@ -333,6 +339,10 @@ impl Engine {
             && self.buffer.state.snippet_suggestion.is_none()
             && self.buffer.state.preedit.chars().last().is_some_and(is_han);
         let literal_digit_after_han = !self.buffer.pending_syllable
+            && !self
+                .segments
+                .phonetic_boundaries
+                .contains(&self.buffer.raw.len())
             && contains_han(&self.buffer.state.preedit)
             && self
                 .buffer

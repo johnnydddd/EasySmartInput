@@ -27,7 +27,7 @@ impl Engine {
             .map_or(0, |insertion| insertion.start);
         self.buffer.raw[start..self.active_raw_end()]
             .iter()
-            .rposition(|key| key.key == Key::Literal && key.text == " ")
+            .rposition(|key| key.key == Key::Literal)
             .map_or(start, |index| start + index + 1)
     }
 

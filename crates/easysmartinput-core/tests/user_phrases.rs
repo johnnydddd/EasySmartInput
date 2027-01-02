@@ -160,6 +160,9 @@ fn suggest_user_phrase_reading_resolves_words_phrases_and_compounds() {
     // 常見詞與破音字詞組
     assert_eq!(suggest(&mut e, "酷音").as_deref(), Some("ㄎㄨˋ ㄧㄣ"));
     assert_eq!(suggest(&mut e, "銀行").as_deref(), Some("ㄧㄣˊ ㄏㄤˊ"));
+    // 詞庫未收錄的名稱應採用單字的常用讀音。
+    assert_eq!(suggest(&mut e, "綠界").as_deref(), Some("ㄌㄩˋ ㄐㄧㄝˋ"));
+    assert_eq!(suggest(&mut e, "綠").as_deref(), Some("ㄌㄩˋ"));
     // 複合新詞（單字 + 詞組，保留「銀行」的破音字讀音）
     assert_eq!(
         suggest(&mut e, "王銀行").as_deref(),

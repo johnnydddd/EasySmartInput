@@ -215,8 +215,23 @@ struct EasySmartInputChecks {
                 "Other marked text lacks a thin underline")
             try expect(composing.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue,
                 "Ordinary composition lacks an underline")
-            try expect(markedCaretRange(text, selection: range) == NSRange(location: 6, length: 0),
-                "Host selection should be a caret")
+            try expect(markedCaretRange(text, selection: range) == NSRange(location: 5, length: 0),
+                "Caret should precede the highlighted character")
+            try expect(markedCaretRange("特殊的文字", selection: NSRange(location: 3, length: 1))
+                == NSRange(location: 3, length: 0), "Caret should be before 文")
+        }
+        try run("testTabTogglesAmbiguousNumberWithoutCommit") {
+            let client = RecordingClient()
+            let coordinator = SessionCoordinator(engine: try engine(), client: client)
+            type("su3cl304", into: coordinator)
+            let original = client.marked
+            let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, characters: "\t",
+                charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+            try expect(coordinator.handle(tab) && client.marked == "你好04",
+                "Tab failed to select the original digits")
+            try expect(coordinator.handle(tab) && client.marked == original && client.inserted.isEmpty,
+                "Tab should restore the reading without committing")
         }
         try run("testPhysicalEditingKeysStayInsideComposition") {
             let client = RecordingClient()
@@ -297,8 +312,8 @@ struct EasySmartInputChecks {
                 _ = coordinator.handle(character == " " ? .key(.space) : .key(.character, text: String(character)))
             }
             try expect(client.marked == "我增加一段文字", "Initial sentence did not compose")
-            for _ in 0..<7 { _ = coordinator.handle(.key(.left)) }
-            try expect(client.selection == NSRange(location: 0, length: 1), "Cursor did not select 我")
+            for _ in 0..<6 { _ = coordinator.handle(.key(.left)) }
+            try expect(client.selection == NSRange(location: 1, length: 1), "Cursor did not select 增")
             type("vu;3", into: coordinator)
             try expect(client.marked == "我想增加一段文字" && client.inserted.isEmpty,
                        "Insertion moved or committed the sentence")

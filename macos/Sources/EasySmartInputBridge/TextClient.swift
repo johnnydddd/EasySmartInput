@@ -32,5 +32,5 @@ public func markedCaretRange(_ text: String, selection: NSRange) -> NSRange {
           selection.length >= 0, selection.length <= length - selection.location else {
         return NSRange(location: length, length: 0)
     }
-    return NSRange(location: selection.location + selection.length, length: 0)
+    return NSRange(location: selection.location, length: 0)
 }

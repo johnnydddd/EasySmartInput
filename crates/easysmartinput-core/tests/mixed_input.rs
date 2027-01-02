@@ -529,3 +529,53 @@ fn professional_terms_accept_curated_alternate_readings() {
         }
     }
 }
+
+#[test]
+fn rejected_tones_keep_their_keys_and_allow_following_zhuyin() {
+    let (mut e, _temp) = engine();
+    for (keys, expected) in [
+        ("14", "14"),
+        ("14su3", "14你"),
+        ("su3cl314", "你好14"),
+        ("su3cl314A", "你好14A"),
+        ("su3cl3a4su3", "你好a4你"),
+        ("su3cl3184", "你好爸"),
+    ] {
+        assert_eq!(type_text(&mut e, keys).preedit, expected, "{keys}");
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text.as_deref(),
+            Some(expected)
+        );
+    }
+    type_text(&mut e, "su3cl314");
+    assert_eq!(press(&mut e, Key::Backspace).preedit, "你好ㄅ");
+    for c in "84".chars() {
+        e.handle(InputEvent::Key(KeyStroke::character(c)));
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("你好爸")
+    );
+}
+
+#[test]
+fn rejected_tone_in_the_middle_preserves_both_sides() {
+    let (mut e, _temp) = engine();
+    for (first, phonetic, raw) in [('1', "ㄅ", "14"), ('a', "ㄇ", "a4")] {
+        type_text(&mut e, "su3cl3");
+        press(&mut e, Key::Left);
+        let mut input = |c| e.handle(InputEvent::Key(KeyStroke::character(c)));
+        assert_eq!(input(first).preedit, format!("你{phonetic}好"));
+        let rejected = input('4');
+        assert_eq!(rejected.preedit, format!("你{raw}好"));
+        assert_eq!(rejected.selection_utf16.location, 3);
+        assert!(rejected.commit_text.is_none());
+        for c in "su3".chars() {
+            input(c);
+        }
+        assert_eq!(
+            press(&mut e, Key::Enter).commit_text,
+            Some(format!("你{raw}你好"))
+        );
+    }
+}

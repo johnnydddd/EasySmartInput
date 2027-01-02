@@ -113,7 +113,6 @@ fn middle_deletion_keeps_later_literal_space_checkpoint() {
         press(&mut e, Key::Left);
     }
     assert_eq!(press(&mut e, Key::Backspace).preedit, "你好Python 你好");
-    press(&mut e, Key::Left);
     for c in "su3cl3".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(c)));
     }
@@ -124,13 +123,13 @@ fn middle_deletion_keeps_later_literal_space_checkpoint() {
 }
 
 #[test]
-fn typing_at_middle_cursor_inserts_after_the_highlighted_word() {
+fn typing_at_middle_cursor_inserts_before_the_highlighted_word() {
     let (mut e, _temp) = engine();
     assert_eq!(
         type_text(&mut e, "ji3y/ ru8 u 2j04jp6y4").preedit,
         "我增加一段文字"
     );
-    for _ in 0..7 {
+    for _ in 0..6 {
         press(&mut e, Key::Left);
     }
     let position = e.handle(InputEvent::GetPreferences);
@@ -139,7 +138,7 @@ fn typing_at_middle_cursor_inserts_after_the_highlighted_word() {
             position.selection_utf16.location,
             position.selection_utf16.length
         ),
-        (0, 1)
+        (1, 1)
     );
     for key in "vu;".chars() {
         let response = e.handle(InputEvent::Key(KeyStroke::character(key)));
@@ -160,7 +159,6 @@ fn typing_at_middle_cursor_inserts_after_the_highlighted_word() {
 fn middle_insertion_completes_first_tone_and_can_be_deleted() {
     let (mut e, _temp) = engine();
     type_text(&mut e, "su3cl3");
-    press(&mut e, Key::Left);
     press(&mut e, Key::Left);
     for key in "d9".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(key)));
@@ -183,7 +181,6 @@ fn middle_insertion_completes_first_tone_and_can_be_deleted() {
 fn middle_insertion_can_continue_with_a_word_and_move_to_another_position() {
     let (mut e, _temp) = engine();
     type_text(&mut e, "su3cl3");
-    press(&mut e, Key::Left);
     press(&mut e, Key::Left);
     for c in "g3m/4".chars() {
         e.handle(InputEvent::Key(KeyStroke::character(c)));
@@ -623,7 +620,7 @@ fn edit_every_boundary_without_sending_text_to_the_host() {
                 }
                 let mut expected: Vec<_> = original.chars().collect();
                 let index = if key == Key::Backspace {
-                    position.checked_sub(2)
+                    position.checked_sub(1)
                 } else {
                     (position < count).then_some(position)
                 };
@@ -908,5 +905,32 @@ fn common_colloquial_phrase_prevents_buxiao_xinjiu_mis_segmentation() {
     assert_eq!(
         press(&mut e, Key::Enter).commit_text.as_deref(),
         Some("不小心就送出了")
+    );
+}
+
+#[test]
+fn caret_and_insertion_precede_wen_in_unconfirmed_text() {
+    let (mut e, _temp) = engine();
+    e.handle(InputEvent::UpsertUserPhrase {
+        reading: "ㄊㄜˋ ㄕㄨˊ".into(),
+        text: "特殊".into(),
+    });
+    assert_eq!(type_text(&mut e, "wk4gj62k7jp6y4").preedit, "特殊的文字");
+    press(&mut e, Key::Left);
+    let focus = press(&mut e, Key::Left);
+    assert_eq!(focus.selection_utf16.location, 3);
+    assert_eq!(focus.selection_utf16.length, 1);
+    assert_eq!(focus.preedit, "特殊的文字");
+    for c in "5j/ ".chars() {
+        let key = if c == ' ' {
+            KeyStroke::space()
+        } else {
+            KeyStroke::character(c)
+        };
+        assert!(e.handle(InputEvent::Key(key)).commit_text.is_none());
+    }
+    assert_eq!(
+        press(&mut e, Key::Enter).commit_text.as_deref(),
+        Some("特殊的中文字")
     );
 }

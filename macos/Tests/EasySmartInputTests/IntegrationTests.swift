@@ -188,6 +188,10 @@ private struct ConfigurationRanker: CandidateRanker {
         model.userPhraseText = "銀行"
         #expect(model.userPhraseReading == "ㄧㄣˊ ㄏㄤˊ")
 
+        model.userPhraseText = "綠界"
+        #expect(model.userPhraseReading == "ㄌㄩˋ ㄐㄧㄝˋ")
+        #expect(model.userPhraseValidation == nil)
+
         // 手動修改右側讀音後，改左側不應覆蓋自訂讀音
         model.userPhraseReading = "ㄧㄣˊ ㄒㄧㄥˊ"
         model.userPhraseText = "銀行家"

@@ -37,6 +37,7 @@ impl Engine {
         } else {
             std::mem::take(&mut self.buffer.state.preedit)
         };
+        let was_pending = self.buffer.pending_syllable;
         self.buffer.state = EngineResponse::default();
         self.buffer.pending_syllable = false;
         self.buffer.last_syllable_keys = 0;
@@ -63,7 +64,7 @@ impl Engine {
             return;
         }
         let interpretation = self.interpret(segment);
-        let decoded = if segment.is_empty() {
+        let decoded = if segment.is_empty() || self.continues_number(segment_start, segment) {
             None
         } else if interpretation != Interpretation::English {
             self.buffer.learnable_candidates = true;
@@ -76,6 +77,20 @@ impl Engine {
                         candidate.insert_str(0, &prefix);
                     }
                     result
+                })
+                .or_else(|| {
+                    let mixed = self.mixed_decode(active_raw, segment_start, &prefix);
+                    // A rejected tone leaves the physical keys visible. Start the next
+                    // syllable separately, even when the rejected keys look like English.
+                    if was_pending
+                        && segment.ends_with(['3', '4', '6', '7'])
+                        && mixed
+                            .as_ref()
+                            .is_none_or(|r| r.last_syllable_keys == 0 && !r.syllable_pending)
+                    {
+                        self.segments.phonetic_boundaries.insert(active_end);
+                    }
+                    mixed
                 })
         } else {
             self.mixed_decode(active_raw, segment_start, &prefix)

@@ -210,8 +210,12 @@ impl ChewingBackend {
         // A failed replay or candidate selection must never be reused.
         self.replayed.clear();
         for ascii in keys.bytes().skip(start) {
+            // Chewing may silently discard an unconvertible syllable on its tone key.
+            let cursor = self.editor.cursor();
+            let completing = b"3467 ".contains(&ascii) && self.editor.entering_syllable();
             if self.editor.process_keyevent(map_ascii(&QWERTY_MAP, ascii))
                 == EditorKeyBehavior::Bell
+                || (completing && self.editor.cursor() == cursor)
             {
                 return Err(EngineError("Invalid phonetic sequence".into()));
             }
@@ -360,41 +364,14 @@ impl ReadingIndex {
         let phrase_dict = built_in_dictionary(&dir.join("tsi.dat"))?;
 
         let mut words: HashMap<char, (String, u32)> = HashMap::new();
-        for (syllables, phrase) in word_dict.entries() {
-            if syllables.len() != 1 {
-                continue;
-            }
-            let text = phrase.as_str();
-            let mut chars = text.chars();
-            let (Some(ch), None) = (chars.next(), chars.next()) else {
-                continue;
-            };
-            if !is_han(ch) {
-                continue;
-            }
-            let Some(reading) = format_syllables(&syllables) else {
-                continue;
-            };
-            let freq = phrase.freq();
-            match words.get_mut(&ch) {
-                Some((best_reading, best_freq)) if freq > *best_freq => {
-                    *best_reading = reading;
-                    *best_freq = freq;
-                }
-                None => {
-                    words.insert(ch, (reading, freq));
-                }
-                _ => {}
-            }
-        }
-
         let mut phrases: HashMap<String, (String, u32)> = HashMap::new();
-        for (syllables, phrase) in phrase_dict.entries() {
+        // The phrase dictionary also supplies frequencies for single characters.
+        // In the word dictionary many alternate readings have the same zero frequency.
+        for (syllables, phrase) in word_dict.entries().chain(phrase_dict.entries()) {
             let text = phrase.as_str();
-            let char_count = text.chars().count();
-            if !(2..=MAX_PHRASE_LENGTH).contains(&char_count)
-                || syllables.len() != char_count
+            if !(1..=MAX_PHRASE_LENGTH).contains(&syllables.len())
                 || !text.chars().all(is_han)
+                || text.chars().count() != syllables.len()
             {
                 continue;
             }
@@ -402,6 +379,14 @@ impl ReadingIndex {
                 continue;
             };
             let freq = phrase.freq();
+            if syllables.len() == 1 {
+                let ch = text.chars().next().expect("validated single character");
+                let best = words.entry(ch).or_insert_with(|| (String::new(), 0));
+                if best.0.is_empty() || freq > best.1 {
+                    *best = (reading, freq);
+                }
+                continue;
+            }
             match phrases.get_mut(text) {
                 Some((best_reading, best_freq)) if freq > *best_freq => {
                     *best_reading = reading;

@@ -381,6 +381,12 @@ impl Engine {
 
     pub(super) fn choose_candidate(&mut self, index: usize) -> EngineResponse {
         let candidate = self.buffer.state.candidates[index].clone();
+        if candidate.is_raw_number()
+            && candidate.text != self.buffer.state.preedit
+            && self.toggle_number()
+        {
+            return self.response(true, None);
+        }
         if matches!(
             candidate.kind,
             CandidateKind::Raw | CandidateKind::Emoji | CandidateKind::Symbol
